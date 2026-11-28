@@ -58,7 +58,7 @@ _UNIT_UNIFORM = Uniform(min=0.0, max=1.0)
 
 
 @pytest.mark.parametrize("method", ["pdf", "log_pdf", "cdf", "log_cdf", "sf", "log_sf"])
-def test_beta_one_one_value_keyed_methods_match_the_unit_uniform(method: str) -> None:
+def test_beta_one_one_value_keyed_methods_match_the_unit_uniform(method: Method) -> None:
     df = pl.DataFrame({"x": _UNIT_XS})
     via_beta = df.select(r=getattr(_UNIT_BETA, method)(pl.col("x")))["r"]
     via_uniform = df.select(r=getattr(_UNIT_UNIFORM, method)(pl.col("x")))["r"]
@@ -66,7 +66,7 @@ def test_beta_one_one_value_keyed_methods_match_the_unit_uniform(method: str) ->
 
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_beta_one_one_quantile_methods_match_the_unit_uniform(method: str) -> None:
+def test_beta_one_one_quantile_methods_match_the_unit_uniform(method: Method) -> None:
     # The inverse regularized incomplete beta is Newton-refined, so agreement is close but not exact.
     df = pl.DataFrame({"q": _UNIT_QS})
     via_beta = df.select(r=getattr(_UNIT_BETA, method)(pl.col("q")))["r"]
@@ -74,10 +74,10 @@ def test_beta_one_one_quantile_methods_match_the_unit_uniform(method: str) -> No
     assert_series_equal(via_beta, via_uniform, rel_tol=0.0, abs_tol=1e-9)
 
 
-@pytest.mark.parametrize("method", ["mean", "variance", "std", "median", "entropy"])
-def test_beta_one_one_moments_match_the_unit_uniform(method: str, single_row_frame: pl.DataFrame) -> None:
-    via_beta = single_row_frame.select(r=getattr(_UNIT_BETA, method)()).item(0, "r")
-    via_uniform = single_row_frame.select(r=getattr(_UNIT_UNIFORM, method)()).item(0, "r")
+@pytest.mark.parametrize("moment", ["mean", "variance", "std", "median", "entropy"])
+def test_beta_one_one_moments_match_the_unit_uniform(moment: Moment, single_row_frame: pl.DataFrame) -> None:
+    via_beta = single_row_frame.select(r=getattr(_UNIT_BETA, moment)()).item(0, "r")
+    via_uniform = single_row_frame.select(r=getattr(_UNIT_UNIFORM, moment)()).item(0, "r")
     assert via_beta == pytest.approx(via_uniform, abs=1e-9)
 
 
@@ -109,7 +109,7 @@ _BERNOULLI_QUANTILES = [0.1, 0.25, 0.5, 0.75, 0.9]
 
 @pytest.mark.parametrize("p", _PROBS)
 @pytest.mark.parametrize("method", ["pmf", "log_pmf", "cdf", "log_cdf", "sf", "log_sf"])
-def test_single_trial_binomial_value_keyed_methods_match_bernoulli(p: float, method: str) -> None:
+def test_single_trial_binomial_value_keyed_methods_match_bernoulli(p: float, method: Method) -> None:
     df = pl.DataFrame({"x": _BERNOULLI_GRID})
     binom = df.select(r=getattr(Binomial(1, p), method)(pl.col("x")))["r"]
     bern = df.select(r=getattr(Bernoulli(p), method)(pl.col("x")))["r"]
@@ -117,10 +117,12 @@ def test_single_trial_binomial_value_keyed_methods_match_bernoulli(p: float, met
 
 
 @pytest.mark.parametrize("p", _PROBS)
-@pytest.mark.parametrize("method", ["mean", "variance", "std", "entropy"])
-def test_single_trial_binomial_moments_match_bernoulli(p: float, method: str, single_row_frame: pl.DataFrame) -> None:
-    binom = single_row_frame.select(r=getattr(Binomial(1, p), method)()).item(0, "r")
-    bern = single_row_frame.select(r=getattr(Bernoulli(p), method)()).item(0, "r")
+@pytest.mark.parametrize("moment", ["mean", "variance", "std", "entropy"])
+def test_single_trial_binomial_moments_match_bernoulli(
+    p: float, moment: Moment, single_row_frame: pl.DataFrame
+) -> None:
+    binom = single_row_frame.select(r=getattr(Binomial(1, p), moment)()).item(0, "r")
+    bern = single_row_frame.select(r=getattr(Bernoulli(p), moment)()).item(0, "r")
     assert binom == pytest.approx(bern)
 
 
@@ -182,7 +184,7 @@ _PARETO_QUANTILES = [0.0, 1e-12, 0.1, 0.5, 0.9, 1 - 1e-12]
 @pytest.mark.parametrize(("scale", "shape"), _PARETO_PARAMS, ids=_PARETO_IDS)
 @pytest.mark.parametrize("method", ["cdf", "log_cdf", "sf", "log_sf"])
 def test_pareto_cumulative_methods_are_the_exponential_on_the_log_ratio(
-    scale: float, shape: float, method: str
+    scale: float, shape: float, method: Method
 ) -> None:
     """`F(scale e^t) = F_Exp(t)`: two spellings of one variate, agreeing to a few ulps of `t`."""
     frame = pl.DataFrame({"t": _LOG_RATIOS})
@@ -204,7 +206,7 @@ def test_pareto_density_is_the_exponential_density_over_x(scale: float, shape: f
 
 @pytest.mark.parametrize(("scale", "shape"), _PARETO_PARAMS, ids=_PARETO_IDS)
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_pareto_inverses_exponentiate_the_exponential_inverses(scale: float, shape: float, method: str) -> None:
+def test_pareto_inverses_exponentiate_the_exponential_inverses(scale: float, shape: float, method: Method) -> None:
     """`ppf(q) = scale exp(ppf_Exp(q))`, the closed endpoints included (`e^0 = 1`, `e^inf = inf`)."""
     frame = pl.DataFrame({"q": _PARETO_QUANTILES})
     via_pareto = frame.select(r=getattr(Pareto(scale=scale, shape=shape), method)(pl.col("q")))["r"]
@@ -228,7 +230,7 @@ _WEIBULL_SCALES = [0.25, 1.0, 3.0]
 @pytest.mark.parametrize(("shape", "scale"), _WEIBULL_PARAMS, ids=_WEIBULL_IDS)
 @pytest.mark.parametrize("method", ["cdf", "log_cdf", "sf", "log_sf"])
 def test_weibull_cumulative_methods_are_the_unit_exponential_on_the_power(
-    shape: float, scale: float, method: str
+    shape: float, scale: float, method: Method
 ) -> None:
     """`F(scale t ** (1 / shape)) = F_Exp(1)(t)`: two spellings of one variate, agreeing to a few ulps of `t`."""
     frame = pl.DataFrame({"t": _POWERS})
@@ -241,7 +243,7 @@ def test_weibull_cumulative_methods_are_the_unit_exponential_on_the_power(
 @pytest.mark.parametrize(("shape", "scale"), _WEIBULL_PARAMS, ids=_WEIBULL_IDS)
 @pytest.mark.parametrize("method", ["ppf", "isf"])
 def test_weibull_inverses_are_the_root_of_the_unit_exponential_inverses(
-    shape: float, scale: float, method: str
+    shape: float, scale: float, method: Method
 ) -> None:
     """`ppf(q) = scale ppf_Exp(1)(q) ** (1 / shape)`, the closed endpoints included (`0 ** a = 0`, `inf ** a = inf`)."""
     frame = pl.DataFrame({"q": _WEIBULL_QUANTILES})
@@ -253,7 +255,7 @@ def test_weibull_inverses_are_the_root_of_the_unit_exponential_inverses(
 
 @pytest.mark.parametrize("scale", _WEIBULL_SCALES, ids=lambda s: f"scale={s}")
 @pytest.mark.parametrize("method", ["pdf", "log_pdf", "cdf", "log_cdf", "sf", "log_sf"])
-def test_unit_shape_weibull_value_keyed_methods_match_the_exponential(scale: float, method: str) -> None:
+def test_unit_shape_weibull_value_keyed_methods_match_the_exponential(scale: float, method: Method) -> None:
     """`Weibull(1, scale)` is `Exponential(1 / scale)`, the support edge `0` and a point below it included."""
     frame = pl.DataFrame({"x": [-1.0, 0.0, 0.1 * scale, scale, 5.0 * scale, 40.0 * scale]})
     via_weibull = frame.select(r=getattr(Weibull(shape=1.0, scale=scale), method)(pl.col("x")))["r"]
@@ -262,11 +264,11 @@ def test_unit_shape_weibull_value_keyed_methods_match_the_exponential(scale: flo
 
 
 @pytest.mark.parametrize("scale", _WEIBULL_SCALES, ids=lambda s: f"scale={s}")
-@pytest.mark.parametrize("method", ["mean", "variance", "std", "median", "entropy"])
-def test_unit_shape_weibull_moments_match_the_exponential(scale: float, method: str) -> None:
+@pytest.mark.parametrize("moment", ["mean", "variance", "std", "median", "entropy"])
+def test_unit_shape_weibull_moments_match_the_exponential(scale: float, moment: Moment) -> None:
     """The gamma-function moments at `shape = 1` are `Gamma(2) = 1` and `Gamma(3) - 1 = 1`: the exponential's."""
-    via_weibull = pl.select(r=getattr(Weibull(shape=1.0, scale=scale), method)())["r"]
-    via_exponential = pl.select(r=getattr(Exponential(rate=1.0 / scale), method)())["r"]
+    via_weibull = pl.select(r=getattr(Weibull(shape=1.0, scale=scale), moment)())["r"]
+    via_exponential = pl.select(r=getattr(Exponential(rate=1.0 / scale), moment)())["r"]
     assert_series_equal(via_weibull, via_exponential, rel_tol=1e-13, abs_tol=0.0)
 
 
@@ -444,7 +446,7 @@ def test_poisson_log_pmf_is_the_gamma_log_density_at_shape_k_plus_one(rate: floa
 # One row per (method, value) with the exact answer of the `p = 1` point mass. Keyed by method name
 # and reached with `getattr`, as the rest of this file does: a lambda per row would only respell the
 # key it is already filed under.
-_MASS_POINT_CASES: dict[str, list[tuple[float, float]]] = {
+_MASS_POINT_CASES: dict[Method, list[tuple[float, float]]] = {
     "pmf": [(-1.0, 0.0), (0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (2.0, 0.0), (10.0, 0.0)],
     "log_pmf": [(-1.0, _NEG_INF), (0.0, _NEG_INF), (0.5, _NEG_INF), (1.0, 0.0), (2.0, _NEG_INF)],
     "cdf": [(-1.0, 0.0), (0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (2.0, 1.0), (1e6, 1.0)],
@@ -456,7 +458,7 @@ _MASS_POINT_CASES: dict[str, list[tuple[float, float]]] = {
 
 @pytest.mark.parametrize(("method", "cases"), _MASS_POINT_CASES.items())
 def test_degenerate_geometric_value_keyed_method(
-    method: str, cases: list[tuple[float, float]], single_row_frame: pl.DataFrame
+    method: Method, cases: list[tuple[float, float]], single_row_frame: pl.DataFrame
 ) -> None:
     """Exact, and never `NaN`: `0 * -inf` must not reach the result on either side of the support."""
     for value, expected in cases:
@@ -466,7 +468,9 @@ def test_degenerate_geometric_value_keyed_method(
 
 
 @pytest.mark.parametrize(("method", "cases"), _MASS_POINT_CASES.items())
-def test_degenerate_geometric_value_keyed_method_from_a_column(method: str, cases: list[tuple[float, float]]) -> None:
+def test_degenerate_geometric_value_keyed_method_from_a_column(
+    method: Method, cases: list[tuple[float, float]]
+) -> None:
     """The per-row path answers identically: `p = 1` is a value, not a constant-folding artefact."""
     frame = pl.DataFrame({"p": [1.0] * len(cases), "v": [v for v, _ in cases]})
     got = frame.select(r=getattr(Geometric(p=pl.col("p")), method)(pl.col("v")))["r"].to_list()
@@ -487,7 +491,7 @@ def test_degenerate_geometric_inverses_collapse_to_the_mass_point(
 
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_degenerate_geometric_inverses_collapse_to_the_mass_point_from_a_column(method: str) -> None:
+def test_degenerate_geometric_inverses_collapse_to_the_mass_point_from_a_column(method: Method) -> None:
     """The per-row path short-circuits on `p == 1` too: `p = 1` is a value, not a constant-folding artefact."""
     frame = pl.DataFrame({"p": [1.0] * len(_DEGENERATE_QUANTILES), "q": _DEGENERATE_QUANTILES})
     got = frame.select(r=getattr(Geometric(p=pl.col("p")), method)(pl.col("q")))["r"].to_list()
@@ -516,7 +520,7 @@ def test_degenerate_geometric_sample_is_always_the_mass_point() -> None:
 
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_degenerate_negative_binomial_inverses_collapse_to_the_mass_point(method: str) -> None:
+def test_degenerate_negative_binomial_inverses_collapse_to_the_mass_point(method: Method) -> None:
     """At `p = 1` every quantile is `0`, from a constant `p` and from a column of them."""
     frame = pl.DataFrame({"p": [1.0] * len(_DEGENERATE_QUANTILES), "q": _DEGENERATE_QUANTILES})
     for dist in (NegativeBinomial(r=2.5, p=1.0), NegativeBinomial(r=2.5, p=pl.col("p"))):

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import DistSpec
+    from tests._registry import DistSpec, Method
 
 
 # The output-name half.
@@ -52,7 +52,7 @@ def test_samples_with_column_params_keeps_root_name(spec: DistSpec, contract_fra
 
 @pytest.mark.parametrize("method", VALUE_KEYED_METHODS)
 def test_value_keyed_keeps_value_root_name(
-    dist: _UnivariateDistribution, method: str, contract_frame: pl.DataFrame
+    dist: _UnivariateDistribution, method: Method, contract_frame: pl.DataFrame
 ) -> None:
     """`cdf(pl.col("q"))` is named `"q"`.
 

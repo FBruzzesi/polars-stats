@@ -137,6 +137,24 @@ CATEGORIES: tuple[Category, ...] = ("OK", "PANIC", "UNDERFLOW", "SIGN", "NAN", "
 materially worse than one that returns a wrong number, so it does not belong under `NAN`."""
 
 Params = tuple[float, ...]
+AuditedMethodName = Literal[
+    "pdf",
+    "log_pdf",
+    "pmf",
+    "log_pmf",
+    "cdf",
+    "log_cdf",
+    "sf",
+    "log_sf",
+    "ppf",
+    "isf",
+    "mean",
+    "variance",
+    "std",
+    "median",
+    "entropy",
+]
+"""Every method the audit can probe: the value-keyed ones and the moments, each a public method name."""
 Origin = Literal["danger", "random", "moment"]
 """Why a probe exists: a curated danger point, a random sample, or a method with no point at all."""
 
@@ -2313,7 +2331,7 @@ def discrete_quantile_points(_params: Params, rng: random.Random, count: int) ->
 class AuditedMethod:
     """One audited method: how to probe it, what to compare against, and what it claims."""
 
-    name: str
+    name: AuditedMethodName
     oracle: Oracle | SeededOracle
     tolerance: float
     points: Points | None = None
@@ -3091,7 +3109,7 @@ class Probe:
     """One evaluated (distribution, method, parameters, point) triple and its verdict."""
 
     distribution: str
-    method: str
+    method: AuditedMethodName
     params: Params
     x: float | None
     origin: Origin

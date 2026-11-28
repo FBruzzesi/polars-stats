@@ -188,7 +188,7 @@ def test_discreteuniform_sf_below_min_is_exactly_one_for_every_support_count_up_
 
 
 @pytest.mark.parametrize("method", ["cdf", "log_cdf"])
-def test_discreteuniform_saturates_for_an_int_value_past_int64_half(method: str) -> None:
+def test_discreteuniform_saturates_for_an_int_value_past_int64_half(method: Method) -> None:
     """The `value >= max` branch discards a wrapped count, so the `int` and `float` spellings agree."""
     dist = DiscreteUniform(min=0, max=10)
     point = 2**63 - 1
@@ -220,7 +220,7 @@ def test_discreteuniform_is_exact_for_an_int_value_in_a_narrow_support_past_the_
 
 @pytest.mark.parametrize("n", [10_001, 10**5, 10**7, 10**9])
 @pytest.mark.parametrize("method", ["log_cdf", "log_sf"])
-def test_discreteuniform_log_saturation_zone_reads_the_tail(method: str, n: int) -> None:
+def test_discreteuniform_log_saturation_zone_reads_the_tail(method: Method, n: int) -> None:
     """One step inside each end, the log reads `log1p(-1/N)` rather than the log of a ratio rounded to 1."""
     lo, hi = 0, n - 1
     point = float(hi - 1) if method == "log_cdf" else float(lo)
@@ -369,7 +369,7 @@ def test_discreteuniform_isf_round_trips_every_support_point_to_within_one_step(
 
 @pytest.mark.parametrize("moment", ["mean", "median"])
 @pytest.mark.parametrize(("lo", "hi"), [(2**62, 2**62 + 10), (2**62, 2**63 - 1), (-(2**61), 2**61 + 1)])
-def test_discreteuniform_midpoint_does_not_wrap_near_the_int64_ceiling(moment: str, lo: int, hi: int) -> None:
+def test_discreteuniform_midpoint_does_not_wrap_near_the_int64_ceiling(moment: Moment, lo: int, hi: int) -> None:
     """`min + max` overflows `Int64` well inside the validated range; the oracle is the exact midpoint.
 
     `mean` and `median` compute it independently, so both are probed.
@@ -828,7 +828,7 @@ _GUMBEL_ISF_NEAR_ZERO = [
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_gumbel_inverses_keep_relative_digits_where_the_quantile_crosses_zero(regime: Regime, method: str) -> None:
+def test_gumbel_inverses_keep_relative_digits_where_the_quantile_crosses_zero(regime: Regime, method: Method) -> None:
     """`-ln(-ln q)` near `q = 1/e` takes the `ln` of a number within an ulp of `1` and keeps no relative digits (`9e-2`
     off at `q = 1/e - 1 ulp`); reading `z` off `e q - 1` keeps them to an ulp or two."""
     cases = _GUMBEL_PPF_NEAR_ZERO if method == "ppf" else _GUMBEL_ISF_NEAR_ZERO

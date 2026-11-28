@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
@@ -8,6 +9,9 @@ from scipy.stats import binom as scipy_binom
 
 from polars_stats import Beta, Binomial
 from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+
+if TYPE_CHECKING:
+    from tests._registry import Method, Moment
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _NS = [1, 5, 10]
@@ -111,7 +115,7 @@ def test_ppf_at_one_returns_the_support_maximum(n: int, p: float) -> None:
 
 # NOTE: Deliberate divergences from scipy, recorded here rather than rediscovered as surprises.
 
-_MOMENTS = ("mean", "variance", "std", "entropy")
+_MOMENTS: tuple[Moment, ...] = ("mean", "variance", "std", "entropy")
 
 
 def test_scipy_answers_a_float_n_with_nan() -> None:
@@ -124,7 +128,7 @@ def test_scipy_answers_a_float_n_with_nan() -> None:
 
 @pytest.mark.parametrize("n", [2.7, 2.0])
 @pytest.mark.parametrize("method", ["pmf", "cdf", "sf", *_MOMENTS])
-def test_float_n_raises_where_scipy_returns_nan(method: str, n: float) -> None:
+def test_float_n_raises_where_scipy_returns_nan(method: Method | Moment, n: float) -> None:
     """A float `n` column raises here, where a `nan` would flow on into whatever consumes it.
 
     The divergence is wider than the fractional case, since the check reads the dtype: `2.0` raises

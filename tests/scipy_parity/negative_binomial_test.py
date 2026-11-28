@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
@@ -8,6 +9,9 @@ from scipy.stats import nbinom as scipy_nbinom
 
 from polars_stats import NegativeBinomial
 from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+
+if TYPE_CHECKING:
+    from tests._registry import Method
 
 # scipy's `n` is `r` here. A non-integer `r` is the Polya extension, which scipy evaluates too.
 _RS = [0.5, 1.0, 2.5, 10.0, 300.0]
@@ -81,7 +85,7 @@ def test_log_tails_stay_finite_beyond_the_linear_underflow(r: float, p: float) -
 
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_an_inverse_whose_tail_runs_out_of_terms_is_nan(method: str) -> None:
+def test_an_inverse_whose_tail_runs_out_of_terms_is_nan(method: Method) -> None:
     """At `r = 1e17, p = 1/2` the median sits where the incomplete beta runs out of terms: `NaN`, not a count."""
     got = pl.DataFrame({"q": [0.5]}).select(r=getattr(NegativeBinomial(r=1e17, p=0.5), method)(pl.col("q")))["r"]
     assert math.isnan(got.item())

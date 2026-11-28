@@ -1013,7 +1013,7 @@ class SweepPayload(TypedDict):
     rows: list[int]
     n_samples: list[int]
     regimes: list[str]
-    methods: list[str]
+    methods: list[Method]
     budget: dict[str, float]
     seed: int
 
@@ -1023,6 +1023,7 @@ class ResultPayload(TypedDict):
 
     regime: Regime
     method: str
+    """The report label, the method actually called (`density` -> `pdf` / `pmf`), so not a `Method`."""
     rows: int
     n_samples: int | None
     measurements: dict[str, MeasurementPayload]
