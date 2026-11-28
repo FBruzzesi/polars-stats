@@ -73,6 +73,9 @@ Method = Literal["pdf", "pmf", "log_pdf", "log_pmf", "cdf", "log_cdf", "sf", "lo
 VALUE_KEYED_METHODS: tuple[Method, ...] = ("cdf", "log_cdf", "sf", "log_sf", "ppf", "isf")
 """The value-keyed methods every family has. The density pair is family-specific; see `density`."""
 
+FamilyAgnosticMethod = Literal["density", "log_density", "cdf", "log_cdf", "sf", "log_sf", "ppf", "isf"]
+"""Every value-keyed method with the density pair named for either family; `density` and `log_density` resolve it."""
+
 
 def point_column(method: Method) -> str:
     """The contract-frame column `method` reads.

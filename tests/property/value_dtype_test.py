@@ -29,8 +29,9 @@ from tests._polars_compat import assert_series_equal, available_dtypes
 from tests._registry import ALL_SPECS, density, log_density
 
 if TYPE_CHECKING:
+    from polars_stats._typing import SamplerFunction
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import DistSpec
+    from tests._registry import DistSpec, Moment
 
 _VALUE_DTYPES = (
     pl.Int64(),
@@ -132,7 +133,9 @@ def test_non_numeric_value_column_raises(dist: _UnivariateDistribution, series: 
 
 @pytest.mark.parametrize("series", _NON_NUMERIC_COLUMNS, ids=lambda s: str(s.dtype))
 @pytest.mark.parametrize("method", ["mean", "sample"], ids=str)
-def test_non_numeric_parameter_column_raises_from_the_plugin(series: pl.Series, method: str) -> None:
+def test_non_numeric_parameter_column_raises_from_the_plugin(
+    series: pl.Series, method: Moment | SamplerFunction
+) -> None:
     """A non-numeric *parameter* raises `ComputeError` from Rust, on a moment and on a sampler alike."""
     dist = Normal(mu="mu", sigma=1.0)
     expr = dist.mean() if method == "mean" else dist.sample(seed=0)

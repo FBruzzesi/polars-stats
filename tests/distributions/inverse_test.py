@@ -18,12 +18,12 @@ import pytest
 from tests._registry import DISCRETE_SPECS, DRIVER_REGIMES
 
 if TYPE_CHECKING:
-    from tests._registry import DistSpec, Regime
+    from tests._registry import DistSpec, Method, Regime
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_the_closed_endpoints_are_the_support_bounds(spec: DistSpec, method: str, regime: Regime) -> None:
+def test_the_closed_endpoints_are_the_support_bounds(spec: DistSpec, method: Method, regime: Regime) -> None:
     """`ppf(0)` is the lower bound and `ppf(1)` the upper; `isf` answers them the other way round.
 
     Both directions diverge from scipy for the discrete families, whose generic `ppf(0)` reports the
@@ -43,7 +43,7 @@ def test_the_closed_endpoints_are_the_support_bounds(spec: DistSpec, method: str
 @pytest.mark.parametrize("spec", DISCRETE_SPECS, ids=lambda spec: spec.name)
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize("method", ["ppf", "isf"])
-def test_a_discrete_inverse_is_integer_valued(spec: DistSpec, method: str, regime: Regime) -> None:
+def test_a_discrete_inverse_is_integer_valued(spec: DistSpec, method: Method, regime: Regime) -> None:
     """A discrete inverse lands on a support point, so it has no fractional part.
 
     Parity compares the *value* against scipy at a tolerance, which a `0.5`-off answer inside the

@@ -23,13 +23,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import DistSpec, Regime
+    from tests._registry import DistSpec, FamilyAgnosticMethod, Regime
 
 _NEG_INF = -math.inf
 
 # Method -> (value below the support, value above it). `log_sf` is `log(1) = 0` below and `-inf`
 # above; `log_cdf` the mirror. The density is `0` on both sides, so its log is `-inf` on both.
-_EXPECTED: dict[str, tuple[float, float]] = {
+_EXPECTED: dict[FamilyAgnosticMethod, tuple[float, float]] = {
     "cdf": (0.0, 1.0),
     "log_cdf": (_NEG_INF, 0.0),
     "sf": (1.0, 0.0),
@@ -39,7 +39,7 @@ _EXPECTED: dict[str, tuple[float, float]] = {
 }
 
 
-def _call(dist: _UnivariateDistribution, method: str, value: pl.Expr) -> pl.Expr:
+def _call(dist: _UnivariateDistribution, method: FamilyAgnosticMethod, value: pl.Expr) -> pl.Expr:
     """One method by name, the family-specific density pair reached through the registry helpers."""
     if method == "density":
         return density(dist, value)
@@ -51,7 +51,9 @@ def _call(dist: _UnivariateDistribution, method: str, value: pl.Expr) -> pl.Expr
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize("method", list(_EXPECTED))
-def test_off_support_answers_are_the_saturated_constants(spec: DistSpec, method: str, regime: Regime) -> None:
+def test_off_support_answers_are_the_saturated_constants(
+    spec: DistSpec, method: FamilyAgnosticMethod, regime: Regime
+) -> None:
     """Below the support and above it, on whichever sides the support is bounded.
 
     A distribution unbounded on both sides has no off-support point to probe and says so, rather than
@@ -76,7 +78,7 @@ def test_off_support_answers_are_the_saturated_constants(spec: DistSpec, method:
 # and `LogNormal`, `1 / width` for `Uniform`, `rate` for `Exponential`).
 #
 # Discrete rows are excluded because `cdf(lo)` is `pmf(lo)`, not `0`.
-_AT_ENDPOINT: dict[str, tuple[float, float]] = {
+_AT_ENDPOINT: dict[FamilyAgnosticMethod, tuple[float, float]] = {
     "cdf": (0.0, 1.0),
     "log_cdf": (_NEG_INF, 0.0),
     "sf": (1.0, 0.0),
@@ -88,7 +90,7 @@ _AT_ENDPOINT: dict[str, tuple[float, float]] = {
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize("method", list(_AT_ENDPOINT))
 def test_a_finite_endpoint_of_a_continuous_support_is_already_saturated(
-    spec: DistSpec, method: str, regime: Regime
+    spec: DistSpec, method: FamilyAgnosticMethod, regime: Regime
 ) -> None:
     """`cdf(lo) == 0` and `cdf(hi) == 1` exactly, on whichever endpoints are finite.
 
