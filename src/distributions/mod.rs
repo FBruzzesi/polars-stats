@@ -389,6 +389,16 @@ pub(crate) trait ParamPair: ScalarParams<2> {
         let [a, b] = self.args();
         value_keyed_scalar(value, &derive(a, b), select)
     }
+
+    /// [`Self::value_keyed`] for a constructor that can fail, as `statrs`' do.
+    fn try_value_keyed<State>(
+        &self,
+        value: &Series,
+        build: impl FnOnce(f64, f64) -> PolarsResult<State>,
+        body: impl Fn(&State, f64) -> Option<f64>,
+    ) -> PolarsResult<Series> {
+        value_keyed_scalar(value, &self.build(build)?, body)
+    }
 }
 
 impl<P: ScalarParams<2>> ParamPair for P {}

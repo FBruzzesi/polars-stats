@@ -16,7 +16,7 @@ use crate::distributions::gamma::{
 };
 use crate::distributions::{
     coerce_f64, expm1, param_keyed, validated_pair, value_keyed_derived_ternary,
-    value_keyed_scalar, value_keyed_ternary, ParamDomain, Tail, Tails,
+    value_keyed_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -35,36 +35,17 @@ fn build_dist(a: f64, b: f64) -> PolarsResult<Beta> {
     Beta::new(a, b).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin builds through
-/// [`Self::build`], so it cannot rebuild per row.
 #[derive(serde::Deserialize)]
 struct BetaParams {
     a: f64,
     b: f64,
 }
 
-impl BetaParams {
-    fn build(&self) -> PolarsResult<Beta> {
-        A.check(self.a)?;
-        B.check(self.b)?;
-        build_dist(self.a, self.b)
-    }
+impl ScalarParams<2> for BetaParams {
+    const DOMAINS: [ParamDomain; 2] = [A, B];
 
-    fn value_keyed<Body>(&self, value: &Series, body: Body) -> PolarsResult<Series>
-    where
-        Body: Fn(&Beta, f64) -> Option<f64>,
-    {
-        value_keyed_scalar(value, &self.build()?, body)
-    }
-
-    fn incomplete_beta_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&IncompleteBeta, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        A.check(self.a)?;
-        B.check(self.b)?;
-        value_keyed_scalar(value, &IncompleteBeta::new(self.a, self.b), select)
+    fn args(&self) -> [f64; 2] {
+        [self.a, self.b]
     }
 }
 
@@ -419,7 +400,7 @@ fn beta_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<BetaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -428,7 +409,7 @@ fn beta_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<BetaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 
@@ -539,42 +520,42 @@ fn beta_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.incomplete_beta_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.incomplete_beta_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, isf_value)
 }
 
 /// Differential entropy (nats), `ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)`:
