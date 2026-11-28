@@ -12,8 +12,8 @@ use rand::distr::{Distribution, StandardUniform};
 
 use crate::distributions::uniform::Bounds;
 use crate::distributions::{
-    on_unit_interval, validated_triple, value_keyed_quaternary, value_keyed_scalar, PairDomain,
-    ParamDomain,
+    on_unit_interval, validated_triple, value_keyed_quaternary, PairDomain, ParamDomain,
+    ParamTriple, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -75,7 +75,6 @@ fn build_dist(min: f64, mode: f64, max: f64) -> PolarsResult<Triangle> {
     Ok(Triangle::new(min, mode, max))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct TriangularParams {
     min: f64,
@@ -83,23 +82,17 @@ struct TriangularParams {
     max: f64,
 }
 
-impl TriangularParams {
-    fn build(&self) -> PolarsResult<Triangle> {
-        MIN.check(self.min)?;
-        MODE.check(self.mode)?;
-        MAX.check(self.max)?;
-        Bounds::check(self.min, self.max)?;
-        ModeAtLeastMin::check(self.min, self.mode)?;
-        ModeAtMostMax::check(self.max, self.mode)?;
-        Ok(Triangle::new(self.min, self.mode, self.max))
+impl ScalarParams<3> for TriangularParams {
+    const DOMAINS: [ParamDomain; 3] = [MIN, MODE, MAX];
+
+    fn args(&self) -> [f64; 3] {
+        [self.min, self.mode, self.max]
     }
 
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&Triangle, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        value_keyed_scalar(value, &self.build()?, select)
+    fn check_joint(&self) -> PolarsResult<()> {
+        Bounds::check(self.min, self.max)?;
+        ModeAtLeastMin::check(self.min, self.mode)?;
+        ModeAtMostMax::check(self.max, self.mode)
     }
 }
 
@@ -474,42 +467,42 @@ fn triangular_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn triangular_pdf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_ln_pdf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_cdf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_ln_cdf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_sf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_ln_sf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_ppf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn triangular_isf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.value_keyed(&inputs[0], Triangle::new, isf_value)
 }
 
 /// The validated `max`, which the Python moments gate on.
@@ -535,7 +528,7 @@ fn triangular_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<TriangularParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -544,7 +537,7 @@ fn triangular_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<TriangularParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 
