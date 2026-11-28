@@ -345,9 +345,9 @@ where
 
 /// The constant parameters a `_scalar` twin deserialises from its kwargs, checked once per call.
 ///
-/// Every method of [`ParamPair`] ends in [`value_keyed_scalar`], the instantiation the column
-/// driver's length-1 branch runs, so the kwargs and length-1 spellings of a constant
-/// parameterisation agree bit for bit.
+/// Every method of the arity traits ([`SingleParam`], [`ParamPair`]) ends in [`value_keyed_scalar`],
+/// the instantiation the column driver's length-1 branch runs, so the kwargs and length-1 spellings
+/// of a constant parameterisation agree bit for bit.
 pub(crate) trait ScalarParams<const N: usize> {
     /// One domain per parameter, in [`Self::args`] order.
     const DOMAINS: [ParamDomain; N];
@@ -368,6 +368,27 @@ pub(crate) trait ScalarParams<const N: usize> {
         self.check_joint()
     }
 }
+
+pub(crate) trait SingleParam: ScalarParams<1> {
+    fn build<State>(&self, build: impl FnOnce(f64) -> PolarsResult<State>) -> PolarsResult<State> {
+        self.check()?;
+        let [a] = self.args();
+        build(a)
+    }
+
+    fn value_keyed<Branches>(
+        &self,
+        value: &Series,
+        derive: impl FnOnce(f64) -> Branches,
+        select: impl Fn(&Branches, f64) -> Option<f64>,
+    ) -> PolarsResult<Series> {
+        self.check()?;
+        let [a] = self.args();
+        value_keyed_scalar(value, &derive(a), select)
+    }
+}
+
+impl<P: ScalarParams<1>> SingleParam for P {}
 
 pub(crate) trait ParamPair: ScalarParams<2> {
     fn build<State>(

@@ -4,8 +4,8 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Exp;
 
 use crate::distributions::{
-    expm1, on_unit_interval, validated_param, value_keyed_derived_binary, value_keyed_scalar,
-    ParamDomain, Sides,
+    expm1, on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain,
+    ScalarParams, Sides, SingleParam,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
@@ -18,26 +18,16 @@ fn build_dist(rate: f64) -> PolarsResult<Exp> {
     Exp::new(rate).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameter, deserialised once per call; every `_scalar` twin checks it once here.
 #[derive(serde::Deserialize)]
 struct ExponentialParams {
     rate: f64,
 }
 
-impl ExponentialParams {
-    fn build(&self) -> PolarsResult<Exp> {
-        RATE.check(self.rate)?;
-        build_dist(self.rate)
-    }
+impl ScalarParams<1> for ExponentialParams {
+    const DOMAINS: [ParamDomain; 1] = [RATE];
 
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        RATE.check(self.rate)?;
-        value_keyed_scalar(value, &derive(self.rate), select)
+    fn args(&self) -> [f64; 1] {
+        [self.rate]
     }
 }
 
@@ -238,7 +228,7 @@ fn exponential_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<ExponentialParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -247,7 +237,7 @@ fn exponential_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<ExponentialParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

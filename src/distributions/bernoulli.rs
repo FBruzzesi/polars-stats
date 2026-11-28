@@ -5,7 +5,8 @@ use pyo3_polars::derive::polars_expr;
 use rand::RngExt;
 
 use crate::distributions::{
-    on_unit_interval, validated_param, value_keyed_derived_binary, value_keyed_scalar, ParamDomain,
+    on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
+    SingleParam,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_bool_output, samples_by_index,
@@ -14,21 +15,16 @@ use crate::rng::{
 
 const P: ParamDomain = ParamDomain::probability("p");
 
-/// Constant parameter, deserialised once per call; every `_scalar` twin checks it once here.
 #[derive(serde::Deserialize)]
 struct BernoulliParams {
     p: f64,
 }
 
-impl BernoulliParams {
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        P.check(self.p)?;
-        value_keyed_scalar(value, &derive(self.p), select)
+impl ScalarParams<1> for BernoulliParams {
+    const DOMAINS: [ParamDomain; 1] = [P];
+
+    fn args(&self) -> [f64; 1] {
+        [self.p]
     }
 }
 
@@ -258,7 +254,7 @@ fn bernoulli_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<BernoulliParams>,
 ) -> PolarsResult<Series> {
-    P.check(kwargs.params.p)?;
+    kwargs.params.check()?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&kwargs.params.p, rng))
 }
 
@@ -267,7 +263,7 @@ fn bernoulli_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<BernoulliParams>,
 ) -> PolarsResult<Series> {
-    P.check(kwargs.params.p)?;
+    kwargs.params.check()?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
         draw(&kwargs.params.p, rng)
     })
