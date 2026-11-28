@@ -142,23 +142,24 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       `sample_per_row_ternary` / `samples_per_row_ternary` (two, passing each parameter's coercer and the
       `check_params` pass) or `sample_per_row_quaternary` / `samples_per_row_quaternary` (three floats, passing the
       `check_params` pass), plus a `build` that constructs the row's draw state. The constant-parameter fast paths
-      `<name>_sample_scalar` / `<name>_samples_scalar` build once from `SampleScalarKwargs<<Name>Params>` /
-      `SamplesScalarKwargs<<Name>Params>` and hand `sample_by_index` / `samples_by_index` the row index and a draw
-      closure. Every driver takes its output dtype from what `draw` returns, so no call site names a polars type.
-      Give the distribution one named `fn draw` and call it from all four shells; that shared call, not a test, is
-      what keeps them byte-identical.
+      `<name>_sample_scalar` / `<name>_samples_scalar` build once through `kwargs.params.build(build_dist)` on
+      `SampleScalarKwargs<<Name>Params>` / `SamplesScalarKwargs<<Name>Params>` and hand `sample_by_index` /
+      `samples_by_index` the row index and a draw closure. Every driver takes its output dtype from what `draw`
+      returns, so no call site names a polars type. Give the distribution one named `fn draw` and call it from all
+      four shells; that shared call, not a test, is what keeps them byte-identical.
     * When a method needs a **special function** (`erf`, log-gamma, regularized incomplete beta/gamma, ...) or has
       no elementary closed form: bind it in `statrs` (`pdf` / `pmf`, `cdf`, `ppf`, `ln_pdf` / `ln_pmf`, native `sf`,
       native `median`). Write one named `*_value` body per method, `fn cdf_value(dist: &Dist, v: f64) -> Option<f64>`,
       and call it from two one-line shells: the per-row `<name>_<method>` over the distribution's own `value_keyed`
       helper (itself one line over `value_keyed_ternary` in `src/distributions/mod.rs`, or `value_keyed_binary` for
       one parameter, passing the coercers, `check_params` and `build_dist`), and the constant-parameter
-      `<name>_<method>_scalar` over `kwargs.value_keyed(&inputs[0], <method>_value)`, an inherent method on the
-      distribution's `<Name>Params` struct that builds once through `Self::build` and maps the body through
-      `value_keyed_scalar`. The driver's constant branch (every parameter length 1) calls the same `value_keyed_scalar`
+      `<name>_<method>_scalar` over `kwargs.try_value_keyed(&inputs[0], build_dist, <method>_value)`, which checks
+      the constant, builds once and maps the body through `value_keyed_scalar` (a state built in this repository,
+      whose constructor cannot fail, goes through `kwargs.value_keyed(&inputs[0], ScaledGamma::new, <method>_value)`
+      instead). The driver's constant branch (every parameter length 1) calls the same `value_keyed_scalar`
       with the same body, so a Python scalar and a length-1 literal or aggregate run one instantiation and agree bit
-      for bit. Putting the builder on the kwargs struct is what makes the hoist structural: a shell cannot build the
-      distribution itself, so it cannot rebuild per row.
+      for bit. The hoist is structural: the shell passes `build_dist` without calling it, and the trait method calls
+      it once, so no shell can rebuild per row.
     * When a method is an **elementary** closed form (no special function: a Normal's
       `0.5*log(2*pi*e*sigma^2)`, a Bernoulli's `1 - p` at 0, `mean = n*p`, ...), the test is **whether every row
       reaches the validator**, not whether Polars can express the arithmetic:
@@ -194,16 +195,21 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
           `value_keyed_quaternary(inputs, check_params, build, select)` directly. `discrete_uniform.rs`'s six
           `point_keyed` methods keep polars' `try_ternary_elementwise` instead, to hold an integer point in integer
           arithmetic. The
-          `_scalar` twin is `kwargs.value_keyed(&inputs[0], derive, select)`, an inherent method that checks the
-          constant and calls `value_keyed_scalar(value, &derive(p), select)`, the same call the driver's constant
-          branch makes.
+          `_scalar` twin is `kwargs.value_keyed(&inputs[0], derive, select)`, which checks the constant and calls
+          `value_keyed_scalar(value, &derive(p), select)`, the same call the driver's constant branch makes.
     * State each parameter's domain once as a `ParamDomain` constant (`ParamDomain::finite("mu")`,
       `ParamDomain::positive("sigma")`, `ParamDomain::probability("p")`; for any other rule, add a `Rule` variant)
       and a joint constraint as a unit struct implementing `PairDomain` (`uniform.rs`'s `Bounds`). Every
       column-parameter plugin runs `check_column` / `check_columns` over its parameter columns before its row loop,
-      and every `<Name>Params::build` runs `check` once, so an invalid parameter raises the same `ComputeError` in
-      both regimes whatever else its row holds. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs`
-      constructor for the row loops; behind the pass it cannot fail.
+      and every `_scalar` twin runs `<Name>Params`' `check` once, so an invalid parameter raises the same
+      `ComputeError` in both regimes whatever else its row holds. In the distribution's file, `<Name>Params`
+      implements `ScalarParams<N>` (defined in `mod.rs`): `DOMAINS` lists the constants in `args()` order, and a
+      joint rule goes in `check_joint`, which `check` runs after the domains (`uniform.rs`, `triangular.rs`). The
+      blanket `SingleParam` / `ParamPair` / `ParamTriple` traits then supply `build`, `value_keyed` and, for two
+      parameters, `try_value_keyed`; import the one matching the arity. A parameter that is not an `f64`
+      (`Binomial`'s `n`, `DiscreteUniform`'s bounds) cannot ride `args()`, so those two keep inherent methods on
+      their `<Name>Params`. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs` constructor for the
+      row loops; behind the pass it cannot fail.
 2. **Python.** Add `polars_stats/distributions/_<name>.py`, subclassing `ContinuousDistribution` or
    `DiscreteDistribution`. In `__init__`, coerce each parameter with `coerce_param` / `coerce_n` (types only, **never
    validate values** at construction, let invalid values raise in Rust) and store the fast-path bundle
