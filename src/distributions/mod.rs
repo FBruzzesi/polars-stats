@@ -343,6 +343,56 @@ where
     Ok(out.into_series())
 }
 
+/// The constant parameters a `_scalar` twin deserialises from its kwargs, checked once per call.
+///
+/// Every method of [`ParamPair`] ends in [`value_keyed_scalar`], the instantiation the column
+/// driver's length-1 branch runs, so the kwargs and length-1 spellings of a constant
+/// parameterisation agree bit for bit.
+pub(crate) trait ScalarParams<const N: usize> {
+    /// One domain per parameter, in [`Self::args`] order.
+    const DOMAINS: [ParamDomain; N];
+
+    /// The parameters in `_param_exprs` order.
+    fn args(&self) -> [f64; N];
+
+    /// The rules that span parameters, run after every parameter passed its own domain.
+    fn check_joint(&self) -> PolarsResult<()> {
+        Ok(())
+    }
+
+    fn check(&self) -> PolarsResult<()> {
+        Self::DOMAINS
+            .iter()
+            .zip(self.args())
+            .try_for_each(|(domain, value)| domain.check(value))?;
+        self.check_joint()
+    }
+}
+
+pub(crate) trait ParamPair: ScalarParams<2> {
+    fn build<State>(
+        &self,
+        build: impl FnOnce(f64, f64) -> PolarsResult<State>,
+    ) -> PolarsResult<State> {
+        self.check()?;
+        let [a, b] = self.args();
+        build(a, b)
+    }
+
+    fn value_keyed<Branches>(
+        &self,
+        value: &Series,
+        derive: impl FnOnce(f64, f64) -> Branches,
+        select: impl Fn(&Branches, f64) -> Option<f64>,
+    ) -> PolarsResult<Series> {
+        self.check()?;
+        let [a, b] = self.args();
+        value_keyed_scalar(value, &derive(a, b), select)
+    }
+}
+
+impl<P: ScalarParams<2>> ParamPair for P {}
+
 /// A `Float64` column written chunk by chunk into one zeroed buffer, whose validity bitmap is
 /// allocated at the first null row: a call without a null never builds one.
 struct LazyNullOutput {

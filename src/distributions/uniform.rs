@@ -3,8 +3,8 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::{Distribution, StandardUniform};
 
 use crate::distributions::{
-    coerce_f64, on_unit_interval, param_keyed, value_keyed_derived_ternary, value_keyed_scalar,
-    PairDomain, ParamDomain,
+    coerce_f64, on_unit_interval, param_keyed, value_keyed_derived_ternary, PairDomain,
+    ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -41,22 +41,21 @@ fn check_params(min: &Float64Chunked, max: &Float64Chunked) -> PolarsResult<()> 
     Bounds::check_columns(min, max)
 }
 
-/// Constant parameters, deserialised once per call; every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct UniformParams {
     min: f64,
     max: f64,
 }
 
-impl UniformParams {
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64, f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        checked_bounds(self.min, self.max)?;
-        value_keyed_scalar(value, &derive(self.min, self.max), select)
+impl ScalarParams<2> for UniformParams {
+    const DOMAINS: [ParamDomain; 2] = [MIN, MAX];
+
+    fn args(&self) -> [f64; 2] {
+        [self.min, self.max]
+    }
+
+    fn check_joint(&self) -> PolarsResult<()> {
+        Bounds::check(self.min, self.max)
     }
 }
 

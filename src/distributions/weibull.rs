@@ -10,7 +10,7 @@ use statrs::function::gamma::ln_gamma;
 
 use crate::distributions::{
     coerce_f64, expm1, exponential, on_unit_interval, param_keyed, polynomial, scale_exp,
-    validated_pair, value_keyed_derived_ternary, value_keyed_scalar, ParamDomain, Sides,
+    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Sides,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -29,32 +29,17 @@ fn build_dist(shape: f64, scale: f64) -> PolarsResult<Weibull> {
     Weibull::new(shape, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct WeibullParams {
     shape: f64,
     scale: f64,
 }
 
-impl WeibullParams {
-    fn check(&self) -> PolarsResult<()> {
-        SHAPE.check(self.shape)?;
-        SCALE.check(self.scale)
-    }
+impl ScalarParams<2> for WeibullParams {
+    const DOMAINS: [ParamDomain; 2] = [SHAPE, SCALE];
 
-    fn build(&self) -> PolarsResult<Weibull> {
-        self.check()?;
-        build_dist(self.shape, self.scale)
-    }
-
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64, f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &derive(self.shape, self.scale), select)
+    fn args(&self) -> [f64; 2] {
+        [self.shape, self.scale]
     }
 }
 
@@ -411,7 +396,7 @@ fn weibull_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<WeibullParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -420,7 +405,7 @@ fn weibull_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<WeibullParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

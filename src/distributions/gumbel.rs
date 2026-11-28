@@ -6,7 +6,7 @@ use rand::distr::{Distribution as RandDistribution, Open01};
 
 use crate::distributions::{
     coerce_f64, expm1, ln_abs_expm1, on_the_line, on_unit_interval, standardise, unstandardise,
-    validated_pair, value_keyed_derived_ternary, value_keyed_scalar, ParamDomain,
+    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -24,28 +24,18 @@ fn check_params(loc: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()
     SCALE.check_column(scale)
 }
 
-/// Constant parameters, deserialised once per call, and the sampler's per-row state. Every `_scalar` twin checks
-/// them once here.
+/// Doubles as the sampler's per-row state.
 #[derive(serde::Deserialize)]
 struct GumbelParams {
     loc: f64,
     scale: f64,
 }
 
-impl GumbelParams {
-    fn check(&self) -> PolarsResult<()> {
-        LOC.check(self.loc)?;
-        SCALE.check(self.scale)
-    }
+impl ScalarParams<2> for GumbelParams {
+    const DOMAINS: [ParamDomain; 2] = [LOC, SCALE];
 
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64, f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &derive(self.loc, self.scale), select)
+    fn args(&self) -> [f64; 2] {
+        [self.loc, self.scale]
     }
 }
 
