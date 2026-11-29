@@ -8,7 +8,9 @@ every moment through a length-1 validator call, each validating once instead of 
 * both paths refuse the same parameterisations, and accept the same degenerate ones;
 * constants validate up front and columns value by value, so an invalid constant raises on a zero-row
   frame while an invalid empty column returns empty;
-* one constant beside a column still aligns, and a mismatched column is still reported.
+* one constant beside a column still aligns, and a mismatched column is still reported;
+* the constant parameters carry the constructor's names in its order, since an extra one is invisible
+  to evaluation: the `_scalar` twins ignore an unknown key.
 
 A Python `None` parameter and a negative scalar `n` are rejected at construction, so neither has a
 case here. The invalid parameterisations come from `tests/_registry.invalid_cases`, the same list
@@ -17,6 +19,7 @@ case here. The invalid parameterisations come from `tests/_registry.invalid_case
 
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -218,3 +221,16 @@ def test_degenerate_valid_params_entropy_is_zero(spec: DistSpec, params: tuple[f
     both = frame.select(fast=scalar.entropy(), slow=per_row.entropy())
     assert both["slow"].to_list() == [0.0] * frame.height
     assert_series_equal(both["fast"], both["slow"], check_names=False, check_exact=True)
+
+
+def test_scalar_kwargs_follow_the_constructor(spec: DistSpec) -> None:
+    """`_scalar_kwargs` names the `__init__` parameters, in their order.
+
+    The `_scalar` twins read it by name and `_param_lits` by position. The Rust side ignores an
+    unknown key, so a stray entry would otherwise pass every evaluation.
+    """
+    dist = spec.build("scalar", spec.example)
+    _self, *names = inspect.signature(type(dist).__init__).parameters
+
+    assert dist._scalar_kwargs is not None
+    assert list(dist._scalar_kwargs) == names
