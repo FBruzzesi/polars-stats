@@ -166,6 +166,10 @@ categories_allowed = ["Usage", "Plugin authors", "Numerics", "Performance"]
 match_path = "blog/posts/.*"
 date_from_meta = { as_creation = "date" }
 
+[project.plugins.llmstxt]
+full_output = "llms-full.txt"
+sections = {"Guides" = ["getting-started.md", "tutorial.md", "how-to/*.md"], "Explanation" = ["explanation/*.md"], "API reference" = ["reference/*.md"], "Blog" = ["blog/posts/*.md"], "Optional" = ["contributing.md"] }
+
 # Read more: https://zensical.org/docs/setup/extensions/mkdocstrings/
 [project.plugins.mkdocstrings.handlers.python]
 paths = ["."]

@@ -83,6 +83,10 @@ The docs follow the [Diátaxis](https://diataxis.fr/) split, so pick the entry p
 | **[Explanation](explanation/index.md)** | why the library exists, what it trades away, and how it is built |
 | **[Contributing](contributing.md)** | build from source, run the checks, add a distribution |
 
+<!-- rumdl-disable-next-line MD057 -->
+For LLMs and coding agents: [llms.txt](llms.txt) indexes these pages, and [llms-full.txt](llms-full.txt) has all of
+them in one file.
+
 ## A note on the Rust code
 
 **I am not a Rust expert, and a good part of the Rust layer was written with AI assistance.**
