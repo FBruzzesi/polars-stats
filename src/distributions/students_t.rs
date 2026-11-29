@@ -19,7 +19,7 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    validated_triple, value_keyed_quaternary, value_keyed_scalar, ParamDomain, Tail, Tails,
+    validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -45,7 +45,6 @@ fn build_dist(dof: f64, loc: f64, scale: f64) -> PolarsResult<StudentsT> {
     StudentsT::new(loc, scale, dof).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct StudentsTParams {
     dof: f64,
@@ -53,25 +52,11 @@ struct StudentsTParams {
     scale: f64,
 }
 
-impl StudentsTParams {
-    fn check(&self) -> PolarsResult<()> {
-        DOF.check(self.dof)?;
-        LOC.check(self.loc)?;
-        SCALE.check(self.scale)
-    }
+impl ScalarParams<3> for StudentsTParams {
+    const DOMAINS: [ParamDomain; 3] = [DOF, LOC, SCALE];
 
-    fn build(&self) -> PolarsResult<StudentsT> {
-        self.check()?;
-        build_dist(self.dof, self.loc, self.scale)
-    }
-
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&ScaledT<'_>, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &ScaledT::new(self.dof, self.loc, self.scale), select)
+    fn args(&self) -> [f64; 3] {
+        [self.dof, self.loc, self.scale]
     }
 }
 
@@ -548,42 +533,42 @@ fn studentst_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn studentst_pdf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_ln_pdf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_cdf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_ln_cdf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_sf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_ln_sf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_ppf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn studentst_isf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.value_keyed(&inputs[0], ScaledT::new, isf_value)
 }
 
 /// The validated `scale`, which the Python moments gate on.
@@ -652,7 +637,7 @@ fn studentst_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<StudentsTParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -661,7 +646,7 @@ fn studentst_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<StudentsTParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

@@ -4,7 +4,7 @@ use rand::distr::Distribution as RandDistribution;
 
 use crate::distributions::{
     expm1, ln_abs_expm1, on_unit_interval, validated_param, value_keyed_derived_binary,
-    value_keyed_scalar, ParamDomain, Rule, Sides,
+    ParamDomain, Rule, ScalarParams, Sides, SingleParam,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
@@ -29,26 +29,16 @@ fn build_sampler(p: f64) -> PolarsResult<f64> {
     Ok(ln_failure(p))
 }
 
-/// Constant parameter, deserialised once per call; every `_scalar` twin checks it once here.
 #[derive(serde::Deserialize)]
 struct GeometricParams {
     p: f64,
 }
 
-impl GeometricParams {
-    fn build_sampler(&self) -> PolarsResult<f64> {
-        P.check(self.p)?;
-        build_sampler(self.p)
-    }
+impl ScalarParams<1> for GeometricParams {
+    const DOMAINS: [ParamDomain; 1] = [P];
 
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        P.check(self.p)?;
-        value_keyed_scalar(value, &derive(self.p), select)
+    fn args(&self) -> [f64; 1] {
+        [self.p]
     }
 }
 
@@ -327,7 +317,7 @@ fn geometric_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<GeometricParams>,
 ) -> PolarsResult<Series> {
-    let ln_failure = kwargs.params.build_sampler()?;
+    let ln_failure = kwargs.params.build(build_sampler)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&ln_failure, rng))
 }
 
@@ -336,7 +326,7 @@ fn geometric_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<GeometricParams>,
 ) -> PolarsResult<Series> {
-    let ln_failure = kwargs.params.build_sampler()?;
+    let ln_failure = kwargs.params.build(build_sampler)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
         draw(&ln_failure, rng)
     })

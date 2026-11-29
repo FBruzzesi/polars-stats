@@ -16,7 +16,8 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
     discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, validated_pair,
-    value_keyed_derived_ternary, value_keyed_scalar, DiscreteTails, ParamDomain, Rule, Tail, Tails,
+    value_keyed_derived_ternary, DiscreteTails, ParamDomain, ParamPair, Rule, ScalarParams, Tail,
+    Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,
@@ -35,31 +36,17 @@ fn check_params(r: &Float64Chunked, p: &Float64Chunked) -> PolarsResult<()> {
     P.check_column(p)
 }
 
-/// Constant parameters, deserialised once per call; every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct NegativeBinomialParams {
     r: f64,
     p: f64,
 }
 
-impl NegativeBinomialParams {
-    fn check(&self) -> PolarsResult<()> {
-        R.check(self.r)?;
-        P.check(self.p)
-    }
+impl ScalarParams<2> for NegativeBinomialParams {
+    const DOMAINS: [ParamDomain; 2] = [R, P];
 
-    fn build_sampler(&self) -> PolarsResult<Sampler> {
-        self.check()?;
-        build_sampler(self.r, self.p)
-    }
-
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&NegativeBinomial, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &NegativeBinomial::new(self.r, self.p), select)
+    fn args(&self) -> [f64; 2] {
+        [self.r, self.p]
     }
 }
 
@@ -172,7 +159,7 @@ fn negativebinomial_pmf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_pmf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -180,7 +167,7 @@ fn negativebinomial_ln_pmf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_pmf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_ln_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -188,7 +175,7 @@ fn negativebinomial_cdf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_cdf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -196,7 +183,7 @@ fn negativebinomial_ln_cdf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_cdf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -204,7 +191,7 @@ fn negativebinomial_sf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_sf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_sf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -212,7 +199,7 @@ fn negativebinomial_ln_sf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_sf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -220,7 +207,7 @@ fn negativebinomial_ppf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ppf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -228,7 +215,7 @@ fn negativebinomial_isf_scalar(
     inputs: &[Series],
     kwargs: NegativeBinomialParams,
 ) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_isf)
+    kwargs.value_keyed(&inputs[0], NegativeBinomial::new, discrete_isf)
 }
 
 /// A draw's state: the point mass at `0` at `p = 1`, where the Gamma's scale `(1 - p) / p` is `0`, and the
@@ -314,7 +301,7 @@ fn negativebinomial_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<NegativeBinomialParams>,
 ) -> PolarsResult<Series> {
-    let sampler = kwargs.params.build_sampler()?;
+    let sampler = kwargs.params.build(build_sampler)?;
     refusing_overflow(|overflowed| {
         sample_by_index(&inputs[0], kwargs.seed, |rng| {
             draw(&sampler, rng, overflowed)
@@ -327,7 +314,7 @@ fn negativebinomial_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<NegativeBinomialParams>,
 ) -> PolarsResult<Series> {
-    let sampler = kwargs.params.build_sampler()?;
+    let sampler = kwargs.params.build(build_sampler)?;
     refusing_overflow(|overflowed| {
         samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
             draw(&sampler, rng, overflowed)

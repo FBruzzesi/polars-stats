@@ -4,7 +4,7 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::{Continuous, ContinuousCDF, LogNormal};
 
 use crate::distributions::{
-    coerce_f64, normal, validated_pair, value_keyed_scalar, value_keyed_ternary, ParamDomain,
+    coerce_f64, normal, validated_pair, value_keyed_ternary, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -23,26 +23,17 @@ fn build_dist(mu: f64, sigma: f64) -> PolarsResult<LogNormal> {
     LogNormal::new(mu, sigma).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin builds through
-/// [`Self::build`], so it cannot rebuild per row.
 #[derive(serde::Deserialize)]
 struct LogNormalParams {
     mu: f64,
     sigma: f64,
 }
 
-impl LogNormalParams {
-    fn build(&self) -> PolarsResult<LogNormal> {
-        MU.check(self.mu)?;
-        SIGMA.check(self.sigma)?;
-        build_dist(self.mu, self.sigma)
-    }
+impl ScalarParams<2> for LogNormalParams {
+    const DOMAINS: [ParamDomain; 2] = [MU, SIGMA];
 
-    fn value_keyed<Body>(&self, value: &Series, body: Body) -> PolarsResult<Series>
-    where
-        Body: Fn(&LogNormal, f64) -> Option<f64>,
-    {
-        value_keyed_scalar(value, &self.build()?, body)
+    fn args(&self) -> [f64; 2] {
+        [self.mu, self.sigma]
     }
 }
 
@@ -88,7 +79,7 @@ fn lognormal_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<LogNormalParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -97,7 +88,7 @@ fn lognormal_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<LogNormalParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 
@@ -206,40 +197,40 @@ fn lognormal_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_pdf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_ln_pdf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_cdf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_sf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_ln_cdf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_ln_sf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_ppf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn lognormal_isf_scalar(inputs: &[Series], kwargs: LogNormalParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.try_value_keyed(&inputs[0], build_dist, isf_value)
 }

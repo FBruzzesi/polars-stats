@@ -8,7 +8,7 @@ use statrs::distribution::Laplace;
 
 use crate::distributions::{
     coerce_f64, on_the_line, on_unit_interval, standardise, unstandardise, validated_pair,
-    value_keyed_derived_ternary, value_keyed_scalar, ParamDomain,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -27,32 +27,17 @@ fn build_dist(loc: f64, scale: f64) -> PolarsResult<Laplace> {
     Laplace::new(loc, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct LaplaceParams {
     loc: f64,
     scale: f64,
 }
 
-impl LaplaceParams {
-    fn check(&self) -> PolarsResult<()> {
-        LOC.check(self.loc)?;
-        SCALE.check(self.scale)
-    }
+impl ScalarParams<2> for LaplaceParams {
+    const DOMAINS: [ParamDomain; 2] = [LOC, SCALE];
 
-    fn build(&self) -> PolarsResult<Laplace> {
-        self.check()?;
-        build_dist(self.loc, self.scale)
-    }
-
-    fn value_keyed<Branches>(
-        &self,
-        value: &Series,
-        derive: impl Fn(f64, f64) -> Branches,
-        select: impl Fn(&Branches, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &derive(self.loc, self.scale), select)
+    fn args(&self) -> [f64; 2] {
+        [self.loc, self.scale]
     }
 }
 
@@ -256,7 +241,7 @@ fn laplace_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<LaplaceParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -265,7 +250,7 @@ fn laplace_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<LaplaceParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

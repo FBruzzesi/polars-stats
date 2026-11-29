@@ -16,7 +16,7 @@ use crate::distributions::gamma::{IncompleteGamma, LN_2PI_E};
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
     discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, polynomial, validated_param,
-    value_keyed_derived_binary, value_keyed_scalar, DiscreteTails, ParamDomain, Tail, Tails,
+    value_keyed_derived_binary, DiscreteTails, ParamDomain, ScalarParams, SingleParam, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
@@ -25,25 +25,16 @@ use crate::rng::{
 
 const RATE: ParamDomain = ParamDomain::positive("rate");
 
-/// Constant parameter, deserialised once per call; every `_scalar` twin checks it once here.
 #[derive(serde::Deserialize)]
 struct PoissonParams {
     rate: f64,
 }
 
-impl PoissonParams {
-    fn build_sampler(&self) -> PolarsResult<PoissonSampler<f64>> {
-        RATE.check(self.rate)?;
-        build_sampler(self.rate)
-    }
+impl ScalarParams<1> for PoissonParams {
+    const DOMAINS: [ParamDomain; 1] = [RATE];
 
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&Poisson, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        RATE.check(self.rate)?;
-        value_keyed_scalar(value, &Poisson::new(self.rate), select)
+    fn args(&self) -> [f64; 1] {
+        [self.rate]
     }
 }
 
@@ -162,42 +153,42 @@ fn poisson_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn poisson_pmf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_pmf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_ln_pmf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_pmf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_ln_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_cdf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_cdf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_ln_cdf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_cdf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_sf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_sf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_ln_sf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ln_sf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_ppf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_ppf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn poisson_isf_scalar(inputs: &[Series], kwargs: PoissonParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], discrete_isf)
+    kwargs.value_keyed(&inputs[0], Poisson::new, discrete_isf)
 }
 
 /// From this `rate` the entropy is its asymptotic series, truncated `8e-17` relative here and falling
@@ -292,7 +283,7 @@ fn poisson_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<PoissonParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build_sampler()?;
+    let dist = kwargs.params.build(build_sampler)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -301,7 +292,7 @@ fn poisson_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<PoissonParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build_sampler()?;
+    let dist = kwargs.params.build(build_sampler)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

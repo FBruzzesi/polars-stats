@@ -16,7 +16,7 @@ use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
     bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, polynomial, validated_pair,
-    value_keyed_derived_ternary, value_keyed_scalar, ParamDomain, Tail, Tails,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -35,31 +35,17 @@ fn build_dist(shape: f64, rate: f64) -> PolarsResult<Gamma> {
     Gamma::new(shape, rate).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameters, deserialised once per call. Every `_scalar` twin checks them once here.
 #[derive(serde::Deserialize)]
 struct GammaParams {
     shape: f64,
     rate: f64,
 }
 
-impl GammaParams {
-    fn check(&self) -> PolarsResult<()> {
-        SHAPE.check(self.shape)?;
-        RATE.check(self.rate)
-    }
+impl ScalarParams<2> for GammaParams {
+    const DOMAINS: [ParamDomain; 2] = [SHAPE, RATE];
 
-    fn build(&self) -> PolarsResult<Gamma> {
-        self.check()?;
-        build_dist(self.shape, self.rate)
-    }
-
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&ScaledGamma, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        self.check()?;
-        value_keyed_scalar(value, &ScaledGamma::new(self.shape, self.rate), select)
+    fn args(&self) -> [f64; 2] {
+        [self.shape, self.rate]
     }
 }
 
@@ -800,42 +786,42 @@ fn gamma_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_pdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_pdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_cdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_cdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_sf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_sf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ppf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_isf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, isf_value)
 }
 
 /// The validated `rate`, which the Python moments gate on.
@@ -909,7 +895,7 @@ fn gamma_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<GammaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -918,7 +904,7 @@ fn gamma_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<GammaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 

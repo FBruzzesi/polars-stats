@@ -12,7 +12,7 @@ use crate::distributions::gamma::{
     sf_value, ScaledGamma,
 };
 use crate::distributions::{
-    coerce_f64, validated_param, value_keyed_derived_binary, value_keyed_scalar, ParamDomain,
+    coerce_f64, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams, SingleParam,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
@@ -31,25 +31,16 @@ fn build_dist(dof: f64) -> PolarsResult<ChiSquared> {
     ChiSquared::new(dof).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
-/// Constant parameter, deserialised once per call; every `_scalar` twin checks it once here.
 #[derive(serde::Deserialize)]
 struct ChiSquaredParams {
     dof: f64,
 }
 
-impl ChiSquaredParams {
-    fn build(&self) -> PolarsResult<ChiSquared> {
-        DOF.check(self.dof)?;
-        build_dist(self.dof)
-    }
+impl ScalarParams<1> for ChiSquaredParams {
+    const DOMAINS: [ParamDomain; 1] = [DOF];
 
-    fn value_keyed(
-        &self,
-        value: &Series,
-        select: impl Fn(&ScaledGamma, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        DOF.check(self.dof)?;
-        value_keyed_scalar(value, &as_gamma(self.dof), select)
+    fn args(&self) -> [f64; 1] {
+        [self.dof]
     }
 }
 
@@ -100,42 +91,42 @@ fn chisquared_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_pdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_pdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_cdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_cdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_sf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_sf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ppf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_isf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, isf_value)
 }
 
 /// Differential entropy (nats): digamma has no Polars expression to move to.
@@ -165,7 +156,7 @@ fn chisquared_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<ChiSquaredParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
 }
 
@@ -174,7 +165,7 @@ fn chisquared_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<ChiSquaredParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build()?;
+    let dist = kwargs.params.build(build_dist)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
 }
 
