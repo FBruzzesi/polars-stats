@@ -15,7 +15,7 @@ nav = [
   { "Getting started" = "getting-started.md" },
   { "Tutorial" = "tutorial.md" },
   { "How-to guides" = [
-    { "Home" = "how-to/index.md" },
+    "how-to/index.md",
     { "Use column-valued parameters" = "how-to/column-parameters.md" },
     { "Compose in lazy pipelines" = "how-to/lazy-pipelines.md" },
     { "Sample reproducibly" = "how-to/sampling.md" },
@@ -23,13 +23,13 @@ nav = [
     { "Migrate from scipy.stats" = "how-to/migrate-from-scipy.md" },
   ] },
   { "API reference" = [
-    { "Home" = "reference/index.md" },
+    "reference/index.md",
     { "Parameters and contracts" = "reference/parameters-and-contracts.md" },
     { "Continuous" = "reference/continuous.md" },
     { "Discrete" = "reference/discrete.md" },
   ] },
   { "Explanation" = [
-    { "Home" = "explanation/index.md" },
+    "explanation/index.md",
     { "Architecture" = "explanation/architecture.md" },
     { "Design notes" = "explanation/design.md" },
     { "Numerical accuracy" = "explanation/accuracy.md" },
