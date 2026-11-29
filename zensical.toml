@@ -15,7 +15,7 @@ nav = [
   { "Getting started" = "getting-started.md" },
   { "Tutorial" = "tutorial.md" },
   { "How-to guides" = [
-    { "Home" = "how-to/index.md" },
+    "how-to/index.md",
     { "Use column-valued parameters" = "how-to/column-parameters.md" },
     { "Compose in lazy pipelines" = "how-to/lazy-pipelines.md" },
     { "Sample reproducibly" = "how-to/sampling.md" },
@@ -23,17 +23,18 @@ nav = [
     { "Migrate from scipy.stats" = "how-to/migrate-from-scipy.md" },
   ] },
   { "API reference" = [
-    { "Home" = "reference/index.md" },
+    "reference/index.md",
     { "Parameters and contracts" = "reference/parameters-and-contracts.md" },
     { "Continuous" = "reference/continuous.md" },
     { "Discrete" = "reference/discrete.md" },
   ] },
   { "Explanation" = [
-    { "Home" = "explanation/index.md" },
+    "explanation/index.md",
     { "Architecture" = "explanation/architecture.md" },
     { "Design notes" = "explanation/design.md" },
     { "Numerical accuracy" = "explanation/accuracy.md" },
   ] },
+  { "Blog" = ["blog/index.md"] },
   { "Talks" = "talks/index.md" },
   { "Contributing" = "contributing.md" },
 ]
@@ -156,6 +157,18 @@ combine_header_slug = true
 [project.markdown_extensions.pymdownx.tasklist]
 custom_checkbox = true
 [project.markdown_extensions.pymdownx.tilde]
+
+# Read more: https://zensical.org/docs/setup/blog/
+[project.plugins.blog]
+categories_allowed = ["Usage", "Plugin authors", "Numerics", "Performance"]
+
+[project.plugins.rss]
+match_path = "blog/posts/.*"
+date_from_meta = { as_creation = "date" }
+
+[project.plugins.llmstxt]
+full_output = "llms-full.txt"
+sections = {"Guides" = ["getting-started.md", "tutorial.md", "how-to/*.md"], "Explanation" = ["explanation/*.md"], "API reference" = ["reference/*.md"], "Blog" = ["blog/posts/*.md"], "Optional" = ["contributing.md"] }
 
 # Read more: https://zensical.org/docs/setup/extensions/mkdocstrings/
 [project.plugins.mkdocstrings.handlers.python]
