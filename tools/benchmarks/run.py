@@ -320,7 +320,7 @@ def main(
     Arguments:
         distributions: Distributions to compare (e.g. `normal binomial`). Defaults to all of them.
         sweep: The grid to benchmark. Its fields are the `--rows` / `--n-samples` / `--regimes` /
-            `--methods` / `--seed` and budget flags; see `Sweep` and `Budget` for the defaults.
+            `--methods` / `--challengers` / `--seed` and budget flags; see `Sweep` and `Budget` for the defaults.
         memory: Also measure peak RSS per contender per cell. Off by default: it spawns one
             subprocess per contender per cell, which dominates the runtime of a full sweep.
         output_format: `rich` prints a coloured table to the terminal; `markdown` / `json` write a

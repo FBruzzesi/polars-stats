@@ -19,8 +19,8 @@ Three method families are compared, one row per method in the `METHOD_SPECS` tab
 
 ## Contenders
 
-Every cell times four contenders, registered by name in `CONTENDERS` in [_harness.py](_harness.py). Each answers
-a different reader question, so read a ratio against the contender it names:
+By default every cell times four contenders, registered by name in `CONTENDERS` in [_harness.py](_harness.py).
+Each answers a different reader question, so read a ratio against the contender it names:
 
 | contender | what it times | question it answers |
 | --- | --- | --- |
@@ -40,6 +40,31 @@ and it declares its `return_dtype`: without one, polars calls the function on a 
 every timed collect.
 
 A row-wise `map_elements` contender is deliberately absent: it only shows that a Python call per row is slow.
+
+### The three scipy contenders mostly measure the same thing
+
+All three run the same frozen-scipy call; they differ only in how the inputs reach it and the result leaves it.
+That difference is a fixed cost plus one copy of the data, so it shrinks as the scipy work grows. On one full
+sweep (every distribution, method and regime at 10k to 1M rows, 10 threads), the median ratio to `scipy` was:
+
+| rows | `scipy_roundtrip` / `scipy` | `scipy_map_batches` / `scipy` |
+| --- | --- | --- |
+| 10k | 1.9 | 2.8 |
+| 100k | 1.10 | 1.18 |
+| 1M | 1.02 | 1.07 |
+
+So at 1M rows and above the extra two contenders mostly re-time scipy, and the scipy side took 97% of that sweep's
+wall time. They earn their cost at small sizes and on cheap methods, where the conversion is a visible share of the
+call. A large-row sweep needs only one of them: `--challengers` picks which run, and `polars_stats` always does.
+
+`scipy` is the cheapest to run, since it pays no conversion at all. Against it alone:
+
+```bash
+uv run --group tools -m tools.benchmarks.run --challengers scipy
+```
+
+Its ratio is the lower bound on the speedup a pipeline sees, so quote `scipy_roundtrip` instead
+(`--challengers scipy_roundtrip`) when the number has to answer the pipeline question.
 
 ## Parameter regimes
 
@@ -82,6 +107,7 @@ uv run --group tools -m tools.benchmarks.run  # all distributions, rich table in
 uv run --group tools -m tools.benchmarks.run normal binomial  # a subset of distributions
 uv run --group tools -m tools.benchmarks.run --methods sample density ppf  # a subset of methods
 uv run --group tools -m tools.benchmarks.run --regimes scalar column  # a subset of regimes
+uv run --group tools -m tools.benchmarks.run --challengers scipy  # polars_stats against `scipy` only
 uv run --group tools -m tools.benchmarks.run normal --rows 1_000_000 10_000_000 --n-samples 5 10 20  # sweep a grid
 uv run --group tools -m tools.benchmarks.run --memory  # also measure peak RSS (slow: a subprocess per cell per side)
 uv run --group tools -m tools.benchmarks.run --format markdown  # write tools/benchmarks/results/<dist>.md
@@ -94,6 +120,7 @@ uv run --group tools -m tools.benchmarks.run --help
 | `distributions` (positional) | all | which distributions to compare, e.g. `normal binomial` |
 | `--methods` | all | which methods to compare: `sample`, `samples`, `density` (= `pdf`/`pmf`), `log_density`, `cdf`, `log_cdf`, `sf`, `log_sf`, `ppf`, `isf`, `mean`, `variance`, `std`, `entropy` |
 | `--regimes` | all | which parameter regimes to compare: `scalar`, `column`, `broadcast` |
+| `--challengers` | all | contenders timed against `polars_stats`: `scipy_roundtrip`, `scipy_map_batches`, `scipy` |
 | `--rows` | `1_000_000` | one or more row counts to sweep; rows for every method |
 | `--n-samples` | `10` | one or more draws-per-row widths to sweep for `samples` |
 | `--max-iterations` | `50` | **upper bound** on timed runs per cell |
@@ -109,6 +136,8 @@ uv run --group tools -m tools.benchmarks.run --help
 Everything above `--memory` is a field of `Sweep` (and its nested `Budget`) in [_harness.py](_harness.py),
 which the CLI flattens: the dataclass owns the defaults, the help text and the validation, so there is one declaration
 rather than a signature that restates them.
+
+`--challengers` accepts multiple values too, but is not a grid axis: it picks the columns of every row.
 
 `--methods`, `--regimes`, `--rows` and `--n-samples` accept multiple values and are swept as a grid in one report: every
 method except `samples` is benchmarked once per regime per `rows` value (`n_samples` does not apply, reported as `-`);
@@ -149,9 +178,9 @@ the git sha of the checkout the harness runs from with a `git_dirty` flag for mo
 `extension_md5`, the md5 of the compiled extension `polars_stats` actually imported. The markdown header carries
 the same fields.
 
-Both file formats stamp the rows, methods, regimes and budget the run actually used, so a narrower re-run cannot be
-mistaken for a wider one. `tools/benchmarks/results/` is git-ignored: the files are machine-specific, and a run overwrites
-the previous file for the same distribution.
+Both file formats stamp the rows, methods, regimes, contenders and budget the run actually used, so a narrower
+re-run cannot be mistaken for a wider one. `tools/benchmarks/results/` is git-ignored: the files are machine-specific,
+and a run overwrites the previous file for the same distribution.
 
 If numbers are ever published, commit a curated table rather than the raw per-run output.
 
@@ -180,7 +209,8 @@ so a saved report always says which build produced it.
   subprocesses, gates correctness, renders the report. Imported, never run directly. Its seams are `METHOD_SPECS` (the
   method metadata table), `Case` (one measurable cell, as frozen and picklable data carrying its own `id`),
   `Sweep` (a grid, and the CLI's option surface), and `Contender` (a `(Comparison, Case) -> Call` builder registered by
-  name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`). The three scipy contenders share one
+  name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`). A new contender also needs its name in the
+  `Challenger` literal, which an import-time check pairs with `CONTENDERS`. The three scipy contenders share one
   `_frozen_method`, so the sampler rules below hold for all of them.
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
@@ -191,9 +221,10 @@ fail the run if you add only one.
 
 The correctness gate checks itself at import, for the same reason. `_outputs_agree` is the harness's only correctness
 signal and its failure mode is silent - a broken gate reports `ok` for every cell forever - so `_check_gate_can_reject()`
-runs six cases on synthesised frames (a real match, a value past the tolerance, a short reference, a null reference,
-matching draws, a wrong draw width) and refuses to import if any verdict is wrong.
-The passing case is part of it deliberately: a gate stuck on `False` would satisfy the rejections.
+runs eight cases on synthesised frames (a real match, a value past the tolerance, a short reference, a null reference,
+matching draws, a wrong draw width, and a challenger returning a frame both past the tolerance and with matching
+draws) and refuses to import if any verdict is wrong.
+The passing cases are part of it deliberately: a gate stuck on `False` would satisfy the rejections.
 It costs well under a millisecond and needs neither the plugin nor scipy.
 
 A `ParamSpec` domain must be chosen so that **every** draw is a valid parameterisation. A joint constraint like
