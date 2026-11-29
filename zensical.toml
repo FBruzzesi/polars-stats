@@ -34,6 +34,7 @@ nav = [
     { "Design notes" = "explanation/design.md" },
     { "Numerical accuracy" = "explanation/accuracy.md" },
   ] },
+  { "Blog" = ["blog/index.md"] },
   { "Talks" = "talks/index.md" },
   { "Contributing" = "contributing.md" },
 ]
@@ -156,6 +157,14 @@ combine_header_slug = true
 [project.markdown_extensions.pymdownx.tasklist]
 custom_checkbox = true
 [project.markdown_extensions.pymdownx.tilde]
+
+# Read more: https://zensical.org/docs/setup/blog/
+[project.plugins.blog]
+categories_allowed = ["Usage", "Plugin authors", "Numerics", "Performance"]
+
+[project.plugins.rss]
+match_path = "blog/posts/.*"
+date_from_meta = { as_creation = "date" }
 
 # Read more: https://zensical.org/docs/setup/extensions/mkdocstrings/
 [project.plugins.mkdocstrings.handlers.python]
