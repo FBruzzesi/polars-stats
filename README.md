@@ -95,6 +95,34 @@ and `Binomial` inherit several documented `statrs`-side limits in this release: 
 the extreme lower tail of `ppf` misbehaves. Every known limit is listed with a regime and a magnitude in
 [Numerical accuracy](https://fbruzzesi.github.io/polars-stats/explanation/accuracy/).
 
+<!-- benchmark-summary:start -->
+
+## Performance
+
+Measured with [`tools/benchmarks`](https://github.com/FBruzzesi/polars-stats/tree/main/tools/benchmarks) from one
+benchmark run on Apple M5 (10 cores, 24 GiB RAM, polars on 10 threads), with CPython 3.14.10, polars-stats 0.2.0
+(release build), polars 2.1.0, NumPy 2.5.4 and SciPy 1.18.1.
+
+Every cell is the `column` regime (every parameter a column, one value per row) at 1M rows.
+The speedup is the median time of `scipy_roundtrip` (scipy's frozen API on `to_numpy()` copies of the same columns, the
+result put back as a column) over the median time of `polars_stats`, so above 1x polars-stats is faster.
+Cells whose outputs failed the correctness check or that ran while the machine's load rose by more than 1 are left out.
+The numbers belong to this machine: measure on yours before relying on them.
+To do so, clone the repository, build it with `make install-release` and run:
+
+```bash
+uv run --group tools -m tools.benchmarks.run --regimes column --rows 1_000_000 --challengers scipy_roundtrip
+```
+
+| methods | median speedup | geometric-mean speedup |
+| --- | ---: | ---: |
+| pdf/pmf, log_pdf/log_pmf, cdf, log_cdf, sf, log_sf | 8.3x | 9.1x |
+| ppf, isf | 10x | 11x |
+| sample, samples | 7.6x | 10x |
+| mean, variance, std | 8.5x | 9.4x |
+
+<!-- benchmark-summary:end -->
+
 ## Installation
 
 ```bash

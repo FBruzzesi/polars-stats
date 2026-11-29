@@ -2,11 +2,9 @@
 
 Manual comparison against `scipy.stats`, on speed and peak memory.
 
-This is **not** a CI regression guard, and nothing it produces is published today: the project README and `docs/`
-deliberately carry no performance claims. The goal of the comparison is to *locally* test for regressions or
-performance improvements tweaking the internals of an existing implementation.
-
-In the future, it might be used to report a comparison.
+This is **not** a CI regression guard. It serves two jobs: testing *locally* for regressions or improvements while
+tweaking an implementation's internals, and producing the curated numbers the project README reports (see
+"Publishing"). A published number always comes with the machine, versions, regime and row count that produced it.
 
 Three method families are compared, one row per method in the `METHOD_SPECS` table in [_harness.py](_harness.py):
 
@@ -99,8 +97,9 @@ See "Keeping the scipy side native" below before reading anything into those num
 
 ## Running
 
-There is one runnable entrypoint, [run.py](run.py). Run it as a module with `uv` and the `tools` dependency
-group, which provides the extra tooling (`cyclopts`, `rich`, plus `scipy` / `numpy`):
+[run.py](run.py) measures; [publish.py](publish.py) curates what it wrote (see "Publishing"). Run either as a
+module with `uv` and the `tools` dependency group, which provides the extra tooling (`cyclopts`, `rich`, plus
+`scipy` / `numpy`):
 
 ```bash
 uv run --group tools -m tools.benchmarks.run  # all distributions, rich table in the terminal
@@ -184,6 +183,34 @@ and a run overwrites the previous file for the same distribution.
 
 If numbers are ever published, commit a curated table rather than the raw per-run output.
 
+## Publishing
+
+[publish.py](publish.py) turns runs into that curated table. Give it one run directory per run day; it reads every
+`json` report under each (schema 5 or later) and refuses runs whose machine, build or library versions differ.
+
+```bash
+uv run --group tools -m tools.benchmarks.publish tools/benchmarks/results/<day-a> tools/benchmarks/results/<day-b>
+uv run --group tools -m tools.benchmarks.publish <run> --readme README.md  # also rewrite the README summary block
+```
+
+It writes `results.csv` (one row per cell and challenger: the median p50 of each side across runs, the speedup and
+a status) and `environment.json` (the shared provenance) to `--output-dir`, default `docs/assets/benchmarks/`. The
+status is the first that applies:
+
+| status | meaning |
+| --- | --- |
+| `mismatch` | the correctness gate failed in some run |
+| `load` | the 1-minute load rose by more than 1 while the cell ran, in some run |
+| `unstable` | the runs' speedups disagree by more than 10% |
+| `ok` | quotable |
+
+It also prints a summary for the README: prose stating how the numbers were measured (run count, CPU, cores, RAM,
+threads, library versions, regime, row count, challenger, what was left out and the command that reproduces them), then
+one row per method family with the median and geometric-mean speedup across distributions, over `ok` cells only.
+`--regime`, `--rows` and `--baseline` choose what it reports (default `column`, 1M, `scipy_roundtrip`). `--readme`
+writes it, under a `## Performance` heading, between the `<!-- benchmark-summary:start -->` and
+`<!-- benchmark-summary:end -->` markers, and fails if they are missing.
+
 ## Build mode (enforced)
 
 `uv run --group tools` measures whatever `polars_stats` is installed in the project environment.
@@ -200,7 +227,7 @@ so a saved report always says which build produced it.
 
 ## Layout
 
-* [run.py](run.py): the single runnable script and `cyclopts` CLI. Holds the `REGISTRY` of distributions and drives the
+* [run.py](run.py): the measuring script and `cyclopts` CLI. Holds the `REGISTRY` of distributions and drives the
   harness. Each entry is a `Comparison`: a `ParamSpec` per parameter (the fixed value the `scalar` and `broadcast`
   regimes use, plus the domain the `column` regime draws from) and a **factory** turning one regime's realised
   parameters into both sides' distributions, applying scipy's reparameterisation. A factory rather than a frozen
@@ -212,6 +239,7 @@ so a saved report always says which build produced it.
   name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`). A new contender also needs its name in the
   `Challenger` literal, which an import-time check pairs with `CONTENDERS`. The three scipy contenders share one
   `_frozen_method`, so the sampler rules below hold for all of them.
+* [publish.py](publish.py): curates runs into the published results and the README summary (see "Publishing").
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
 when the distribution has a moment with no value (`Cauchy`'s `mean` / `variance` / `std`). Those cells are
