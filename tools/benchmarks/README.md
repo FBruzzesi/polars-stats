@@ -17,6 +17,30 @@ Three method families are compared, one row per method in the `METHOD_SPECS` tab
 * **moments**: `mean`, `variance`, `std` and `entropy` against the frozen-scipy moments. These take no value column,
   so whether they scale with `--rows` depends on the regime.
 
+## Contenders
+
+Every cell times four contenders, registered by name in `CONTENDERS` in [_harness.py](_harness.py). Each answers
+a different reader question, so read a ratio against the contender it names:
+
+| contender | what it times | question it answers |
+| --- | --- | --- |
+| `polars_stats` | one lazy `select` on the streaming engine | the reference: every ratio is taken against it |
+| `scipy_roundtrip` | `to_numpy()` of the frame's parameter and value columns, frozen scipy, the result back as a polars column | "I already call scipy inside a Polars pipeline: what do I gain?" (the headline ratio) |
+| `scipy_map_batches` | frozen scipy inside one `pl.map_batches` over the same frame, collected on the streaming engine | "I want to stay lazy without a plugin" |
+| `scipy` | frozen scipy on NumPy arrays already in hand, no frame on either side | "How close is it to scipy on arrays I already hold?" |
+
+`scipy_roundtrip` and `scipy_map_batches` start from the same input frame the `polars_stats` side selects from.
+They build the frozen distribution inside the timed call, from the columns they just read, because that is what a
+pipeline pays; `scipy` builds it outside, like `polars_stats` builds its expression outside. Building the frozen
+distribution also builds the unused `polars_stats` instance (`Comparison.build` returns both), a few microseconds
+of expression construction charged to the scipy side.
+`scipy_roundtrip` collects its frame outside the timer, as the eager frame a user already holds.
+`scipy_map_batches` is not elementwise, so its function sees each column whole rather than per streaming chunk,
+and it declares its `return_dtype`: without one, polars calls the function on a 2-row sample to infer it inside
+every timed collect.
+
+A row-wise `map_elements` contender is deliberately absent: it only shows that a Python call per row is slow.
+
 ## Parameter regimes
 
 Every cell is measured in one of three **regimes**, which is how the parameters are supplied.
@@ -115,8 +139,15 @@ Output formats:
 
 * `rich`: a coloured table on the terminal (ratio green when `polars_stats` wins). Nothing is written.
 * `markdown`: a `## <dist>` document with an environment stamp and table. Written to `tools/benchmarks/results/<dist>.md`.
-* `json`: machine-readable (schema version, environment, sweep config, per-cell timing and memory).
+* `json`: machine-readable (schema version, environment, sweep config, per-cell timing and memory, the order
+  the contenders ran in, and the 1-minute load average before and after the cell).
   Written to `tools/benchmarks/results/<dist>.json`.
+
+The `environment` block is the provenance a published number needs: versions, build profile, CPU model, core
+count, total RAM (`ram_bytes`), polars' thread pool size (`threads`, fixed at import by `POLARS_MAX_THREADS`),
+the git sha of the checkout the harness runs from with a `git_dirty` flag for modified tracked files, and
+`extension_md5`, the md5 of the compiled extension `polars_stats` actually imported. The markdown header carries
+the same fields.
 
 Both file formats stamp the rows, methods, regimes and budget the run actually used, so a narrower re-run cannot be
 mistaken for a wider one. `tools/benchmarks/results/` is git-ignored: the files are machine-specific, and a run overwrites
@@ -149,7 +180,8 @@ so a saved report always says which build produced it.
   subprocesses, gates correctness, renders the report. Imported, never run directly. Its seams are `METHOD_SPECS` (the
   method metadata table), `Case` (one measurable cell, as frozen and picklable data carrying its own `id`),
   `Sweep` (a grid, and the CLI's option surface), and `Contender` (a `(Comparison, Case) -> Call` builder registered by
-  name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`).
+  name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`). The three scipy contenders share one
+  `_frozen_method`, so the sampler rules below hold for all of them.
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
 when the distribution has a moment with no value (`Cauchy`'s `mean` / `variance` / `std`). Those cells are
@@ -178,11 +210,18 @@ survive pickling into the memory subprocess.
 ## What is measured
 
 * **Time:** wall-clock of the full native call, as **median +/- sample standard deviation** (ms) over as many iterations
-  as the budget allowed, after one warmup. Measured in-process; the reported ratio is `scipy p50 / polars_stats p50`.
+  as the budget allowed, after one warmup. Measured in-process; each challenger's ratio is
+  `challenger p50 / polars_stats p50`, so above 1 means `polars_stats` is faster.
   The `polars_stats` side runs on the lazy **streaming** engine (`collect(engine="streaming")`), the chunked path users
   hit at scale, and its timed closure includes both query-plan construction and `collect()` dispatch where scipy's bound
   method has no equivalent.
   That asymmetry is a fixed per-call cost, so it is negligible on a large cell and dominant on the cheapest ones.
+  `scipy_map_batches` pays the same plan and `collect()` cost; `scipy_roundtrip` and `scipy` do not.
+* **Run order:** the contenders run in a rotation picked deterministically from the case id (`zlib.crc32`, so a
+  re-run repeats it), so no contender always runs first and inherits a cold cache or a warm one. The order is in
+  each JSON result as `order`.
+* **Load:** the 1-minute load average is read before the cell and after it (memory subprocesses included), as
+  `load_1m_before` / `load_1m_after`, so a cell measured while the machine got busy can be found and re-run.
 * **Peak memory:** **opt-in, via `--memory`**, because it spawns one subprocess per contender per cell and that cost
   dominates a full sweep. Peak resident-set growth (MiB) of a single call, each measured **in a fresh spawned subprocess**.
   Isolation is required: an in-process measurement after the timing loop is meaningless because each library's allocator
@@ -193,6 +232,8 @@ survive pickling into the memory subprocess.
   (column length and array width vs scipy's output shape). The value-keyed methods evaluate the same inputs on both
   sides, so their gate is `np.allclose` to loose tolerances (the scipy-parity test suite owns the tight per-method bounds).
   Moments are gated on both sides' shapes: height 1 for `scalar` and `broadcast`, `rows` for `column`.
+  Every challenger is gated against `polars_stats`, and `match` holds only when all of them agree; a challenger
+  returning a polars frame is read as its single column.
   A null on the `polars_stats` side fails the gate outright, because `to_numpy` renders it as `NaN` and the comparison
   treats `NaN` as agreeing with scipy's own. Flagged `MISMATCH` if it diverges. Warn-only.
   That null rule is why a moment listed in a `Comparison`'s `undefined_moments` is never measured: its null is
@@ -251,5 +292,7 @@ The numbers above exist to size what that choice costs, not to suggest switching
 One further scipy constraint worth knowing, since it is invisible in the output: with array parameters,
 `rvs(size=(rows, draws))` cannot broadcast against the length-`rows` parameters, so the `column` regime draws
 `size=(draws, rows)` and transposes back to the layout the `polars_stats` side returns. The transpose is a view rather
-than a copy, which means scipy never pays for the row-major layout our side materialises.
-The `column`-regime `samples` ratio is optimistic for scipy by roughly one pass over the output.
+than a copy, which means the `scipy` contender never pays for the row-major layout our side materialises.
+Its `column`-regime `samples` ratio is optimistic for scipy by roughly one pass over the output.
+`scipy_roundtrip` and `scipy_map_batches` do pay it, since putting the draws back as a polars column copies them
+into that layout.

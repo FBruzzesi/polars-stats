@@ -13,14 +13,19 @@ Not runnable; run ``uv run --group tools -m tools.benchmarks.run`` instead.
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import multiprocessing as mp
+import os
 import pickle
 import platform
 import resource
+import subprocess
 import sys
 import time
+import zlib
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, TypedDict, TypeVar, cast, get_args
 
 import numpy as np
@@ -35,7 +40,6 @@ from polars_stats import _internal, is_continuous
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
-    from pathlib import Path
     from typing import TypeAlias
 
     import numpy.typing as npt
@@ -52,6 +56,8 @@ if TYPE_CHECKING:
     """What one contender's call returns: a collected frame, an array, or a single moment."""
 
     Call: TypeAlias = Callable[[], "Outcome"]
+    FrozenMethod: TypeAlias = Callable[["Array | None"], "Outcome"]
+    """A frozen scipy method for one case, taking the evaluation points (`None` unless value-keyed)."""
     DistFactory: TypeAlias = Callable[["Params"], tuple[Distribution, ScipyFrozen]]
     Contender: TypeAlias = Callable[["Comparison", "Case"], "Call"]
     """Builds the zero-argument call one competitor runs for one case.
@@ -114,10 +120,20 @@ _PARAM_STREAM = 0x9E37
 REFERENCE_CONTENDER = "polars_stats"
 """The contender every ratio is taken against, and the one `matches` compares the others to."""
 
-SCHEMA_VERSION = 4
-"""`json` report schema. 4 replaced the single `ratio` with a `ratios` map keyed by challenger; 3
-nested the per-contender numbers under `measurements` and stamps `methods`; 2 added the regime axis,
-per-cell iteration counts and nullable peak memory."""
+_POLARS_ENGINE: Literal["streaming"] = "streaming"
+"""The engine every contender that collects a lazy query uses, so they run the same chunked path."""
+
+_DUMMY_COLUMN = "_"
+"""The only column of an input frame with nothing to carry, whose height alone sets the row count."""
+
+_COMMAND_TIMEOUT_S = 10.0
+
+SCHEMA_VERSION = 5
+"""`json` report schema. 5 added machine provenance to `environment`, the per-cell contender `order`
+and 1-minute load average before and after, and the `scipy_roundtrip` / `scipy_map_batches`
+contenders; 4 replaced the single `ratio` with a `ratios` map keyed by challenger; 3 nested the
+per-contender numbers under `measurements` and stamps `methods`; 2 added the regime axis, per-cell
+iteration counts and nullable peak memory."""
 
 # statrs and scipy implement the same special functions with different algorithms, so agreement is to
 # high relative precision, not bit-equality. The scipy-parity suite owns the tight per-method bounds.
@@ -474,6 +490,12 @@ class Result:
     """The report label: the `polars_stats` method actually called (`density` -> `pdf` / `pmf`)."""
     measurements: Mapping[str, Measurement]
     matches: bool
+    order: tuple[str, ...]
+    """The order the contenders were timed in, rotated per case by `_run_order`."""
+    load_before: float
+    """The 1-minute load average when the cell started."""
+    load_after: float
+    """The 1-minute load average when the cell, memory subprocesses included, finished."""
 
     def ratio(self, contender: str) -> float:
         """`contender`'s median time over the reference's: > 1 means the reference is faster."""
@@ -588,17 +610,32 @@ def _input_frame(params: Params, case: Case, points: Array | None) -> pl.LazyFra
     if columns:
         return pl.LazyFrame(columns)
     # No columns to carry, so only the height matters: the sampler expressions key off `pl.len()`.
-    return pl.LazyFrame({"_": pl.Boolean()}).clear(1 if case.spec.kind == "moment" else case.rows)
+    return pl.LazyFrame({_DUMMY_COLUMN: pl.Boolean()}).clear(1 if case.spec.kind == "moment" else case.rows)
+
+
+class _FrameInputs(NamedTuple):
+    """What every frame-based contender starts from: the same frame, built the same way."""
+
+    params: Params
+    dist: Distribution
+    frame: pl.LazyFrame
+    columns: tuple[str, ...]
+    """The frame columns a scipy contender reads: the `column` parameters, then the evaluation points."""
+
+
+def _frame_inputs(comparison: Comparison, case: Case) -> _FrameInputs:
+    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    dist, frozen = comparison.build(params)
+    points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
+    columns = (*params.columns, *((_VALUE_COLUMN,) if points is not None else ()))
+    return _FrameInputs(params, dist, _input_frame(params, case, points), columns)
 
 
 def _polars_stats_call(comparison: Comparison, case: Case) -> Call:
     """One lazy `select` on the streaming engine, the path users hit at scale."""
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
-    dist, frozen = comparison.build(params)
+    _, dist, lf, _ = _frame_inputs(comparison, case)
     spec = case.spec
     attr = spec.plugin_attr.format(d=comparison.density_token)
-    points = _evaluation_points(case, frozen) if spec.kind == "value" else None
-    lf = _input_frame(params, case, points)
     match spec.kind:
         case "value":
             expr = getattr(dist, attr)(pl.col(_VALUE_COLUMN))
@@ -606,44 +643,99 @@ def _polars_stats_call(comparison: Comparison, case: Case) -> Call:
             expr = getattr(dist, attr)()
         case "sampler":
             expr = dist.samples(case.draws_per_row, seed=case.seed) if spec.multi_draw else dist.sample(seed=case.seed)
-    return lambda: lf.select(s=expr).collect(engine="streaming")
+    return lambda: lf.select(s=expr).collect(engine=_POLARS_ENGINE)
 
 
-def _scipy_call(comparison: Comparison, case: Case) -> Call:
-    """The frozen distribution's matching method on NumPy arrays."""
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
-    _, frozen = comparison.build(params)
+def _frozen_method(comparison: Comparison, case: Case, frozen: ScipyFrozen) -> FrozenMethod:
+    """`frozen`'s method for `case`, shared by every scipy contender so they all draw the same way.
+
+    Samplers get a `Generator` per call, never `random_state=<int>`: an int makes scipy draw from a
+    legacy MT19937 `RandomState`, a 1.1x to 2.4x handicap against our `Pcg64Mcg` (README, "RNG family").
+    """
     spec = case.spec
-    attr = spec.scipy_attr.format(d=comparison.density_token)
+    method = getattr(frozen, spec.scipy_attr.format(d=comparison.density_token))
     match spec.kind:
         case "value":
-            points = _evaluation_points(case, frozen)
-            evaluate = cast("Callable[[Array], Outcome]", getattr(frozen, attr))
-            return lambda: evaluate(points)
+            return cast("FrozenMethod", method)
         case "moment":
-            return cast("Call", getattr(frozen, attr))
+            return lambda _: method()
         case "sampler":
-            # A `Generator` per call, never `random_state=<int>`: an int makes scipy draw from a legacy
-            # MT19937 `RandomState`, a 1.1x to 2.4x handicap against our `Pcg64Mcg` (README, "RNG family").
             seed = case.seed
             if not spec.multi_draw:
                 rows = case.rows
-                return lambda: frozen.rvs(size=rows, random_state=np.random.default_rng(seed))
+                return lambda _: method(size=rows, random_state=np.random.default_rng(seed))
             if case.regime == "column":
                 # `(rows, draws)` cannot broadcast against length-`rows` parameters, only
                 # `(draws, rows)` can. The transpose back is a view, so scipy never materialises the
                 # row-major layout the polars_stats side returns.
                 transposed = (case.draws_per_row, case.rows)
-                return lambda: frozen.rvs(size=transposed, random_state=np.random.default_rng(seed)).T
+                return lambda _: method(size=transposed, random_state=np.random.default_rng(seed)).T
             size = (case.rows, case.draws_per_row)
-            return lambda: frozen.rvs(size=size, random_state=np.random.default_rng(seed))
+            return lambda _: method(size=size, random_state=np.random.default_rng(seed))
+
+
+def _scipy_call(comparison: Comparison, case: Case) -> Call:
+    """The frozen distribution's matching method on ready NumPy arrays, with no frame on either side."""
+    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    _, frozen = comparison.build(params)
+    points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
+    evaluate = _frozen_method(comparison, case, frozen)
+    return lambda: evaluate(points)
+
+
+def _scipy_on_columns(comparison: Comparison, case: Case, params: Params, columns: Mapping[str, Array]) -> pl.Series:
+    """Frozen scipy on arrays read out of a frame, with the result as a polars column.
+
+    The frozen distribution is built here from the `column` parameters just read, so its construction
+    is charged to the caller's timer, as it is in a user's pipeline. `comparison.build` also builds
+    the polars_stats instance, a few microseconds of expression construction against scipy's validation.
+    """
+    values = {name: columns.get(name, value) for name, value in params.values.items()}
+    _, frozen = comparison.build(Params(regime=params.regime, values=values))
+    outcome = _frozen_method(comparison, case, frozen)(columns.get(_VALUE_COLUMN))
+    return pl.Series("s", np.atleast_1d(outcome))
+
+
+def _scipy_roundtrip_call(comparison: Comparison, case: Case) -> Call:
+    """Frozen scipy on `to_numpy()` copies of the input frame's columns, the result put back as a column.
+
+    The workflow polars_stats replaces, timed whole: reading the columns out, building the frozen
+    distribution, evaluating, and wrapping the result. The frame is collected outside the timer, as
+    the eager frame a user already holds.
+    """
+    params, _, lf, columns = _frame_inputs(comparison, case)
+    df = lf.collect()
+    return lambda: _scipy_on_columns(comparison, case, params, {n: df[n].to_numpy() for n in columns}).to_frame()
+
+
+def _scipy_map_batches_call(comparison: Comparison, case: Case) -> Call:
+    """Frozen scipy inside one `pl.map_batches` over the input frame, collected on `_POLARS_ENGINE`.
+
+    Not elementwise, so the function sees each column whole rather than per streaming chunk, where a
+    sampler would restart its seed at every chunk boundary.
+    """
+    params, dist, lf, columns = _frame_inputs(comparison, case)
+
+    def evaluate(series: Sequence[pl.Series]) -> pl.Series:
+        return _scipy_on_columns(comparison, case, params, {s.name: s.to_numpy() for s in series if s.name in columns})
+
+    # frozen scipy draws a discrete distribution as int64 and returns float64 for everything else.
+    inner = pl.Int64 if case.spec.kind == "sampler" and not is_continuous(dist) else pl.Float64
+    # Undeclared, polars infers the dtype by calling the function on a 2-row sample inside every collect.
+    dtype = pl.Array(inner, case.draws_per_row) if case.spec.multi_draw else inner
+    # With no column to read, the dummy column is an input only so the function has a row count to key off.
+    expr = pl.map_batches(list(columns) or [_DUMMY_COLUMN], evaluate, return_dtype=dtype)
+    return lambda: lf.select(s=expr).collect(engine=_POLARS_ENGINE)
 
 
 CONTENDERS: Mapping[str, Contender] = {
     REFERENCE_CONTENDER: _polars_stats_call,
+    "scipy_roundtrip": _scipy_roundtrip_call,
+    "scipy_map_batches": _scipy_map_batches_call,
     "scipy": _scipy_call,
 }
-"""The registered contenders. Insertion order is column order, reference first."""
+"""The registered contenders. Insertion order is column order: the reference, then the headline
+challenger (`scipy_roundtrip`, the workflow polars_stats replaces)."""
 
 
 CHALLENGERS: tuple[str, ...] = tuple(name for name in CONTENDERS if name != REFERENCE_CONTENDER)
@@ -664,12 +756,14 @@ def _outputs_agree(case: Case, reference_out: Outcome, other_out: Outcome) -> bo
     * Moments: height follows the regime. With length-1 parameters both sides return one value; with
       parameter columns both return one value per row.
 
-    Shaped around a polars frame against a NumPy array. A contender returning a frame rather than an
-    array would need this widened.
+    The reference must return a polars frame. A challenger may return an array or a single-column
+    frame, which is read as its column's NumPy view.
     """
     if not isinstance(reference_out, pl.DataFrame):
         msg = f"{case.id}: reference contender returned {type(reference_out).__name__}, expected a DataFrame"
         raise TypeError(msg)
+    if isinstance(other_out, pl.DataFrame):
+        other_out = other_out.to_series().to_numpy()
     spec = case.spec
     if spec.kind == "moment":
         expected = case.rows if case.regime == "column" else 1
@@ -716,8 +810,8 @@ def _check_gate_can_reject() -> None:
     """Prove `_outputs_agree` both accepts a real match and rejects each way it can be wrong.
 
     A broken gate reports `ok` for every cell forever, and nothing else in the repo exercises it, so
-    it is checked at import rather than mid-sweep. The matching case is one of the six because a gate
-    stuck on `False` would satisfy the five rejections.
+    it is checked at import rather than mid-sweep. The matching cases are there because a gate stuck
+    on `False` would satisfy every rejection; the frame cases cover a challenger returning a frame.
 
     Not in `tests/`: importing this module there would drag scipy, cyclopts and rich into the
     `testing` group, which the `tools` group comment in `pyproject.toml` forbids.
@@ -733,6 +827,8 @@ def _check_gate_can_reject() -> None:
         ("null reference", False, value, pl.DataFrame({"s": [0.25, None, 0.75]}), np.array([0.25, 0.5, 0.75])),
         ("matching draws", True, draws, wide, np.zeros((2, 3))),
         ("wrong draw width", False, draws, wide, np.zeros((2, 2))),
+        ("frame past rtol", False, value, ok, pl.DataFrame({"s": [0.25, 0.5, 0.7501]})),
+        ("matching frame draws", True, draws, wide, wide),
     )
     for label, expected, case, reference, other in expectations:
         if _outputs_agree(case, reference, other) is not expected:
@@ -773,26 +869,39 @@ def _isolated_peak_mib(comparison: Comparison, case: Case, contender: str) -> fl
     raise RuntimeError(msg)
 
 
+def _run_order(case: Case) -> tuple[str, ...]:
+    """Every contender, rotated by a stable hash of `case.id`, so no contender always runs first.
+
+    `zlib.crc32` rather than `hash`, which is salted per process: a re-run must repeat the order.
+    """
+    names = tuple(CONTENDERS)
+    start = zlib.crc32(case.id.encode()) % len(names)
+    return names[start:] + names[:start]
+
+
 def _measure_case(comparison: Comparison, case: Case, *, budget: Budget, memory: bool) -> Result:
     """Time every registered contender on one case, gate correctness, and optionally profile memory.
 
     The correctness gate reads each timed loop's own warmup output, so no contender is called an
     extra time to produce it.
     """
+    order = _run_order(case)
+    load_before = os.getloadavg()[0]
     outcomes: dict[str, Outcome] = {}
     timings: dict[str, Measurement] = {}
-    for name, build in CONTENDERS.items():
-        outcomes[name], timings[name] = _time_call(build(comparison, case), budget)
+    for name in order:
+        outcomes[name], timings[name] = _time_call(CONTENDERS[name](comparison, case), budget)
     reference_out = outcomes[REFERENCE_CONTENDER]
-    verdicts = [
-        _outputs_agree(case, reference_out, out) for name, out in outcomes.items() if name != REFERENCE_CONTENDER
-    ]
+    verdicts = [_outputs_agree(case, reference_out, outcomes[name]) for name in CHALLENGERS]
     peaks = {name: _isolated_peak_mib(comparison, case, name) for name in CONTENDERS} if memory else {}
     return Result(
         case=case,
         label=comparison.label(case.method),
-        measurements={name: replace(timing, peak_mib=peaks.get(name)) for name, timing in timings.items()},
+        measurements={name: replace(timings[name], peak_mib=peaks.get(name)) for name in CONTENDERS},
         matches=bool(verdicts) and all(verdicts),
+        order=order,
+        load_before=load_before,
+        load_after=os.getloadavg()[0],
     )
 
 
@@ -933,7 +1042,7 @@ def require_release_build() -> None:
 
 
 class Environment(TypedDict):
-    """The version and platform stamp a saved report carries."""
+    """The version, machine and build stamp a saved report carries."""
 
     python: str
     platform: str
@@ -942,9 +1051,46 @@ class Environment(TypedDict):
     numpy: str
     polars_stats: str
     build: BuildProfile
+    cpu: str
+    cores: int | None
+    ram_bytes: int
+    threads: int
+    """`pl.thread_pool_size()`: fixed once polars is imported, so `POLARS_MAX_THREADS` is read then."""
+    git_sha: str | None
+    """The commit of the checkout the harness runs from; `None` outside a git checkout."""
+    git_dirty: bool | None
+    """Whether tracked files differ from `git_sha`. Untracked files do not count."""
+    extension_md5: str
+    """md5 of the compiled extension `polars_stats` imported, the library its plugin calls load."""
+
+
+def _command(*args: str, cwd: Path | None = None) -> str | None:
+    """`args`' stripped stdout, or `None` when the command is missing or fails."""
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, check=True, cwd=cwd, timeout=_COMMAND_TIMEOUT_S)  # noqa: S603
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip()
+
+
+def _cpu_model() -> str:
+    """The CPU's model name, which `platform.processor()` reduces to `arm` on Apple Silicon."""
+    if sys.platform == "darwin" and (brand := _command("sysctl", "-n", "machdep.cpu.brand_string")):
+        return brand
+    if sys.platform.startswith("linux"):
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.partition(":")[2].strip()
+    return platform.processor()
+
+
+def _extension_md5() -> str:
+    return hashlib.md5(Path(_internal.__file__).read_bytes(), usedforsecurity=False).hexdigest()
 
 
 def _environment() -> Environment:
+    checkout = Path(__file__).parent
+    status = _command("git", "status", "--porcelain", "--untracked-files=no", cwd=checkout)
     return {
         "python": f"{platform.python_implementation()} {platform.python_version()}",
         "platform": platform.platform(),
@@ -953,6 +1099,13 @@ def _environment() -> Environment:
         "numpy": np.__version__,
         "polars_stats": polars_stats_version,
         "build": build_profile(),
+        "cpu": _cpu_model(),
+        "cores": os.cpu_count(),
+        "ram_bytes": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+        "threads": pl.thread_pool_size(),
+        "git_sha": _command("git", "rev-parse", "HEAD", cwd=checkout),
+        "git_dirty": None if status is None else bool(status),
+        "extension_md5": _extension_md5(),
     }
 
 
@@ -976,6 +1129,9 @@ def _header_lines(sweep: Sweep, results: Sequence[Result]) -> list[str]:
         f"- {env['python']} on {env['platform']}",
         f"- polars_stats {env['polars_stats']} ({env['build']} build), polars {env['polars']},"  # noqa: ISC004
         f" scipy {env['scipy']}, numpy {env['numpy']}",
+        f"- {env['cpu']}, {env['cores']} cores, {env['ram_bytes'] / (_MIB * 1024):.0f} GiB RAM,"  # noqa: ISC004
+        f" {env['threads']} polars threads",
+        f"- git {env['git_sha']}{' (dirty)' if env['git_dirty'] else ''}, extension md5 {env['extension_md5']}",
     ]
 
 
@@ -1029,6 +1185,9 @@ class ResultPayload(TypedDict):
     measurements: dict[str, MeasurementPayload]
     ratios: dict[str, float | None]
     matches: bool
+    order: list[str]
+    load_1m_before: float
+    load_1m_after: float
 
 
 class ReportPayload(TypedDict):
@@ -1070,6 +1229,9 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
                 # `allow_nan=False` below would abort the write after the whole sweep had run.
                 "ratios": {name: _finite_or_none(result.ratio(name)) for name in CHALLENGERS},
                 "matches": result.matches,
+                "order": list(result.order),
+                "load_1m_before": result.load_before,
+                "load_1m_after": result.load_after,
             }
             for result in results
         ],
