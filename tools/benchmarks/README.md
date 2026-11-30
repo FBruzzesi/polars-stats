@@ -167,15 +167,16 @@ Output formats:
 
 * `rich`: a coloured table on the terminal (ratio green when `polars_stats` wins). Nothing is written.
 * `markdown`: a `## <dist>` document with an environment stamp and table. Written to `tools/benchmarks/results/<dist>.md`.
-* `json`: machine-readable (schema version, environment, sweep config, per-cell timing and memory, the order
-  the contenders ran in, and the 1-minute load average before and after the cell).
+* `json`: machine-readable (schema version, environment, sweep config, per-cell timing, CPU ratio and memory, the
+  order the contenders ran in, and the 1-minute load average before and after the cell).
   Written to `tools/benchmarks/results/<dist>.json`.
 
 The `environment` block is the provenance a published number needs: versions, build profile, CPU model, core
 count, total RAM (`ram_bytes`), polars' thread pool size (`threads`, fixed at import by `POLARS_MAX_THREADS`),
 the git sha of the checkout the harness runs from with a `git_dirty` flag for modified tracked files, and
-`extension_md5`, the md5 of the compiled extension `polars_stats` actually imported. The markdown header carries
-the same fields.
+`extension_md5`, the md5 of the compiled extension `polars_stats` actually imported. It is captured once, before the
+first cell, so a rebuild or commit during a long sweep cannot be stamped onto numbers measured before it. The markdown
+header carries the same fields.
 
 Both file formats stamp the rows, methods, regimes, contenders and budget the run actually used, so a narrower
 re-run cannot be mistaken for a wider one. `tools/benchmarks/results/` is git-ignored: the files are machine-specific,
@@ -280,7 +281,9 @@ survive pickling into the memory subprocess.
   re-run repeats it), so no contender always runs first and inherits a cold cache or a warm one. The order is in
   each JSON result as `order`.
 * **Load:** the 1-minute load average is read before the cell and after it (memory subprocesses included), as
-  `load_1m_before` / `load_1m_after`, so a cell measured while the machine got busy can be found and re-run.
+  `load_1m_before` / `load_1m_after`. It lags by a minute, so it misses a short burst; each measurement's
+  `cpu_ratio` (process CPU time over wall time across the timed loop) does not. `scipy` and `scipy_roundtrip`
+  compute on one thread and read about 1 on a quiet machine, so a lower value means another process took the CPU.
 * **Peak memory:** **opt-in, via `--memory`**, because it spawns one subprocess per contender per cell and that cost
   dominates a full sweep. Peak resident-set growth (MiB) of a single call, each measured **in a fresh spawned subprocess**.
   Isolation is required: an in-process measurement after the timing loop is meaningless because each library's allocator

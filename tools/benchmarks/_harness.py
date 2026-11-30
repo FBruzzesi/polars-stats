@@ -1,9 +1,6 @@
-"""Comparison harness for the ``polars_stats`` vs ``scipy.stats`` benchmarks.
+"""Measurement engine, CLI option surface (`Sweep`, `Budget`) and report writers for the benchmarks.
 
-Three jobs: the measurement engine, the CLI's option surface (`Sweep` and `Budget`), and the three
-report renderers. See `Regime` for the rule that binds all of them.
-
-Not runnable; run ``uv run --group tools -m tools.benchmarks.run`` instead.
+Imported, not run: use ``uv run --group tools -m tools.benchmarks.run``.
 """
 
 # ruff: noqa: T201
@@ -12,6 +9,7 @@ Not runnable; run ``uv run --group tools -m tools.benchmarks.run`` instead.
 # `[tool.pyright] include` keeps tools/ out of `make typing`, but an editor still checks it.
 from __future__ import annotations
 
+import functools
 import gc
 import hashlib
 import json
@@ -24,7 +22,7 @@ import subprocess
 import sys
 import time
 import zlib
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, TypedDict, TypeVar, cast, get_args
 
@@ -44,7 +42,7 @@ if TYPE_CHECKING:
 
     import numpy.typing as npt
     from scipy.stats._distn_infrastructure import rv_continuous_frozen, rv_discrete_frozen
-    from typing_extensions import TypeIs
+    from typing_extensions import NotRequired, TypeIs
 
     from polars_stats import ContinuousDistribution, DiscreteDistribution
 
@@ -60,11 +58,11 @@ if TYPE_CHECKING:
     """A frozen scipy method for one case, taking the evaluation points (`None` unless value-keyed)."""
     DistFactory: TypeAlias = Callable[["Params"], tuple[Distribution, ScipyFrozen]]
     Contender: TypeAlias = Callable[["Comparison", "Case"], "Call"]
-    """Builds the zero-argument call one competitor runs for one case.
+    """Builds the zero-argument call one contender runs for one case.
 
-    Input construction happens when the builder runs, outside the returned closure, so it is charged
-    to neither time nor peak memory. `CONTENDERS` keys these by name because the name, not the
-    closure, is what crosses into the memory subprocess.
+    Inputs are built when the builder runs, outside the returned closure, so they count toward
+    neither time nor peak memory. `CONTENDERS` keys builders by name because only the name can be
+    pickled into the memory subprocess.
     """
     MemoryReply: TypeAlias = "float | str"
     """What the memory subprocess posts back: its peak in MiB, or the `repr` of what killed it."""
@@ -115,6 +113,12 @@ ContenderName = Literal[ReferenceName, Challenger]
 
 ALL_CHALLENGERS: tuple[Challenger, ...] = get_args(Challenger)
 
+
+def is_challenger(name: ContenderName) -> TypeIs[Challenger]:
+    """Whether `name` is a challenger, i.e. any contender but the reference."""
+    return name != REFERENCE_CONTENDER
+
+
 _DENSITY = "{d}"
 """Stands in for the family-specific density token in a `MethodSpec` attribute name."""
 
@@ -135,12 +139,13 @@ _DUMMY_COLUMN = "_"
 
 _COMMAND_TIMEOUT_S = 10.0
 
-SCHEMA_VERSION = 6
-"""`json` report schema. 6 added `sweep.challengers`, so a cell may carry fewer contenders; 5 added
-machine provenance to `environment`, the per-cell contender `order` and 1-minute load average before
-and after, and the `scipy_roundtrip` / `scipy_map_batches` contenders; 4 replaced the single `ratio`
-with a `ratios` map keyed by challenger; 3 nested the per-contender numbers under `measurements` and
-stamps `methods`; 2 added the regime axis, per-cell iteration counts and nullable peak memory."""
+SCHEMA_VERSION = 7
+"""`json` report schema. 7 added the per-measurement `cpu_ratio`; 6 added `sweep.challengers`, so a
+cell may carry fewer contenders; 5 added machine provenance to `environment`, the per-cell contender
+`order` and 1-minute load average before and after, and the `scipy_roundtrip` / `scipy_map_batches`
+contenders; 4 replaced the single `ratio` with a `ratios` map keyed by challenger; 3 nested the
+per-contender numbers under `measurements` and stamps `methods`; 2 added the regime axis, per-cell
+iteration counts and nullable peak memory."""
 
 # statrs and scipy implement the same special functions with different algorithms, so agreement is to
 # high relative precision, not bit-equality. The scipy-parity suite owns the tight per-method bounds.
@@ -316,7 +321,7 @@ class Comparison:
             msg = f"{self.name}: build must be picklable to reach the memory subprocess ({exc})"
             raise TypeError(msg) from exc
 
-        dist, _ = self.build(_draw_params(self, regime="scalar", rows=1, seed=0))
+        dist, _ = self.build(_realise_params(self, regime="scalar", rows=1, seed=0))
         token: DensityToken = "pdf" if is_continuous(dist) else "pmf"
         object.__setattr__(self, "density_token", token)
 
@@ -351,16 +356,19 @@ class Budget:
     @property
     def payload(self) -> BudgetPayload:
         """This budget as a `json` report object."""
-        return cast("BudgetPayload", asdict(self))
+        return {
+            "max_iterations": self.max_iterations,
+            "max_seconds": self.max_seconds,
+            "min_iterations": self.min_iterations,
+        }
 
 
 @dataclass(frozen=True)
 class Case:
     """One measurable cell: which distribution, which method, which regime, at which sizes.
 
-    Picklable is the load-bearing part: `_isolated_peak_mib` ships a case to a spawned subprocess,
-    which rebuilds the call there from the case plus a contender *name*, since a built closure could
-    not cross that boundary.
+    It must stay picklable: `_isolated_peak_mib` sends it to a spawned subprocess, which rebuilds
+    the call from the case and a contender name because a built closure cannot be pickled.
 
     `n_samples` is the draws-per-row width for the one method that has one, and `None` for the rest.
     One `seed` covers the samplers, the evaluation inputs and the parameter draws.
@@ -482,6 +490,8 @@ class MeasurementPayload(TypedDict):
     p50_ms: float
     std_ms: float | None
     iterations: int
+    cpu_ratio: NotRequired[float]
+    """Absent before schema 7."""
     peak_mib: float | None
 
 
@@ -490,22 +500,27 @@ class Measurement:
     """One contender's cost for one cell: median +/- std runtime (ms) over `iterations` runs.
 
     `std_ms` is `nan` for a single-iteration cell, which the reports render as `-` rather than a
-    flattering zero. `peak_mib` is `None` unless peak memory was requested, since measuring it costs
-    a subprocess.
+    flattering zero. `cpu_ratio` is the process's CPU time over wall time across the timed loop: a
+    single-threaded call reads about 1 unless another process took its CPU. `peak_mib` is `None`
+    unless peak memory was requested, since measuring it costs a subprocess.
     """
 
     p50_ms: float
     std_ms: float
     iterations: int
+    cpu_ratio: float
     peak_mib: float | None = None
 
     @property
     def payload(self) -> MeasurementPayload:
         """This measurement as a `json` report object, with `nan` nulled out to keep it parseable."""
-        payload = cast("MeasurementPayload", asdict(self))
-        if np.isnan(self.std_ms):
-            payload["std_ms"] = None
-        return payload
+        return {
+            "p50_ms": self.p50_ms,
+            "std_ms": _finite_or_none(self.std_ms),
+            "iterations": self.iterations,
+            "cpu_ratio": self.cpu_ratio,
+            "peak_mib": self.peak_mib,
+        }
 
 
 @dataclass(frozen=True)
@@ -534,9 +549,7 @@ class Result:
 def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
     """Time `call` under `budget`, returning the warmup's output for the correctness gate.
 
-    The warmup is excluded from the reported numbers, and its duration plans the iteration count. A
-    call that already costs more than the whole budget is measured exactly once rather than
-    `min_iterations` times.
+    The warmup is not reported; its duration sets how many iterations the budget can afford.
     """
     start = time.perf_counter()
     outcome = call()
@@ -549,7 +562,9 @@ def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
         planned = max(budget.min_iterations, min(budget.max_iterations, affordable))
 
     durations_s = np.empty(planned, dtype=np.float64)
-    deadline = time.perf_counter() + budget.max_seconds
+    cpu_start_s = time.process_time()
+    loop_start_s = time.perf_counter()
+    deadline = loop_start_s + budget.max_seconds
     measured = 0
     for index in range(planned):
         call_start = time.perf_counter()
@@ -558,10 +573,11 @@ def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
         measured = index + 1
         if measured >= budget.min_iterations and time.perf_counter() >= deadline:
             break
+    cpu_ratio = (time.process_time() - cpu_start_s) / (time.perf_counter() - loop_start_s)
 
     timed_s = durations_s[:measured]
     std_s = float(np.std(timed_s, ddof=1)) if measured > 1 else float("nan")
-    return outcome, Measurement(float(np.median(timed_s)) * 1_000.0, std_s * 1_000.0, measured)
+    return outcome, Measurement(float(np.median(timed_s)) * 1_000.0, std_s * 1_000.0, measured, cpu_ratio)
 
 
 def _rss_peak_bytes() -> int:
@@ -586,8 +602,8 @@ def _peak_mib(call: Call) -> float:
     return max(0.0, (after - before) / _MIB)
 
 
-def _draw_params(comparison: Comparison, *, regime: Regime, rows: int, seed: int) -> Params:
-    """Draw a case's parameters, deterministically from `(regime, rows, seed)` alone.
+def _realise_params(comparison: Comparison, *, regime: Regime, rows: int, seed: int) -> Params:
+    """Realise a case's parameters, deterministically from `(regime, rows, seed)` alone.
 
     Every contender and each memory subprocess calls this independently and must get the same
     numbers, or the contenders get measured on different distributions. The draws take their own
@@ -652,7 +668,7 @@ class _FrameInputs(NamedTuple):
 
 
 def _frame_inputs(comparison: Comparison, case: Case) -> _FrameInputs:
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    params = _realise_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
     dist, frozen = comparison.build(params)
     points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
     columns = (*params.columns, *((_VALUE_COLUMN,) if points is not None else ()))
@@ -704,7 +720,7 @@ def _frozen_method(comparison: Comparison, case: Case, frozen: ScipyFrozen) -> F
 
 def _scipy_call(comparison: Comparison, case: Case) -> Call:
     """The frozen distribution's matching method on ready NumPy arrays, with no frame on either side."""
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    params = _realise_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
     _, frozen = comparison.build(params)
     points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
     evaluate = _frozen_method(comparison, case, frozen)
@@ -961,7 +977,7 @@ def measure_cases(comparison: Comparison, sweep: Sweep, *, memory: bool = False)
         print(" " * 100, end="\r")
 
 
-def report(
+def write_report(
     comparison: Comparison, results: Sequence[Result], sweep: Sweep, *, output_format: OutputFormat, output_dir: Path
 ) -> Path | None:
     """Render `results` in `output_format`. Markdown/JSON are written to ``output_dir/<name>.<ext>``; rich prints.
@@ -985,11 +1001,7 @@ def _memory_measured(results: Sequence[Result]) -> bool:
 
 
 class ReportRow(NamedTuple):
-    """One report row's values, before either renderer styles them.
-
-    The two file renderers and the terminal renderer differ only in presentation, so the cell
-    *contents* are computed once here.
-    """
+    """One report row's cell contents, shared by every renderer, which only styles them."""
 
     regime: str
     label: str
@@ -1126,7 +1138,13 @@ def _extension_md5() -> str:
     return hashlib.md5(Path(_internal.__file__).read_bytes(), usedforsecurity=False).hexdigest()
 
 
-def _environment() -> Environment:
+@functools.cache
+def capture_environment() -> Environment:
+    """The provenance every report of this process carries.
+
+    Cached, so the first call is the snapshot: `run.main` takes it before measuring, which keeps a
+    rebuild or commit during a long sweep from being stamped onto numbers measured before it.
+    """
     checkout = Path(__file__).parent
     status = _command_stdout("git", "status", "--porcelain", "--untracked-files=no", cwd=checkout)
     return {
@@ -1148,7 +1166,7 @@ def _environment() -> Environment:
 
 
 def _header_lines(sweep: Sweep, results: Sequence[Result]) -> list[str]:
-    env = _environment()
+    env = capture_environment()
     budget = sweep.budget
     memory = "peak RSS (MiB), isolated subprocess" if _memory_measured(results) else "not measured (pass --memory)"
     return [
@@ -1250,7 +1268,7 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
     payload: ReportPayload = {
         "schema": SCHEMA_VERSION,
         "distribution": comparison.name,
-        "environment": _environment(),
+        "environment": capture_environment(),
         "sweep": {
             "rows": list(sweep.rows),
             "n_samples": list(sweep.n_samples),
@@ -1282,7 +1300,7 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
 
 def _render_rich(comparison: Comparison, results: Sequence[Result], sweep: Sweep) -> None:
     """Print a coloured table to the terminal (ratio green when polars_stats wins, red otherwise)."""
-    env = _environment()
+    env = capture_environment()
     memory = _memory_measured(results)
     budget = sweep.budget
     table = Table(
