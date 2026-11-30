@@ -251,6 +251,11 @@ so a saved report always says which build produced it.
 * [publish.py](publish.py): curates runs into the published results and the README summary (see "Publishing").
 * [_protocol.py](_protocol.py): the publication limits, the speedup format and `family_speedups` (the per-family
   summary), shared by `publish.py` and the notebook so the two cannot disagree. Needs polars only.
+* [report.py](report.py): a [marimo](https://marimo.io) notebook for browsing a run under `results/`: a summary
+  table in the README's shape ([great-tables](https://posit-dev.github.io/great-tables/), one row group per regime),
+  a speedup grid, the spread across distributions, a table and the provenance, each explained in place, with the
+  challenger and filters in the sidebar. Its dependencies are in its own script header, so open it with
+  `uvx marimo edit --sandbox tools/benchmarks/report.py`.
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
 when the distribution has a moment with no value (`Cauchy`'s `mean` / `variance` / `std`). Those cells are
