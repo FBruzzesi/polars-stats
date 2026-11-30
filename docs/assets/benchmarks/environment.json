@@ -1,0 +1,26 @@
+{
+  "runs": [
+    {
+      "name": "20261129-20cb7d1-full",
+      "git_shas": [
+        "20cb7d1441711ddee8b094744f732fdd963ea61f"
+      ]
+    }
+  ],
+  "environment": {
+    "python": "CPython 3.14.10",
+    "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+    "polars": "2.1.0",
+    "scipy": "1.18.1",
+    "numpy": "2.5.4",
+    "polars_stats": "0.2.0",
+    "build": "release",
+    "cpu": "Apple M5",
+    "cores": 10,
+    "ram_bytes": 25769803776,
+    "threads": 10,
+    "git_sha": "20cb7d1441711ddee8b094744f732fdd963ea61f",
+    "git_dirty": false,
+    "extension_md5": "0d588d0e26446465685f78a5c5715e91"
+  }
+}

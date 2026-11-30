@@ -23,7 +23,7 @@ Each answers a different reader question, so read a ratio against the contender 
 | contender | what it times | question it answers |
 | --- | --- | --- |
 | `polars_stats` | one lazy `select` on the streaming engine | the reference: every ratio is taken against it |
-| `scipy_roundtrip` | `to_numpy()` of the frame's parameter and value columns, frozen scipy, the result back as a polars column | "I already call scipy inside a Polars pipeline: what do I gain?" (the headline ratio) |
+| `scipy_roundtrip` | `to_numpy()` of the frame's parameter and value columns, frozen scipy, the result back as a polars column | "I already call scipy inside a Polars pipeline: what do I gain?" |
 | `scipy_map_batches` | frozen scipy inside one `pl.map_batches` over the same frame, collected on the streaming engine | "I want to stay lazy without a plugin" |
 | `scipy` | frozen scipy on NumPy arrays already in hand, no frame on either side | "How close is it to scipy on arrays I already hold?" |
 
@@ -61,8 +61,8 @@ call. A large-row sweep needs only one of them: `--challengers` picks which run,
 uv run --group tools -m tools.benchmarks.run --challengers scipy
 ```
 
-Its ratio is the lower bound on the speedup a pipeline sees, so quote `scipy_roundtrip` instead
-(`--challengers scipy_roundtrip`) when the number has to answer the pipeline question.
+Its ratio is the lower bound on the speedup a pipeline sees. The README summary quotes it, with that caveat and a
+link here; `scipy_roundtrip` (`--challengers scipy_roundtrip`) answers the pipeline question directly.
 
 ## Parameter regimes
 
@@ -187,28 +187,36 @@ If numbers are ever published, commit a curated table rather than the raw per-ru
 ## Publishing
 
 [publish.py](publish.py) turns runs into that curated table. Give it one run directory per run day; it reads every
-`json` report under each (schema 5 or later) and refuses runs whose machine, build or library versions differ.
+`json` report under each (schema 5 or later). It refuses a report measured from a checkout with uncommitted changes,
+and runs whose Python, machine, build or library versions differ. Publish one thread count at a time, each with its
+own `--output-dir`, since `threads` is one of the fields every run must share.
 
 ```bash
 uv run --group tools -m tools.benchmarks.publish tools/benchmarks/results/<day-a> tools/benchmarks/results/<day-b>
 uv run --group tools -m tools.benchmarks.publish <run> --readme README.md  # also rewrite the README summary block
 ```
 
-It writes `results.csv` (one row per cell and challenger: the median p50 of each side across runs, the speedup and
-a status) and `environment.json` (the shared provenance) to `--output-dir`, default `docs/assets/benchmarks/`. The
-status is the first that applies:
+It writes `results.csv` (one row per cell: the median `polars_stats_ms` across runs, then for each challenger its
+median `<challenger>_ms`, `<challenger>_speedup` and `<challenger>_status`) and `environment.json` (the shared
+provenance, plus each run's git shas) to `--output-dir`, default `docs/assets/benchmarks/`. Nothing is written if the
+README summary cannot be built. A cell measured more than once in one run keeps its least contended measurement
+there, every challenger with it, so re-running a flagged cell into the same run directory replaces it. The status is
+the first that applies, with the limits in
+[_protocol.py](_protocol.py):
 
 | status | meaning |
 | --- | --- |
-| `mismatch` | the correctness gate failed in some run |
-| `load` | the 1-minute load rose by more than 1 while the cell ran, in some run |
+| `mismatch` | the correctness gate failed in some measurement |
+| `load` | in some run, the 1-minute load rose by more than 1 while the cell ran, or the challenger was on a CPU for less than 90% of its wall time (`cpu_ratio`, schema 7 and later) |
 | `unstable` | the runs' speedups disagree by more than 10% |
+| `partial` | some runs did not measure the cell |
 | `ok` | quotable |
 
 It also prints a summary for the README: prose stating how the numbers were measured (run count, CPU, cores, RAM,
-threads, library versions, regime, row count, challenger, what was left out and the command that reproduces them), then
-one row per method family with the median and geometric-mean speedup across distributions, over `ok` cells only.
-`--regime`, `--rows` and `--baseline` choose what it reports (default `column`, 1M, `scipy_roundtrip`). `--readme`
+threads, library versions, regime, row counts, challenger, what was left out and the command that reproduces them),
+then one row per method family with one column per row count, each cell the median speedup across distributions with
+the geometric mean in parentheses, over `ok` cells only. `--regime`, `--rows` (several values) and `--challenger`
+choose what it reports (default `column`; 10k, 100k and 1M; `scipy`). `--readme`
 writes it, under a `## Performance` heading, between the `<!-- benchmark-summary:start -->` and
 `<!-- benchmark-summary:end -->` markers, and fails if they are missing.
 
@@ -241,6 +249,8 @@ so a saved report always says which build produced it.
   `Challenger` literal, which an import-time check pairs with `CONTENDERS`. The three scipy contenders share one
   `_frozen_method`, so the sampler rules below hold for all of them.
 * [publish.py](publish.py): curates runs into the published results and the README summary (see "Publishing").
+* [_protocol.py](_protocol.py): the publication limits, the speedup format and `family_speedups` (the per-family
+  summary), shared by `publish.py` and the notebook so the two cannot disagree. Needs polars only.
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
 when the distribution has a moment with no value (`Cauchy`'s `mean` / `variance` / `std`). Those cells are
