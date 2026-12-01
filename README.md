@@ -103,29 +103,38 @@ Measured with [`tools/benchmarks`](https://github.com/FBruzzesi/polars-stats/tre
 benchmark run on Apple M5 (10 cores, 24 GiB RAM, polars on 10 threads), with CPython 3.14.10, polars-stats 0.2.0
 (release build), polars 2.1.0, NumPy 2.5.4 and SciPy 1.18.1.
 
-Every cell is the `column` regime (every parameter a column, one value per row) at 10k, 100k and 1M rows.
-The speedup is the median time of `scipy` (scipy's frozen API on NumPy arrays already in memory) over the median time of
-`polars_stats`, so above 1x polars-stats is faster.
-That is scipy at its cheapest. Called from a Polars pipeline, and above all from a `LazyFrame`, scipy also pays to get
-the data out and the result back in: `to_numpy()` and a new column, or a `map_batches` call. That cost is fixed per call
-plus one copy of the data, so the speedup a pipeline sees is larger, most of all at small row counts ([measured
+<img src="https://raw.githubusercontent.com/FBruzzesi/polars-stats/main/docs/assets/benchmarks/speedup-summary.webp" alt="Median and geometric-mean speedup of polars-stats over scipy per method family">
+
+Each cell is a speedup: the median time of `scipy` (scipy's frozen API on NumPy arrays already in memory) over the
+median time of `polars_stats` for the same method on the same inputs, so above 1x polars-stats is faster. A summary cell
+is the median, then the geometric mean, over every distribution and method in its row.
+
+The bold row groups are the three ways to give a distribution its parameters. Each is a separate code path on both
+sides, so compare within a group, never across:
+
+* **column**: every parameter is a column, so each row has its own distribution. This is the per-row workload
+    polars-stats is built for.
+* **scalar**: every parameter is a Python number, which takes polars-stats' constant-parameter fast path.
+* **broadcast**: every parameter is a length-1 expression such as `pl.lit(2.0)`, broadcast to every row.
+
+In `scalar` and `broadcast` a moment is a single number, so its time is almost all the fixed cost of building and
+collecting a query, which scipy does not pay.
+
+`scipy` is scipy at its cheapest. Called from a Polars pipeline, and above all from a `LazyFrame`, scipy also pays to
+get the data out and the result back in: `to_numpy()` and a new column, or a `map_batches` call. That cost is fixed per
+call plus one copy of the data, so the speedup a pipeline sees is larger, most of all at small row counts ([measured
 here](https://github.com/FBruzzesi/polars-stats/tree/main/tools/benchmarks#the-three-scipy-contenders-mostly-measure-the-same-thing)).
+
 Cells whose outputs failed the correctness check or that ran while the machine's load rose by more than 1 are left out.
-Each table cell is the median speedup over every distribution and method in the row, with the geometric mean in
-parentheses.
-The numbers belong to this machine: measure on yours before relying on them.
-To do so, clone the repository, build it with `make install-release` and run:
+The numbers belong to this machine: measure on yours before relying on them. To do so, clone the repository, build it
+with `make install-release` and run:
 
 ```bash
-uv run --group tools -m tools.benchmarks.run --regimes column --rows 10_000 100_000 1_000_000 --challengers scipy
+uv run --group tools -m tools.benchmarks.run --rows 10_000 100_000 1_000_000 --challengers scipy
 ```
 
-| methods | 10k rows | 100k rows | 1M rows |
-| --- | ---: | ---: | ---: |
-| pdf/pmf, log_pdf/log_pmf, cdf, log_cdf, sf, log_sf | 1.3x (1.7x) | 4.8x (5.8x) | 8.2x (8.8x) |
-| ppf, isf | 1.6x (2.5x) | 5x (6.7x) | 9.6x (11x) |
-| sample, samples | 1.5x (1.6x) | 6.1x (6.8x) | 7.4x (9.8x) |
-| mean, variance, std | 0.61x (0.59x) | 3.2x (3.1x) | 7.8x (8.6x) |
+The [Performance](https://fbruzzesi.github.io/polars-stats/performance/) page has every cell: one table per regime, with
+each distribution at every row count.
 
 <!-- benchmark-summary:end -->
 
