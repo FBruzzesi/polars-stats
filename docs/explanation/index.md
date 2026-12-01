@@ -60,6 +60,8 @@ Where a distribution or a method is missing, `scipy` remains the right tool, and
     with the trade-offs spelled out.
 * [Numerical accuracy](accuracy.md): how accuracy is checked against a high-precision oracle, the tolerance each kind
     of method claims, and the limits worth knowing before relying on a tail.
+* [Performance](../performance.md): how long polars-stats takes against `scipy.stats` on one machine, per method family,
+    parameter regime and row count, and how to read those numbers.
 
 If instead you want to build, test, or extend the project, the practical entry point is
 [Contributing](../contributing.md).

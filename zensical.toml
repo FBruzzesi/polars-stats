@@ -34,6 +34,7 @@ nav = [
     { "Design notes" = "explanation/design.md" },
     { "Numerical accuracy" = "explanation/accuracy.md" },
   ] },
+  { "Performance" = "performance.md" },
   { "Blog" = ["blog/index.md"] },
   { "Talks" = "talks/index.md" },
   { "Contributing" = "contributing.md" },
@@ -168,7 +169,7 @@ date_from_meta = { as_creation = "date" }
 
 [project.plugins.llmstxt]
 full_output = "llms-full.txt"
-sections = {"Guides" = ["getting-started.md", "tutorial.md", "how-to/*.md"], "Explanation" = ["explanation/*.md"], "API reference" = ["reference/*.md"], "Blog" = ["blog/posts/*.md"], "Optional" = ["contributing.md"] }
+sections = {"Guides" = ["getting-started.md", "tutorial.md", "how-to/*.md"], "Explanation" = ["explanation/*.md"], "Performance" = ["performance.md"], "API reference" = ["reference/*.md"], "Blog" = ["blog/posts/*.md"], "Optional" = ["contributing.md"] }
 
 # Read more: https://zensical.org/docs/setup/extensions/mkdocstrings/
 [project.plugins.mkdocstrings.handlers.python]
