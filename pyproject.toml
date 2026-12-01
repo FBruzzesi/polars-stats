@@ -55,6 +55,7 @@ dev = [
 # Deliberately not in `testing` as these are only run by hand.
 tools = [
     "cyclopts>=4.16.1",
+    "great-tables>=1.2.0",
     "mpmath>=1.3.0",
     "rich>=15.0.0",
 ]
@@ -141,20 +142,6 @@ ignore = [
   "UP",
   "SLF",
 ]
-# A marimo notebook: marimo generates each cell's signature and the file header, a cell's last
-# expression is its output, constants cross cells as arguments, and imports live inside a cell.
-"tools/benchmarks/report.py" = [
-  "ANN001",
-  "ANN202",
-  "B018",
-  "I002",
-  "N803",
-  "N806",
-  "PLC0415",
-  "PLR0913",
-  "PLR0917",
-  "RUF001",  # `×` is the intended speedup glyph
-]
 
 [tool.ruff.lint.isort]
 required-imports = ["from __future__ import annotations"]
@@ -170,9 +157,6 @@ keep-runtime-typing = true
 
 [tool.ruff.format]
 docstring-code-format = true
-
-[tool.marimo.formatting]
-line_length = 120
 
 [tool.mypy]
 disallow_untyped_defs = true

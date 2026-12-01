@@ -61,7 +61,7 @@ call. A large-row sweep needs only one of them: `--challengers` picks which run,
 uv run --group tools -m tools.benchmarks.run --challengers scipy
 ```
 
-Its ratio is the lower bound on the speedup a pipeline sees. The README summary quotes it, with that caveat and a
+Its ratio is the lower bound on the speedup a pipeline sees. The README and docs tables quote it, with that caveat and a
 link here; `scipy_roundtrip` (`--challengers scipy_roundtrip`) answers the pipeline question directly.
 
 ## Parameter regimes
@@ -193,16 +193,14 @@ own `--output-dir`, since `threads` is one of the fields every run must share.
 
 ```bash
 uv run --group tools -m tools.benchmarks.publish tools/benchmarks/results/<day-a> tools/benchmarks/results/<day-b>
-uv run --group tools -m tools.benchmarks.publish <run> --readme README.md  # also rewrite the README summary block
 ```
 
 It writes `results.csv` (one row per cell: the median `polars_stats_ms` across runs, then for each challenger its
 median `<challenger>_ms`, `<challenger>_speedup` and `<challenger>_status`) and `environment.json` (the shared
 provenance, plus each run's git shas) to `--output-dir`, default `docs/assets/benchmarks/`. Nothing is written if the
-README summary cannot be built. A cell measured more than once in one run keeps its least contended measurement
+tables cannot be built. A cell measured more than once in one run keeps its least contended measurement
 there, every challenger with it, so re-running a flagged cell into the same run directory replaces it. The status is
-the first that applies, with the limits in
-[_protocol.py](_protocol.py):
+the first that applies:
 
 | status | meaning |
 | --- | --- |
@@ -212,13 +210,22 @@ the first that applies, with the limits in
 | `partial` | some runs did not measure the cell |
 | `ok` | quotable |
 
-It also prints a summary for the README: prose stating how the numbers were measured (run count, CPU, cores, RAM,
-threads, library versions, regime, row counts, challenger, what was left out and the command that reproduces them),
-then one row per method family with one column per row count, each cell the median speedup across distributions with
-the geometric mean in parentheses, over `ok` cells only. `--regime`, `--rows` (several values) and `--challenger`
-choose what it reports (default `column`; 10k, 100k and 1M; `scipy`). `--readme`
-writes it, under a `## Performance` heading, between the `<!-- benchmark-summary:start -->` and
-`<!-- benchmark-summary:end -->` markers, and fails if they are missing.
+It also builds the tables the README and the docs [Performance](../../docs/performance.md) page show, with
+[great-tables](https://posit-dev.github.io/great-tables/), from `ok` cells against one challenger:
+
+* a summary: one row per method family, grouped by regime, with the median and geometric-mean speedup at each row
+    count;
+* one table per regime, each in a `<details>` block: every method against every distribution, with each
+    distribution's row counts side by side. Only the docs page shows these; the README links to it.
+
+Around them goes the prose stating how the numbers were measured (run count, CPU, cores, RAM, threads, library
+versions, challenger, what was left out and the command that reproduces them) and what each regime means. `--rows`
+(several values) and `--challenger` choose what they report (default 10k, 100k and 1M against `scipy`). Every call
+rewrites both pages, so they always quote the same runs: `--docs` (default `docs/performance.md`) gets every table as
+HTML and `--readme` (default `README.md`) the summary as a WebP image in `--output-dir`, because GitHub and PyPI strip
+the inline styles that colour it; saving the image needs a local Chrome or Chromium. Each is written between the
+`<!-- benchmark-summary:start -->` and `<!-- benchmark-summary:end -->` markers, the README under a `## Performance`
+heading, and the call fails if they are missing.
 
 ## Build mode (enforced)
 
@@ -248,14 +255,8 @@ so a saved report always says which build produced it.
   name in `CONTENDERS`, with ratios taken against `REFERENCE_CONTENDER`). A new contender also needs its name in the
   `Challenger` literal, which an import-time check pairs with `CONTENDERS`. The three scipy contenders share one
   `_frozen_method`, so the sampler rules below hold for all of them.
-* [publish.py](publish.py): curates runs into the published results and the README summary (see "Publishing").
-* [_protocol.py](_protocol.py): the publication limits, the speedup format and `family_speedups` (the per-family
-  summary), shared by `publish.py` and the notebook so the two cannot disagree. Needs polars only.
-* [report.py](report.py): a [marimo](https://marimo.io) notebook for browsing a run under `results/`: a summary
-  table in the README's shape ([great-tables](https://posit-dev.github.io/great-tables/), one row group per regime),
-  a speedup grid, the spread across distributions, a table and the provenance, each explained in place, with the
-  challenger and filters in the sidebar. Its dependencies are in its own script header, so open it with
-  `uvx marimo edit --sandbox tools/benchmarks/report.py`.
+* [publish.py](publish.py): curates runs into the published results and the README and docs tables (see
+  "Publishing").
 
 Adding a distribution is one entry in `REGISTRY`: its `ParamSpec`s and its factory, plus `undefined_moments`
 when the distribution has a moment with no value (`Cauchy`'s `mean` / `variance` / `std`). Those cells are
