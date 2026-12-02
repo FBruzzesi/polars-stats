@@ -49,7 +49,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
 
 ### Structural
 
-* **Discrete `ppf` / `isf` at a step boundary.** `Binomial.ppf` is a binary search resolved to the
+* **Discrete `ppf` / `isf` at a step boundary**: `Binomial.ppf` is a binary search resolved to the
   cdf's own precision, so a quantile within `1e-12` *relative* of a cdf step may return the
   neighbouring support point. `Poisson` and `NegativeBinomial` `ppf` / `isf` search the same way, comparing
   whichever tail is smaller at the quantile in log space, so the `1e-12` is relative in both tails and `ppf(cdf(k))` is
@@ -91,21 +91,21 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     rational rule. The one remaining miss is `sf`'s, not the inverse's: its reciprocal multiply
     lands an ulp below the exact `k / N`, so the point it came from genuinely no longer satisfies
     the survival contract at that quantile, and the portable bound stays one support point.
-* **A `float` evaluation point cannot address a support narrower than one float step.**
-  At `2**62` one float step is 1024 wide, so all 11 points of `{min, ..., min + 10}` denote the same
+* **A `float` evaluation point cannot address a support narrower than one float step**:
+  at `2**62` one float step is 1024 wide, so all 11 points of `{min, ..., min + 10}` denote the same
   `float64`. `cdf`, `sf` and their logs then answer for the whole support at once, because `value >= max`
   is true for each of them; `pmf` / `log_pmf` test membership rather than a count, so they are
   unaffected. Passing the point as a Python `int` keeps the arithmetic exact, since the count is
   subtracted in `Int64` inside the support: `cdf(min + 5)` on `DiscreteUniform(2**62, 2**62 + 10)`
   is `6/11` from an `int` and `1.0` from the equal `float`. It applies to any support whose width is
   below `2**-52` of its magnitude.
-* **`DiscreteUniform.ppf` / `isf` return fewer distinct points than such a support has.** The same
+* **`DiscreteUniform.ppf` / `isf` return fewer distinct points than such a support has**: the same
   regime on the *output* side, and there is no `int` spelling to escape to: the candidate is formed as
   `min + ceil(q * N) - 1` in `Float64`, where `min + 1 - 1` is not `min` above `2**53`.
   `DiscreteUniform(2**60, 2**60 + 4).ppf(q)` answers `min` for every `q`, and
   `DiscreteUniform(2**53 + 2, 2**53 + 12)` resolves 3 of its 11 points. Both inverses are exact for
   bounds inside `±2**53`, which is where a support that a `float64` quantile can address at all lives.
-* **A moment can be correctly rounded and still land outside the support.** `mean` and `median` form
+* **A moment can be correctly rounded and still land outside the support**: `mean` and `median` form
   the midpoint as `min + (max - min) // 2` in `Int64` and round once, so they are exact for bounds
   inside `±2**53` and within one ulp everywhere else. Summing the two bounds in `Float64` instead
   would round each before they cancel, which costs up to `1.2e-13` relative for bounds straddling
@@ -114,7 +114,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   99% of random supports of width `< 20` drawn from `[2**62, 2**63)`, because the bounds themselves
   are not representable there. It never happens for a support wider than one float step, nor anywhere
   inside `±2**53`.
-* **A constant parameter and a column parameter can differ in the last bit.** `Uniform(-2.5, 7.5).variance()`
+* **A constant parameter and a column parameter can differ in the last bit**: `Uniform(-2.5, 7.5).variance()`
   and `Uniform(pl.col("lo"), pl.col("hi")).variance()` evaluate the same closed form, but polars folds the
   constant spelling over one row and the column spelling over `n`, and the two kernels do not round
   identically. It reaches the methods evaluated as polars expressions rather than in Rust:
@@ -126,7 +126,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     `Geometric`'s two are narrower than the rest: both divide by `p`, and only a `pl.repeat(p, n=pl.len())`
     parameter moves the last bit, because polars keeps that spelling scalar-backed and divides by it with a
     reciprocal multiply. A materialised `p` column matches the constant bit for bit.
-* **`float64` range, not algorithm.** Some quantities genuinely exceed the type: `LogNormal`'s
+* **`float64` range, not algorithm**: some quantities genuinely exceed the type: `LogNormal`'s
   variance overflows above `sigma ~ 18.8`, and `Exponential.pdf` lands in the subnormal range once
   `rate * x` passes ~708, where only one or two significant digits remain. `log_pdf` is exact well
   past that.
@@ -169,7 +169,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     reaches the hundreds (`shape = 0.01`) rather than saturating there. The audited range is `shape`
     in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`; past `shape ~ 6.7e153` the series argument
     `1 / shape ** 2` underflows and `variance` and `std` collapse to `0`, as they do in `scipy`.
-* **`Gamma` evaluates its own regularized incomplete gamma.** Every value-keyed method is `P(shape, rate x)`, its
+* **`Gamma` evaluates its own regularized incomplete gamma**: every value-keyed method is `P(shape, rate x)`, its
   complement or an inverse, computed in log space: the power series below the mean, Legendre's continued fraction
   above it, DLMF 8.7.3 where the point and the shape are both small, and from `shape = 100` Temme's uniform
   expansion (DLMF 8.12) within `0.3 shape` of the mean, where the series would need about `9 sqrt(shape)` terms.
@@ -211,7 +211,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
       below it, and its asymptotic series in `1 / dof` from there.
 
     The audited range is `dof` in `1e-3` to `1e8` and `scale` in `1e-8` to `1e8`.
-* **`Poisson` reads `Gamma`'s incomplete gamma at `t = rate`.** `cdf` and `sf` are its upper and lower tails at shape
+* **`Poisson` reads `Gamma`'s incomplete gamma at `t = rate`**: `cdf` and `sf` are its upper and lower tails at shape
   `floor(k) + 1`, and `pmf` is its prefactor at shape `k`, Stirling's form of `-rate + k ln(rate) - ln(k!)`. Written
   out, that difference cancels: `scipy`'s `logpmf` and `statrs`' `ln_pmf` are `1.1e-12` absolute off at `rate = 1e3`
   and `2.5e-7` at `rate = 1e8`, so parity against `scipy` is only meaningful below `rate ~ 1e3`. Two limits hold
@@ -235,14 +235,14 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   shapes: `0.2 ms` a row at `a = b = 1e12`, and `1.9 ms` and `1.5e-13` relative at `1e15`. From `a + b ~ 2e16` it
   stops at a million terms and answers `NaN` there; one standard deviation away takes microseconds. `Beta` and
   `Binomial`'s linear `cdf` / `sf` still run `statrs` (below).
-* **`NegativeBinomial(r, p)` reads that incomplete beta at `x = p`.** `cdf` is `I_p(r, k + 1)` and `sf` its complement,
+* **`NegativeBinomial(r, p)` reads that incomplete beta at `x = p`**: `cdf` is `I_p(r, k + 1)` and `sf` its complement,
   both keyed on `p` itself, and `pmf` is its prefactor at shapes `(r, k)` over `k`. `scipy`'s `logpmf` is a `gammaln`
   difference, `7.3e-11` absolute off at `r = 300, p = 0.01`, so parity against it is looser than the oracle there. As
   for `Poisson`, past `2 ** 53` the shape `k + 1` of an integer `k` rounds to a neighbouring float. The audited range
   is `r` in `1e-8` to `1e3` against `p` in `1e-8` to `1 - 1e-8`, and `r` of `1e6` and `1e8` at `p = 0.3` and
   `1 - 1e-8`: elsewhere at those `r` the oracle's hypergeometric series does not return. `entropy` raises
   `NotImplementedError`: it has no closed form, and the support sum costs `O(sd)` terms a row.
-* **`UInt64` range, for a discrete sample.** `Geometric.sample` draws a trial count, which averages
+* **`UInt64` range, for a discrete sample**: `Geometric.sample` draws a trial count, which averages
   `1 / p`, so a small enough `p` puts the draw past `u64::MAX`, where it saturates. A single draw
   does so with probability `exp(-u64::MAX * p)`: negligible at `p = 1e-18`, 16% at `1e-19` and 83%
   at `1e-20`. `mean()` and the other moments are `Float64` and stay exact far past that.
@@ -260,7 +260,7 @@ The defects below live in the `statrs` 0.19 routines this release binds. Each is
 upstream: filed reports are linked, and the remaining links are added here as each one is filed. Per
 the contract at the bottom of this page, a bullet comes out of this list when a fix lands.
 
-* **`Beta.ppf` / `isf` in the extreme lower tail.** The `statrs` inverse
+* **`Beta.ppf` / `isf` in the extreme lower tail**: the `statrs` inverse
   ([`inv_beta_reg`](https://github.com/statrs-dev/statrs/blob/v0.19.1/src/function/beta.rs#L269), an
   implementation of [AS 64](https://www.jstor.org/stable/2346798)) has an unguarded Newton step and an
   unbounded step-halving loop, which costs three regimes. Below `q ~ 1e-165` it **panics**, and a panic
@@ -272,7 +272,7 @@ the contract at the bottom of this page, a bullet comes out of this list when a 
   well-behaved. `isf` composes `ppf(1 - q)`, so it shares all three regimes on top of the complement
   quantisation above. Filed upstream:
   [statrs#435](https://github.com/statrs-dev/statrs/issues/435).
-* **`Beta` and `Binomial` at very large shapes.** `cdf` / `sf`, though not the log pair, run `statrs`' regularized
+* **`Beta` and `Binomial` at very large shapes**: `cdf` / `sf`, though not the log pair, run `statrs`' regularized
   incomplete-beta continued fraction
   ([`beta_reg`](https://github.com/statrs-dev/statrs/blob/v0.19.1/src/function/beta.rs#L130)), which
   stops at 141 terms. That cap is first exceeded somewhere between shapes of `1e4` and `1e5`, after
@@ -280,7 +280,7 @@ the contract at the bottom of this page, a bullet comes out of this list when a 
   returns `0.4912` at `s = 1e6`, `0.2129` at `1e7`, and `-1.147` at `1e8`, a probability outside
   `[0, 1]`. The audited range covers shapes to `1e3`. Filed upstream:
   [statrs#434](https://github.com/statrs-dev/statrs/issues/434).
-* **`LogNormal.pdf` underflows in a left-tail band.** It returns `0.0` across up to 49 decades where
+* **`LogNormal.pdf` underflows in a left-tail band**: it returns `0.0` across up to 49 decades where
   the density is finite and representable: `LogNormal(0, 5).pdf(1.38e-87)` is `0.0` against a true
   `2.11e-262`. `log_pdf` is exact there (`-602.55` at that point) and is the workaround.
 

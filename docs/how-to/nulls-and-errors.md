@@ -4,7 +4,7 @@ icon: lucide/triangle-alert
 
 # Handle nulls and errors
 
-**A null input gives a null result; an invalid parameter raises.** That one rule governs the whole surface, and this
+**A null input gives a null result; an invalid parameter raises**: that one rule governs the whole surface, and this
 page shows how to work with it. For the exhaustive table of cases, see
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 

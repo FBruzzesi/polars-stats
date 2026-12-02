@@ -22,13 +22,13 @@ vectorised, with no Python loop. Per-row parameters are not the missing piece.
 
 What is missing is that the result is a NumPy array rather than a `pl.Expr`. That difference costs you four things:
 
-* **The round trip.** Every parameter column and every evaluation point is materialised to NumPy and the result is
+* **The round trip**: every parameter column and every evaluation point is materialised to NumPy and the result is
     wrapped back into a `Series`. On a `LazyFrame` you must `collect()` first, so the query is cut in half.
-* **The optimiser.** A `collect()` in the middle means predicate pushdown, projection pushdown, and streaming stop at
+* **The optimiser**: a `collect()` in the middle means predicate pushdown, projection pushdown, and streaming stop at
     that boundary. Filtering after scoring cannot be pushed before it.
-* **Alignment.** Once the values leave the frame, keeping the result row-aligned through joins, filters, and
+* **Alignment**: once the values leave the frame, keeping the result row-aligned through joins, filters, and
     partitions is the caller's problem. Inside `over` or `group_by` it becomes genuinely awkward.
-* **Missing data.** NumPy has no null. `scipy` conflates "missing" with `NaN`, and an invalid parameter such as
+* **Missing data**: NumPy has no null. `scipy` conflates "missing" with `NaN`, and an invalid parameter such as
     `scale=-1` silently returns `NaN` instead of raising, so a modelling error can travel a long way before anyone
     notices.
 
@@ -41,13 +41,13 @@ and an invalid parameter raises rather than nulling. The math itself is delegate
 
 ## What it costs
 
-* **A much smaller catalogue.** A short list against scipy's hundred-plus, no multivariate distributions, and no
+* **A much smaller catalogue**: a short list against scipy's hundred-plus, no multivariate distributions, and no
     hypothesis tests. The [catalogue](../reference/index.md#catalogue) is what ships today, and it is still growing.
-* **No estimation API.** There is no `fit`; you write the estimator as a Polars expression.
-* **No `loc` / `scale` shims.** Shifting or scaling an arbitrary distribution is the caller's job.
-* **An FFI boundary per method call.** Even a closed-form `mean()` makes one round trip into Rust, to keep parameter
+* **No estimation API**: there is no `fit`; you write the estimator as a Polars expression.
+* **No `loc` / `scale` shims**: shifting or scaling an arbitrary distribution is the caller's job.
+* **An FFI boundary per method call**: even a closed-form `mean()` makes one round trip into Rust, to keep parameter
     validation uniform.
-* **A compiled dependency.** A Rust extension module, and exposure to `pyo3-polars` ABI churn across Polars releases.
+* **A compiled dependency**: a Rust extension module, and exposure to `pyo3-polars` ABI churn across Polars releases.
 
 Where a distribution or a method is missing, `scipy` remains the right tool, and both can live in one project. See
 [Migrate from scipy.stats](../how-to/migrate-from-scipy.md) for the mapping.
