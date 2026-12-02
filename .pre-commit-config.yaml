@@ -1,24 +1,24 @@
 ---
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 'v0.17.3'
+    rev: 'v0.17.6'
     hooks:
       - id: ruff-format
         pass_filenames: false
       - id: ruff-check
         pass_filenames: false
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.6
+    rev: 0.13.12
     hooks:
       - id: uv-lock
   - repo: https://github.com/rvben/rumdl-pre-commit
-    rev: v0.3.2
+    rev: v0.3.10
     hooks:
       - id: rumdl
         # Slidev decks are Markdown plus HTML, Vue components and `---` slide separators, not docs
         exclude: ^docs/talks/.*/slides\.md$
   - repo: https://github.com/owenlamont/ryl-pre-commit
-    rev: v0.26.1
+    rev: v0.30.0
     hooks:
       - id: ryl-check
         args: [".", "--strict"]
@@ -29,7 +29,7 @@ repos:
         files: \.(py|rst|md)$
   - repo: https://github.com/adhtruong/mirrors-typos
     # Use mirror to avoid autoupdate issue: https://github.com/crate-ci/typos/issues/390
-    rev: 'v1.51.1'
+    rev: 'v1.53.0'
     hooks:
       - id: typos
   - repo: https://github.com/pre-commit/pre-commit-hooks

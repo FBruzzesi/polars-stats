@@ -224,6 +224,10 @@ disable = [
 indent = 4
 start-indented = false
 
+[tool.rumdl.MD076]
+# A tight list may still hold an item with a blank-line continuation (nested list, follow-up paragraph)
+allow-loose-continuation = true
+
 [tool.ryl.files]
 yaml = ["*.yaml", "*.yml"]
 
