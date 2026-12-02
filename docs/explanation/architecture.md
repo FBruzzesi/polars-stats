@@ -30,7 +30,7 @@ out, matching scipy). Nothing sits between the hook and the caller;
 [Design notes](design.md#one-rust-file-per-distribution-one-plugin-function-per-method-that-needs-rust) explain why a
 `when` / `then` / `otherwise` above it could not be trusted with those rows.
 
-**Every hook dispatches to Rust by name.** A subclass declares `_distribution_name` (`"normal"`, `"beta"`, ...), and
+**Every hook dispatches to Rust by name**: a subclass declares `_distribution_name` (`"normal"`, `"beta"`, ...), and
 the base hook for each value-keyed method calls the plugin `<name>_<method>` (`normal_cdf`, `beta_ln_pdf`, ...) through
 `_value_plugin`, or its `<name>_<method>_scalar` twin when every parameter is constant. The valid names are `Literal`
 aliases in `polars_stats/_typing.py`, so a typo is a type error. A subclass overrides a hook only where the Rust body
@@ -79,7 +79,7 @@ native `ln_pdf`/`ln_pmf`, native `sf`) get a Rust plugin function, and so do the
 they branch on the evaluation value, which puts the validator inside a `when` arm where polars can mask it away
 (see [Design notes](design.md#one-rust-file-per-distribution-one-plugin-function-per-method-that-needs-rust)).
 
-**Parameter validation needs Rust.** A bare `pl.Expr` cannot raise per row, so any method computed in Python routes its
+**Parameter validation needs Rust**: a bare `pl.Expr` cannot raise per row, so any method computed in Python routes its
 parameters through one small validating plugin that raises on a bad row and returns a reused quantity. That covers the
 closed-form moments, since the value-keyed methods already validate inside their own plugin: `normal_sigma` validates
 `sigma > 0`, so `Normal.mean()` raises exactly as `Normal.pdf()` does, and `uniform_range` returns `max - min` and

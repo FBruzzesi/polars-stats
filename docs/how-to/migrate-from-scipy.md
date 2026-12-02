@@ -55,9 +55,9 @@ Some of these translations are not identities, so check this table rather than g
 
 Two further differences apply everywhere:
 
-* **No `loc` / `scale` shifting.** `scipy` lets you shift and scale any distribution (`expon(loc=5, scale=2)`).
+* **No `loc` / `scale` shifting**: `scipy` lets you shift and scale any distribution (`expon(loc=5, scale=2)`).
     `polars-stats` does not, so shift the values yourself: `Exponential(rate=0.5).cdf(pl.col("x") - 5.0)`.
-* **Floats are strict.** `scipy.stats.norm(0, 1)` is fine; `ps.Normal(0, 1)` raises `TypeError`. Write `0.0, 1.0`. A
+* **Floats are strict**: `scipy.stats.norm(0, 1)` is fine; `ps.Normal(0, 1)` raises `TypeError`. Write `0.0, 1.0`. A
     count parameter is the opposite: `Binomial(n=10, p=0.3)` needs an `int` for `n`.
 
 ## Port a whole-column evaluation

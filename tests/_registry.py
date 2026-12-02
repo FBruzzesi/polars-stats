@@ -986,8 +986,8 @@ def implemented_moments(spec_name: DistributionName) -> tuple[Moment, ...]:
 # one-point range. Both routings must accept them, agree, and reach a finite entropy by the
 # `0 log 0 = 0` convention rather than raising.
 #
-# Not a `DistSpec` field: seven of the eleven distributions have none, and a field that is an empty
-# tuple more often than not is a bespoke fact wearing a row's clothes. It lives here rather than in
+# Not a `DistSpec` field: most distributions have none, and a field that is an empty tuple more
+# often than not is a bespoke fact wearing a row's clothes. It lives here rather than in
 # `fast_path_test.py` because `registry_test.py` reads it too.
 DEGENERATE: dict[str, tuple[DistributionName, tuple[float, ...]]] = {
     "bernoulli p=0": ("bernoulli", (0.0,)),

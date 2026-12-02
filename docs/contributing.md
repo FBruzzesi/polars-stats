@@ -120,7 +120,7 @@ does. Ones labelled **good first issue** need no new Rust math; the rest need a 
 choices the issue flags (a validator arity, a scipy reparameterisation, an out-of-regime convention) before writing
 code rather than halfway through, write the scipy-parity test first, and keep a pull request to one distribution.
 
-1. **Rust.** Add `src/distributions/<name>.rs`, register it in `src/distributions/mod.rs`, and implement a
+1. **Rust**: add `src/distributions/<name>.rs`, register it in `src/distributions/mod.rs`, and implement a
    `#[polars_expr]` only for methods that need it. Which ones those are, method by method, is tabulated in
    [Design notes](explanation/design.md#one-rust-file-per-distribution-one-plugin-function-per-method-that-needs-rust).
    Whatever you add, every plugin function owes three things:
@@ -132,7 +132,7 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       through them rather than writing that branch yourself.
     * **`is_elementwise=True`**, which the shared `register_plugin` shim fixes for you. An aggregating plugin would
       break `over` and `group_by`, so it is a guard rather than a default.
-    * **Null in, null out.** The drivers in `mod.rs` and `src/rng.rs` give you that; a raw `.into_iter()` over chunks
+    * **Null in, null out**: the drivers in `mod.rs` and `src/rng.rs` give you that; a raw `.into_iter()` over chunks
       does not, which is the one way to lose the contract while writing ordinary-looking Rust.
     * Always the samplers. Every one is a one-line shell over a driver in `src/rng.rs`; none resolves a seed, coerces
       an input or writes a row loop itself, which is what keeps seeding, `null` propagation (a `null` in any input
@@ -169,7 +169,7 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
           in Python as a Polars expression.** A Rust binding for arithmetic Polars does natively is dead FFI
           surface. In practice this is the moments: `mean`, `variance`, `std`, `median`, `entropy`.
         * The validated parameter is read **only inside a `when` / `then` / `otherwise` arm**, which is what every
-          method that branches on the *evaluation value* looks like: **compute it in Rust.** From polars 1.44 an arm
+          method that branches on the *evaluation value* looks like: **compute it in Rust**. From polars 1.44 an arm
           is masked to null on the rows it does not select, so the validator never sees an invalid parameter on those
           rows and the method silently returns a value instead of raising
           ([pola-rs/polars#29005](https://github.com/pola-rs/polars/issues/29005)), and no Polars expression can
@@ -210,7 +210,7 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       (`Binomial`'s `n`, `DiscreteUniform`'s bounds) cannot ride `args()`, so those two keep inherent methods on
       their `<Name>Params`. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs` constructor for the
       row loops; behind the pass it cannot fail.
-2. **Python.** Add `polars_stats/distributions/_<name>.py`, subclassing `ContinuousDistribution` or
+2. **Python**: add `polars_stats/distributions/_<name>.py`, subclassing `ContinuousDistribution` or
    `DiscreteDistribution`. In `__init__`, coerce each parameter with `coerce_param` / `coerce_n` (types only, **never
    validate values** at construction, let invalid values raise in Rust) and store the fast-path bundle
    `self._scalar_kwargs = scalar_kwargs(...)`. The base owns all routing (`sample`, `samples`, `_value_plugin`,
@@ -245,7 +245,7 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
 
     **Never override the public `pdf` / `cdf` / ... methods**, nor the base-owned `sample` / `samples` /
     `_value_plugin` / `_param_plugin` / `_validated` / `_moment`. Export the class from `polars_stats/__init__.py`.
-3. **Tests.** A new distribution touches its own files **and** the shared registry.
+3. **Tests**: a new distribution touches its own files **and** the shared registry.
 
     !!! note "The registry row is the one thing that cannot be forgotten quietly"
 
@@ -284,23 +284,23 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
 
 ## Numerical stability
 
-**Every method must be accurate in the regime it exists to serve.** `log_sf` exists for the deep tail, so a `log_sf`
+**Every method must be accurate in the regime it exists to serve**: `log_sf` exists for the deep tail, so a `log_sf`
 that returns `-inf` there does not work, even though every test passes. Composing `log_cdf` as `cdf().log()` is a
 stopgap, not an implementation: shipping one is a decision to justify. Never write `isf` as `ppf(1 - q)`, because the
 loss would happen *before* your code runs: `1 - q` resolves to `1.1e-16` absolute, so the tail mass is already quantised
 to `1.1e-16 / q` relative and no inverse can recover it. Solve against `q` itself, via a symmetry, a closed form, or
 entering a two-sided solve from the other end.
 
-**A composed method inherits the weakest part's range, and the composition is often wider than the part.** `std()`
+**A composed method inherits the weakest part's range, and the composition is often wider than the part**: `std()`
 defaults to `variance().sqrt()`, and a variance that legitimately overflows can hide a standard deviation that does
 not. Ask what the domain of the composed quantity is, not what the domain of its parts is.
 
-**Reassociate before reaching for log space or a branch.** Computing a density as `exp(log_pdf)` fixes the subnormal
+**Reassociate before reaching for log space or a branch**: computing a density as `exp(log_pdf)` fixes the subnormal
 range but costs one to two orders of magnitude everywhere else, because `exp(log(rate))` does not round-trip to
 `rate`, so it needs a threshold and `when/then/otherwise` evaluates both sides. `(rate * exp(t / 2)) * exp(t / 2)` is
 the same product with no branch and no threshold constant. Rearrange so the single unavoidable rounding happens last.
 
-**The test suite cannot catch this for you.** Three structural blind spots, each of which has produced a real defect:
+**The test suite cannot catch this for you**: three structural blind spots, each of which has produced a real defect:
 
 * parity grids are finite and curated, so they never probe the extreme regime;
 * `scipy` is not a valid oracle in the tails: its own `logcdf` / `logsf` are naive for the incomplete-beta and
@@ -308,24 +308,24 @@ the same product with no branch and no threshold constant. Rearrange so the sing
 * property tests assert shape, not accuracy: monotonicity and mass-integrates-to-one are satisfied by a value that is
     relatively wrong by `1e-3`.
 
-**Choose the oracle deliberately, and say which one you used and why.** `scipy` where it is finite and known accurate;
+**Choose the oracle deliberately, and say which one you used and why**: `scipy` where it is finite and known accurate;
 `mpmath` at high precision, or an exact closed-form identity, beyond that. Never assert against a `scipy` value that is
 itself saturated. An oracle for a *discrete* inverse needs exact rational arithmetic, since a rounding there becomes a
 jump between support points rather than a small error.
 
-**Two acceptable outcomes, and no third.** Fix the algorithm, or document the caveat in
+**Two acceptable outcomes, and no third**: fix the algorithm, or document the caveat in
 [Numerical accuracy](explanation/accuracy.md), quantified with a regime and a magnitude ("relative error
 `~1.1e-16 / q`", not "may be inaccurate in the tails"). That page is the single home for accuracy caveats: no
 per-class docstring blocks, no restating the same limit in several places. **A runtime warning is never the fix**: it
 cannot fire per-row from inside the engine, and a Python-side scalar-only warning would break the scalar/column
 symmetry the architecture guarantees.
 
-**Claim a tolerance and justify it.** `1e-12` for elementary closed forms, `1e-10` for special-function methods
+**Claim a tolerance and justify it**: `1e-12` for elementary closed forms, `1e-10` for special-function methods
 (`2e-10` through `erfc`, which is what `statrs` holds), `1e-9` for log-scale, `1e-8` for discrete log-mass and
 support-sum entropy, `1e-6` or integer-valued for a discrete binary-search `ppf`. A relaxed tolerance needs a one-line
 reason in the `Case`, not a shrug.
 
-**`statrs`' `inverse_cdf` is not a safe default.** For the discrete families it is a binary search, so its parity
+**`statrs`' `inverse_cdf` is not a safe default**: for the discrete families it is a binary search, so its parity
 tolerance is the search's convergence rather than a formula's: state the `1e-6` loosening in the `Case`. Where it is
 *not* a binary search it has been wrong in several ways, including `8.7e-10` for `Gamma(2, 1)` at `q = 1e-30`, whose
 quantile is `1.4e-15`, and panicking, hanging *and* saturating for `Beta`. A bounded solve with every Newton proposal
@@ -342,7 +342,7 @@ rather than an argument to accept. Both rules were bought the same way: a `pdf`-
 found again elsewhere, and three distributions cleared from the `isf` fix by reasoning that each fell to the first
 probe aimed at it.
 
-**Where the recipes live.** `exponential.rs`'s `derive_ln_sf` (an exact closed form), its `derive_cdf` and
+**Where the recipes live**: `exponential.rs`'s `derive_ln_sf` (an exact closed form), its `derive_cdf` and
 `LogNormal.variance` (the `sinh` identity standing in for the `expm1` Polars does not expose), its `derive_ln_cdf` and
 `uniform.rs`'s `derive_ln_cdf` (`log1p` on the near-certain side), `geometric.rs`'s `smallest_support_point` (the
 one-ulp tie rule of a discrete inverse, decided in the log domain both sides entered through), `normal.rs`'s `ln_erfc`

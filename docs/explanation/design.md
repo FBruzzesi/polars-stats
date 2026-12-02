@@ -191,7 +191,7 @@ Three outcomes, and the distinction is what the quantity does rather than whethe
   so a moment with no formula at all still routes through the parameter validator: `Cauchy.mean()` is null for a valid
   `scale` and raises for a negative one.
 
-**An undefined moment is null, not `NotImplementedError`.** An earlier version of this note said the opposite for the
+**An undefined moment is null, not `NotImplementedError`**: an earlier version of this note said the opposite for the
 permanently-undefined case. It was reversed because the two cases are indistinguishable to a user sweeping a
 parameter, and because raising makes a mixed `select` unusable: one column having no mean should not fail the query.
 

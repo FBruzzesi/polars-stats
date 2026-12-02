@@ -152,7 +152,7 @@ Element dtype is per distribution and is not normalised to `Float64`:
 
 ## Nulls, NaNs and errors
 
-**`null` is reserved for missing inputs; an invalid parameter raises.** A silent null from a bad parameter would be
+**`null` is reserved for missing inputs; an invalid parameter raises**: a silent null from a bad parameter would be
 indistinguishable from a legitimately missing input, and would propagate wrong answers downstream.
 
 The rows are in precedence order: per row, the first that applies decides, so a raise outranks a null and a null
@@ -175,14 +175,14 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 | `pmf(3.5)` for a discrete distribution | per row | `0.0` (matches scipy) |
 | Deep-tail underflow (`sf` of a 60-sigma event) | per row | `0.0`; `log_sf` keeps resolution where it has a stable form, see [Numerical accuracy](../explanation/accuracy.md) |
 
-**A `null` parameter nulls the answer, on the support and off it.** A missing parameter is a missing answer, as
+**A `null` parameter nulls the answer, on the support and off it**: a missing parameter is a missing answer, as
 `null * 0` is `null` in polars, so no off-support constant outranks it: on a row whose `p` is null,
 `Bernoulli(p="p").pmf(2)` is `null` rather than `0.0`, and so is `Exponential(rate="rate").cdf(-1)`. The same holds
 per bound for `Uniform`, whose two bounds might otherwise have settled the answer between them: on a row whose `min`
 is null and whose `max` is `1.0`, `pdf(5.0)` and `cdf(5.0)` are both `null`, as is every method at `0.5`. Both
 inverses null at every quantile under either null bound, in range and out.
 
-**On a 0-row frame, a constant parameterisation is still checked and a parameter column is not.** A Python scalar and
+**On a 0-row frame, a constant parameterisation is still checked and a parameter column is not**: a Python scalar and
 a length-1 expression (`pl.lit(5.0)`, `pl.col("x").min()`) are one parameterisation, validated once per call before
 any row is read, so `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` both raise on an empty frame. A
 parameter column is validated over its values, and an empty column has none, so `Uniform(pl.col("lo"), pl.col("hi"))`
