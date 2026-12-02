@@ -190,7 +190,7 @@ def test_the_sparse_moment_tables_name_real_specs_and_real_moments(
 
 
 def test_the_degenerate_table_names_real_specs() -> None:
-    """`DEGENERATE` is keyed by `DistributionName`, so a typo is a type error; dropping a row from
+    """Each `DEGENERATE` entry names its spec as a `DistributionName`, so a typo is a type error; dropping a row from
     `ALL_SPECS` while leaving its degenerate case behind is not, and this catches that."""
     named = {name for name, _ in DEGENERATE.values()}
     assert named <= SPEC_NAMES, f"DEGENERATE names specs that do not exist: {sorted(named - SPEC_NAMES)}"

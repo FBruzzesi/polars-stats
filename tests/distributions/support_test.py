@@ -22,6 +22,7 @@ from tests._registry import CONTINUOUS_SPECS, DRIVER_REGIMES, density, log_densi
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from polars_stats._typing import DistributionName
     from polars_stats.distributions._base import _UnivariateDistribution
     from tests._registry import DistSpec, FamilyAgnosticMethod, Regime
 
@@ -118,7 +119,7 @@ def test_a_finite_endpoint_of_a_continuous_support_is_already_saturated(
 # (matching `scipy.stats.lognorm`), the exponential includes it.
 #
 # name -> {endpoint: (density, log_density)}
-_DENSITY_AT_ENDPOINT: dict[str, dict[float, tuple[float, float]]] = {
+_DENSITY_AT_ENDPOINT: dict[DistributionName, dict[float, tuple[float, float]]] = {
     "uniform": {-1.0: (0.25, math.log(0.25)), 3.0: (0.25, math.log(0.25))},
     "triangular": {-1.0: (0.0, _NEG_INF), 3.0: (0.0, _NEG_INF)},
     "lognormal": {0.0: (0.0, _NEG_INF)},
