@@ -43,6 +43,7 @@ def _outcome(frame: pl.DataFrame, expr: pl.Expr, expected: str) -> str:  # pragm
         frame.select(r=expr)
     except pl.exceptions.ComputeError as err:
         return "refused" if expected in str(err) else f"ComputeError({err})"
+    # pyrefly: ignore[unreachable-except-clause]: the polars stub subclasses `Exception`, the runtime class does not
     except (Exception, pl.exceptions.PanicException) as err:  # noqa: BLE001
         return type(err).__name__
     return "returned"

@@ -58,6 +58,7 @@ def _outcome(frame: pl.DataFrame, expr: pl.Expr) -> str:  # pragma: no cover
     """
     try:
         frame.select(r=expr)
+    # pyrefly: ignore[unreachable-except-clause]: the polars stub subclasses `Exception`, the runtime class does not
     except (Exception, pl.exceptions.PanicException) as err:  # noqa: BLE001
         return type(err).__name__
     return "computed"
