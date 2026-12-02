@@ -1,9 +1,6 @@
-"""Comparison harness for the ``polars_stats`` vs ``scipy.stats`` benchmarks.
+"""Measurement engine, CLI option surface (`Sweep`, `Budget`) and report writers for the benchmarks.
 
-Three jobs: the measurement engine, the CLI's option surface (`Sweep` and `Budget`), and the three
-report renderers. See `Regime` for the rule that binds all of them.
-
-Not runnable; run ``uv run --group tools -m tools.benchmarks.run`` instead.
+Imported, not run: use ``uv run --group tools -m tools.benchmarks.run``.
 """
 
 # ruff: noqa: T201
@@ -12,15 +9,21 @@ Not runnable; run ``uv run --group tools -m tools.benchmarks.run`` instead.
 # `[tool.pyright] include` keeps tools/ out of `make typing`, but an editor still checks it.
 from __future__ import annotations
 
+import functools
 import gc
+import hashlib
 import json
 import multiprocessing as mp
+import os
 import pickle
 import platform
 import resource
+import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, field, replace
+import zlib
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, TypedDict, TypeVar, cast, get_args
 
 import numpy as np
@@ -35,12 +38,11 @@ from polars_stats import _internal, is_continuous
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
-    from pathlib import Path
     from typing import TypeAlias
 
     import numpy.typing as npt
     from scipy.stats._distn_infrastructure import rv_continuous_frozen, rv_discrete_frozen
-    from typing_extensions import TypeIs
+    from typing_extensions import NotRequired, TypeIs
 
     from polars_stats import ContinuousDistribution, DiscreteDistribution
 
@@ -52,13 +54,15 @@ if TYPE_CHECKING:
     """What one contender's call returns: a collected frame, an array, or a single moment."""
 
     Call: TypeAlias = Callable[[], "Outcome"]
+    FrozenMethod: TypeAlias = Callable[["Array | None"], "Outcome"]
+    """A frozen scipy method for one case, taking the evaluation points (`None` unless value-keyed)."""
     DistFactory: TypeAlias = Callable[["Params"], tuple[Distribution, ScipyFrozen]]
     Contender: TypeAlias = Callable[["Comparison", "Case"], "Call"]
-    """Builds the zero-argument call one competitor runs for one case.
+    """Builds the zero-argument call one contender runs for one case.
 
-    Input construction happens when the builder runs, outside the returned closure, so it is charged
-    to neither time nor peak memory. `CONTENDERS` keys these by name because the name, not the
-    closure, is what crosses into the memory subprocess.
+    Inputs are built when the builder runs, outside the returned closure, so they count toward
+    neither time nor peak memory. `CONTENDERS` keys builders by name because only the name can be
+    pickled into the memory subprocess.
     """
     MemoryReply: TypeAlias = "float | str"
     """What the memory subprocess posts back: its peak in MiB, or the `repr` of what killed it."""
@@ -102,6 +106,19 @@ Three different code paths on both sides, never cross-compared. `README.md` has 
 
 ALL_REGIMES: tuple[Regime, ...] = get_args(Regime)
 
+ReferenceName = Literal["polars_stats"]
+Challenger = Literal["scipy_roundtrip", "scipy_map_batches", "scipy"]
+ContenderName = Literal[ReferenceName, Challenger]
+"""Every `CONTENDERS` key in registration order, checked against `CONTENDERS` at import."""
+
+ALL_CHALLENGERS: tuple[Challenger, ...] = get_args(Challenger)
+
+
+def is_challenger(name: ContenderName) -> TypeIs[Challenger]:
+    """Whether `name` is a challenger, i.e. any contender but the reference."""
+    return name != REFERENCE_CONTENDER
+
+
 _DENSITY = "{d}"
 """Stands in for the family-specific density token in a `MethodSpec` attribute name."""
 
@@ -111,13 +128,24 @@ _VALUE_COLUMN = "x"
 _PARAM_STREAM = 0x9E37
 """Second seed word for the parameter draws, keeping them off the evaluation-input stream."""
 
-REFERENCE_CONTENDER = "polars_stats"
+REFERENCE_CONTENDER: ReferenceName = "polars_stats"
 """The contender every ratio is taken against, and the one `matches` compares the others to."""
 
-SCHEMA_VERSION = 4
-"""`json` report schema. 4 replaced the single `ratio` with a `ratios` map keyed by challenger; 3
-nested the per-contender numbers under `measurements` and stamps `methods`; 2 added the regime axis,
-per-cell iteration counts and nullable peak memory."""
+_POLARS_ENGINE: Literal["streaming"] = "streaming"
+"""The engine every contender that collects a lazy query uses, so they all run the same chunked path."""
+
+_DUMMY_COLUMN = "_"
+"""The single column of a frame with nothing to carry: its height alone sets the row count."""
+
+_COMMAND_TIMEOUT_S = 10.0
+
+SCHEMA_VERSION = 7
+"""`json` report schema. 7 added the per-measurement `cpu_ratio`; 6 added `sweep.challengers`, so a
+cell may carry fewer contenders; 5 added machine provenance to `environment`, the per-cell contender
+`order` and 1-minute load average before and after, and the `scipy_roundtrip` / `scipy_map_batches`
+contenders; 4 replaced the single `ratio` with a `ratios` map keyed by challenger; 3 nested the
+per-contender numbers under `measurements` and stamps `methods`; 2 added the regime axis, per-cell
+iteration counts and nullable peak memory."""
 
 # statrs and scipy implement the same special functions with different algorithms, so agreement is to
 # high relative precision, not bit-equality. The scipy-parity suite owns the tight per-method bounds.
@@ -293,7 +321,7 @@ class Comparison:
             msg = f"{self.name}: build must be picklable to reach the memory subprocess ({exc})"
             raise TypeError(msg) from exc
 
-        dist, _ = self.build(_draw_params(self, regime="scalar", rows=1, seed=0))
+        dist, _ = self.build(_realise_params(self, regime="scalar", rows=1, seed=0))
         token: DensityToken = "pdf" if is_continuous(dist) else "pmf"
         object.__setattr__(self, "density_token", token)
 
@@ -325,14 +353,22 @@ class Budget:
             msg = f"max_seconds must be finite and > 0, got {self.max_seconds}"
             raise ValueError(msg)
 
+    @property
+    def payload(self) -> BudgetPayload:
+        """This budget as a `json` report object."""
+        return {
+            "max_iterations": self.max_iterations,
+            "max_seconds": self.max_seconds,
+            "min_iterations": self.min_iterations,
+        }
+
 
 @dataclass(frozen=True)
 class Case:
     """One measurable cell: which distribution, which method, which regime, at which sizes.
 
-    Picklable is the load-bearing part: `_isolated_peak_mib` ships a case to a spawned subprocess,
-    which rebuilds the call there from the case plus a contender *name*, since a built closure could
-    not cross that boundary.
+    It must stay picklable: `_isolated_peak_mib` sends it to a spawned subprocess, which rebuilds
+    the call from the case and a contender name because a built closure cannot be pickled.
 
     `n_samples` is the draws-per-row width for the one method that has one, and `None` for the rest.
     One `seed` covers the samplers, the evaluation inputs and the parameter draws.
@@ -390,12 +426,17 @@ class Sweep:
     n_samples: Annotated[tuple[int, ...], _MULTI_VALUE, Parameter(help="Draws-per-row widths for `samples`.")] = (10,)
     regimes: Annotated[tuple[Regime, ...], _MULTI_VALUE, Parameter(help="Parameter regimes to compare.")] = ALL_REGIMES
     methods: Annotated[tuple[Method, ...], _MULTI_VALUE, Parameter(help="Methods to compare.")] = ALL_METHODS
+    challengers: Annotated[
+        tuple[Challenger, ...],
+        _MULTI_VALUE,
+        Parameter(help="Contenders to time against polars_stats, which always runs."),
+    ] = ALL_CHALLENGERS
     budget: Annotated[Budget, Parameter(name="*")] = field(default_factory=Budget)
     seed: Annotated[int, Parameter(help="Seed for the samplers, evaluation inputs and parameter draws.")] = 0
 
     def __post_init__(self) -> None:
-        if not self.rows or not self.n_samples or not self.regimes or not self.methods:
-            msg = "rows, n_samples, regimes and methods must each contain at least one value"
+        if not self.rows or not self.n_samples or not self.regimes or not self.methods or not self.challengers:
+            msg = "rows, n_samples, regimes, methods and challengers must each contain at least one value"
             raise ValueError(msg)
         if any(value < 1 for value in (*self.rows, *self.n_samples)):
             msg = f"every rows / n_samples value must be >= 1; got rows={self.rows}, n_samples={self.n_samples}"
@@ -405,8 +446,14 @@ class Sweep:
             ("n_samples", self.n_samples),
             ("regimes", self.regimes),
             ("methods", self.methods),
+            ("challengers", self.challengers),
         ):
             _distinct(axis, values)
+
+    @property
+    def contenders(self) -> tuple[ContenderName, ...]:
+        """The reference, then the selected challengers in registration order, whatever order they were given in."""
+        return (REFERENCE_CONTENDER, *(name for name in ALL_CHALLENGERS if name in self.challengers))
 
     def cases(self, distribution: str) -> Iterator[Case]:
         """Expand this sweep into one `Case` per cell, in report order.
@@ -429,12 +476,22 @@ class Sweep:
                         )
 
 
+class BudgetPayload(TypedDict):
+    """A `Budget` as it appears in a `json` report."""
+
+    max_iterations: int
+    max_seconds: float
+    min_iterations: int
+
+
 class MeasurementPayload(TypedDict):
     """One contender's numbers as they appear in a `json` report."""
 
     p50_ms: float
     std_ms: float | None
     iterations: int
+    cpu_ratio: NotRequired[float]
+    """Absent before schema 7."""
     peak_mib: float | None
 
 
@@ -443,39 +500,47 @@ class Measurement:
     """One contender's cost for one cell: median +/- std runtime (ms) over `iterations` runs.
 
     `std_ms` is `nan` for a single-iteration cell, which the reports render as `-` rather than a
-    flattering zero. `peak_mib` is `None` unless peak memory was requested, since measuring it costs
-    a subprocess.
+    flattering zero. `cpu_ratio` is the process's CPU time over wall time across the timed loop: a
+    single-threaded call reads about 1 unless another process took its CPU. `peak_mib` is `None`
+    unless peak memory was requested, since measuring it costs a subprocess.
     """
 
     p50_ms: float
     std_ms: float
     iterations: int
+    cpu_ratio: float
     peak_mib: float | None = None
 
     @property
     def payload(self) -> MeasurementPayload:
         """This measurement as a `json` report object, with `nan` nulled out to keep it parseable."""
-        payload = cast("MeasurementPayload", asdict(self))
-        if np.isnan(self.std_ms):
-            payload["std_ms"] = None
-        return payload
+        return {
+            "p50_ms": self.p50_ms,
+            "std_ms": _finite_or_none(self.std_ms),
+            "iterations": self.iterations,
+            "cpu_ratio": self.cpu_ratio,
+            "peak_mib": self.peak_mib,
+        }
 
 
 @dataclass(frozen=True)
 class Result:
-    """One case's outcome: a `Measurement` per contender, plus the correctness verdict.
-
-    Keyed by contender name rather than holding a fixed pair of fields, so a ratio is always taken
-    explicitly against `REFERENCE_CONTENDER`.
-    """
+    """One case's outcome: a `Measurement` per contender, the correctness verdict, and the load it ran under."""
 
     case: Case
     label: str
     """The report label: the `polars_stats` method actually called (`density` -> `pdf` / `pmf`)."""
-    measurements: Mapping[str, Measurement]
+    measurements: Mapping[ContenderName, Measurement]
+    """Keyed in `Sweep.contenders` order, reference first."""
     matches: bool
+    order: tuple[ContenderName, ...]
+    """The order the contenders were timed in, rotated per case by `_run_order`."""
+    load_1m_before: float
+    """The 1-minute load average when the cell started."""
+    load_1m_after: float
+    """The 1-minute load average when the cell, memory subprocesses included, finished."""
 
-    def ratio(self, contender: str) -> float:
+    def ratio(self, contender: ContenderName) -> float:
         """`contender`'s median time over the reference's: > 1 means the reference is faster."""
         base = self.measurements[REFERENCE_CONTENDER].p50_ms
         return self.measurements[contender].p50_ms / base if base > 0 else float("nan")
@@ -484,9 +549,7 @@ class Result:
 def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
     """Time `call` under `budget`, returning the warmup's output for the correctness gate.
 
-    The warmup is excluded from the reported numbers, and its duration plans the iteration count. A
-    call that already costs more than the whole budget is measured exactly once rather than
-    `min_iterations` times.
+    The warmup is not reported; its duration sets how many iterations the budget can afford.
     """
     start = time.perf_counter()
     outcome = call()
@@ -499,7 +562,9 @@ def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
         planned = max(budget.min_iterations, min(budget.max_iterations, affordable))
 
     durations_s = np.empty(planned, dtype=np.float64)
-    deadline = time.perf_counter() + budget.max_seconds
+    cpu_start_s = time.process_time()
+    loop_start_s = time.perf_counter()
+    deadline = loop_start_s + budget.max_seconds
     measured = 0
     for index in range(planned):
         call_start = time.perf_counter()
@@ -508,10 +573,11 @@ def _time_call(call: Call, budget: Budget) -> tuple[Outcome, Measurement]:
         measured = index + 1
         if measured >= budget.min_iterations and time.perf_counter() >= deadline:
             break
+    cpu_ratio = (time.process_time() - cpu_start_s) / (time.perf_counter() - loop_start_s)
 
     timed_s = durations_s[:measured]
     std_s = float(np.std(timed_s, ddof=1)) if measured > 1 else float("nan")
-    return outcome, Measurement(float(np.median(timed_s)) * 1_000.0, std_s * 1_000.0, measured)
+    return outcome, Measurement(float(np.median(timed_s)) * 1_000.0, std_s * 1_000.0, measured, cpu_ratio)
 
 
 def _rss_peak_bytes() -> int:
@@ -536,11 +602,11 @@ def _peak_mib(call: Call) -> float:
     return max(0.0, (after - before) / _MIB)
 
 
-def _draw_params(comparison: Comparison, *, regime: Regime, rows: int, seed: int) -> Params:
-    """Draw a case's parameters, deterministically from `(regime, rows, seed)` alone.
+def _realise_params(comparison: Comparison, *, regime: Regime, rows: int, seed: int) -> Params:
+    """Realise a case's parameters, deterministically from `(regime, rows, seed)` alone.
 
-    Both contenders and each isolated memory subprocess call this independently and must agree on
-    the numbers, or the two sides get measured on different distributions. The draws take their own
+    Every contender and each memory subprocess calls this independently and must get the same
+    numbers, or the contenders get measured on different distributions. The draws take their own
     seed stream, so widening a parameter domain cannot shift the evaluation inputs.
     """
     rng = np.random.default_rng([seed, _PARAM_STREAM])
@@ -557,7 +623,7 @@ def _evaluation_points(case: Case, frozen: ScipyFrozen) -> Array:
     own seeded draws. Feeding an inverse the support draws instead puts almost every row on the
     null-outside-``[0, 1]`` path, which measures the guard rather than the algorithm.
 
-    `rvs` takes the plain int seed here, unlike the timed samplers in `_scipy_call`: this is input
+    `rvs` takes the plain int seed here, unlike the timed samplers in `_frozen_method`: this is input
     construction, outside every timed closure, so only its reproducibility matters. The length is
     asserted because scipy requires the evaluation point to broadcast against `column` parameters.
     """
@@ -588,17 +654,32 @@ def _input_frame(params: Params, case: Case, points: Array | None) -> pl.LazyFra
     if columns:
         return pl.LazyFrame(columns)
     # No columns to carry, so only the height matters: the sampler expressions key off `pl.len()`.
-    return pl.LazyFrame({"_": pl.Boolean()}).clear(1 if case.spec.kind == "moment" else case.rows)
+    return pl.LazyFrame({_DUMMY_COLUMN: pl.Boolean()}).clear(1 if case.spec.kind == "moment" else case.rows)
+
+
+class _FrameInputs(NamedTuple):
+    """What every frame-based contender starts from: the same frame, built the same way."""
+
+    params: Params
+    dist: Distribution
+    frame: pl.LazyFrame
+    columns: tuple[str, ...]
+    """The frame columns a scipy contender reads: the `column` parameters, then the evaluation points."""
+
+
+def _frame_inputs(comparison: Comparison, case: Case) -> _FrameInputs:
+    params = _realise_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    dist, frozen = comparison.build(params)
+    points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
+    columns = (*params.columns, *((_VALUE_COLUMN,) if points is not None else ()))
+    return _FrameInputs(params, dist, _input_frame(params, case, points), columns)
 
 
 def _polars_stats_call(comparison: Comparison, case: Case) -> Call:
     """One lazy `select` on the streaming engine, the path users hit at scale."""
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
-    dist, frozen = comparison.build(params)
+    _, dist, frame, _ = _frame_inputs(comparison, case)
     spec = case.spec
     attr = spec.plugin_attr.format(d=comparison.density_token)
-    points = _evaluation_points(case, frozen) if spec.kind == "value" else None
-    lf = _input_frame(params, case, points)
     match spec.kind:
         case "value":
             expr = getattr(dist, attr)(pl.col(_VALUE_COLUMN))
@@ -606,55 +687,118 @@ def _polars_stats_call(comparison: Comparison, case: Case) -> Call:
             expr = getattr(dist, attr)()
         case "sampler":
             expr = dist.samples(case.draws_per_row, seed=case.seed) if spec.multi_draw else dist.sample(seed=case.seed)
-    return lambda: lf.select(s=expr).collect(engine="streaming")
+    return lambda: frame.select(s=expr).collect(engine=_POLARS_ENGINE)
 
 
-def _scipy_call(comparison: Comparison, case: Case) -> Call:
-    """The frozen distribution's matching method on NumPy arrays."""
-    params = _draw_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
-    _, frozen = comparison.build(params)
+def _frozen_method(comparison: Comparison, case: Case, frozen: ScipyFrozen) -> FrozenMethod:
+    """`frozen`'s method for `case`, shared by every scipy contender so they all draw the same way.
+
+    Samplers get a `Generator` per call, never `random_state=<int>`: an int makes scipy draw from a
+    legacy MT19937 `RandomState`, a 1.1x to 2.4x handicap against our `Pcg64Mcg` (README, "RNG family").
+    """
     spec = case.spec
-    attr = spec.scipy_attr.format(d=comparison.density_token)
+    method = getattr(frozen, spec.scipy_attr.format(d=comparison.density_token))
     match spec.kind:
         case "value":
-            points = _evaluation_points(case, frozen)
-            evaluate = cast("Callable[[Array], Outcome]", getattr(frozen, attr))
-            return lambda: evaluate(points)
+            return cast("FrozenMethod", method)
         case "moment":
-            return cast("Call", getattr(frozen, attr))
+            return lambda _: method()
         case "sampler":
-            # A `Generator` per call, never `random_state=<int>`: an int makes scipy draw from a legacy
-            # MT19937 `RandomState`, a 1.1x to 2.4x handicap against our `Pcg64Mcg` (README, "RNG family").
             seed = case.seed
             if not spec.multi_draw:
                 rows = case.rows
-                return lambda: frozen.rvs(size=rows, random_state=np.random.default_rng(seed))
+                return lambda _: method(size=rows, random_state=np.random.default_rng(seed))
             if case.regime == "column":
                 # `(rows, draws)` cannot broadcast against length-`rows` parameters, only
                 # `(draws, rows)` can. The transpose back is a view, so scipy never materialises the
                 # row-major layout the polars_stats side returns.
                 transposed = (case.draws_per_row, case.rows)
-                return lambda: frozen.rvs(size=transposed, random_state=np.random.default_rng(seed)).T
+                return lambda _: method(size=transposed, random_state=np.random.default_rng(seed)).T
             size = (case.rows, case.draws_per_row)
-            return lambda: frozen.rvs(size=size, random_state=np.random.default_rng(seed))
+            return lambda _: method(size=size, random_state=np.random.default_rng(seed))
 
 
-CONTENDERS: Mapping[str, Contender] = {
+def _scipy_call(comparison: Comparison, case: Case) -> Call:
+    """The frozen distribution's matching method on ready NumPy arrays, with no frame on either side."""
+    params = _realise_params(comparison, regime=case.regime, rows=case.rows, seed=case.seed)
+    _, frozen = comparison.build(params)
+    points = _evaluation_points(case, frozen) if case.spec.kind == "value" else None
+    evaluate = _frozen_method(comparison, case, frozen)
+    return lambda: evaluate(points)
+
+
+def _scipy_on_arrays(comparison: Comparison, case: Case, params: Params, arrays: Mapping[str, Array]) -> pl.Series:
+    """Frozen scipy on arrays read out of a frame, the result as a polars column.
+
+    The frozen distribution is built here, from the `column` parameters in `arrays`, so its
+    construction is charged to the caller's timer as it is in a user's pipeline. `comparison.build`
+    also builds the unused polars_stats instance: a few microseconds of expression construction.
+    """
+    values = {name: arrays.get(name, value) for name, value in params.values.items()}
+    _, frozen = comparison.build(Params(regime=params.regime, values=values))
+    outcome = _frozen_method(comparison, case, frozen)(arrays.get(_VALUE_COLUMN))
+    return pl.Series("s", np.atleast_1d(outcome))
+
+
+def _scipy_roundtrip_call(comparison: Comparison, case: Case) -> Call:
+    """Frozen scipy on `to_numpy()` copies of the input frame's columns, the result put back as a column.
+
+    The workflow polars_stats replaces, timed whole: reading the columns out, building the frozen
+    distribution, evaluating, and wrapping the result. The frame is collected outside the timer, as
+    the eager frame a user already holds.
+    """
+    params, _, frame, columns = _frame_inputs(comparison, case)
+    collected = frame.collect()
+
+    def evaluate() -> pl.DataFrame:
+        arrays = {name: collected[name].to_numpy() for name in columns}
+        return _scipy_on_arrays(comparison, case, params, arrays).to_frame()
+
+    return evaluate
+
+
+def _scipy_map_batches_call(comparison: Comparison, case: Case) -> Call:
+    """Frozen scipy inside one `pl.map_batches` over the input frame, collected on `_POLARS_ENGINE`.
+
+    Not elementwise, so the function sees each column whole rather than per streaming chunk, where a
+    sampler would restart its seed at every chunk boundary.
+    """
+    params, dist, frame, columns = _frame_inputs(comparison, case)
+
+    def evaluate(batch: Sequence[pl.Series]) -> pl.Series:
+        arrays = {series.name: series.to_numpy() for series in batch if series.name in columns}
+        return _scipy_on_arrays(comparison, case, params, arrays)
+
+    # Frozen scipy draws a discrete distribution as int64 and returns float64 for everything else.
+    element_dtype = pl.Int64 if case.spec.kind == "sampler" and not is_continuous(dist) else pl.Float64
+    # Undeclared, polars infers the dtype by calling the function on a 2-row sample inside every collect.
+    dtype = pl.Array(element_dtype, case.draws_per_row) if case.spec.multi_draw else element_dtype
+    # With no column to read, the dummy column is an input only so the function has a row count to key off.
+    expr = pl.map_batches(list(columns) or [_DUMMY_COLUMN], evaluate, return_dtype=dtype)
+    return lambda: frame.select(s=expr).collect(engine=_POLARS_ENGINE)
+
+
+CONTENDERS: Mapping[ContenderName, Contender] = {
     REFERENCE_CONTENDER: _polars_stats_call,
+    "scipy_roundtrip": _scipy_roundtrip_call,
+    "scipy_map_batches": _scipy_map_batches_call,
     "scipy": _scipy_call,
 }
-"""The registered contenders. Insertion order is column order, reference first."""
+"""The registered contenders. Insertion order is column order: the reference, then the headline
+challenger (`scipy_roundtrip`, the workflow polars_stats replaces)."""
 
 
-CHALLENGERS: tuple[str, ...] = tuple(name for name in CONTENDERS if name != REFERENCE_CONTENDER)
-"""The contenders a report shows a ratio for, in registration order."""
+if tuple(CONTENDERS) != get_args(ContenderName):
+    # Otherwise `--challengers` could offer a name with no builder, or never select a registered one.
+    _msg = f"ContenderName must list {tuple(CONTENDERS)} in CONTENDERS order; it lists {get_args(ContenderName)}"
+    raise RuntimeError(_msg)
 
 
 def _is_array(outcome: Outcome) -> TypeIs[Array]:
     return isinstance(outcome, np.ndarray)
 
 
-def _outputs_agree(case: Case, reference_out: Outcome, other_out: Outcome) -> bool:
+def _outputs_agree(case: Case, reference: Outcome, challenger: Outcome) -> bool:
     """Correctness gate for one reference-vs-challenger output pair.
 
     * Samplers: shape-only, since independent RNGs cannot match values.
@@ -664,48 +808,49 @@ def _outputs_agree(case: Case, reference_out: Outcome, other_out: Outcome) -> bo
     * Moments: height follows the regime. With length-1 parameters both sides return one value; with
       parameter columns both return one value per row.
 
-    Shaped around a polars frame against a NumPy array. A contender returning a frame rather than an
-    array would need this widened.
+    The reference must return a polars frame. A challenger may return an array or a single-column
+    frame, which is read as its column's NumPy view.
     """
-    if not isinstance(reference_out, pl.DataFrame):
-        msg = f"{case.id}: reference contender returned {type(reference_out).__name__}, expected a DataFrame"
+    if not isinstance(reference, pl.DataFrame):
+        msg = f"{case.id}: reference contender returned {type(reference).__name__}, expected a DataFrame"
         raise TypeError(msg)
+    if isinstance(challenger, pl.DataFrame):
+        challenger = challenger.to_series().to_numpy()
     spec = case.spec
     if spec.kind == "moment":
         expected = case.rows if case.regime == "column" else 1
         allowed = ((case.rows,),) if case.regime == "column" else ((), (1,))
-        if reference_out.height != expected or np.shape(other_out) not in allowed:
+        if reference.height != expected or np.shape(challenger) not in allowed:
             return False
-        return _values_agree(reference_out, other_out)
-    if not _is_array(other_out):
-        msg = f"{case.id}: challenger returned {type(other_out).__name__}, expected an array"
+        return _values_agree(reference, challenger)
+    if not _is_array(challenger):
+        msg = f"{case.id}: challenger returned {type(challenger).__name__}, expected an array"
         raise TypeError(msg)
     if spec.multi_draw:
-        dtype = reference_out.to_series().dtype
+        dtype = reference.to_series().dtype
         return (
-            reference_out.height == case.rows
+            reference.height == case.rows
             and isinstance(dtype, pl.Array)
             and dtype.size == case.draws_per_row
-            and other_out.shape == (case.rows, case.draws_per_row)
+            and challenger.shape == (case.rows, case.draws_per_row)
         )
-    if reference_out.height != case.rows or other_out.shape != (case.rows,):
+    if reference.height != case.rows or challenger.shape != (case.rows,):
         return False
-    return True if spec.kind == "sampler" else _values_agree(reference_out, other_out)
+    return True if spec.kind == "sampler" else _values_agree(reference, challenger)
 
 
-def _values_agree(reference_out: pl.DataFrame, other_out: Outcome) -> bool:
+def _values_agree(reference: pl.DataFrame, challenger: Outcome) -> bool:
     """Whether the two sides agree to the harness's loose sanity tolerances.
 
     A null on our side fails the gate outright. `to_numpy` renders it as `nan`, which `equal_nan`
-    would otherwise read as agreeing with a genuine scipy `nan`, quietly turning a regression into
-    an `ok`.
+    would otherwise read as agreeing with a genuine scipy `nan`, turning a regression into an `ok`.
     """
-    reference = reference_out.to_series().cast(pl.Float64)
-    if reference.null_count():
+    reference_values = reference.to_series().cast(pl.Float64)
+    if reference_values.null_count():
         return False
     return np.allclose(
-        reference.to_numpy(),
-        np.asarray(other_out, dtype=np.float64),
+        reference_values.to_numpy(),
+        np.asarray(challenger, dtype=np.float64),
         rtol=_MATCH_RTOL,
         atol=_MATCH_ATOL,
         equal_nan=True,
@@ -716,26 +861,28 @@ def _check_gate_can_reject() -> None:
     """Prove `_outputs_agree` both accepts a real match and rejects each way it can be wrong.
 
     A broken gate reports `ok` for every cell forever, and nothing else in the repo exercises it, so
-    it is checked at import rather than mid-sweep. The matching case is one of the six because a gate
-    stuck on `False` would satisfy the five rejections.
+    it is checked at import rather than mid-sweep. The matching cases are there because a gate stuck
+    on `False` would satisfy every rejection; the frame cases cover a challenger returning a frame.
 
     Not in `tests/`: importing this module there would drag scipy, cyclopts and rich into the
     `testing` group, which the `tools` group comment in `pyproject.toml` forbids.
     """
-    value = Case("_check", "cdf", "scalar", 3, None, 0)
-    ok = pl.DataFrame({"s": [0.25, 0.5, 0.75]})
-    draws = Case("_check", "samples", "scalar", 2, 3, 0)
-    wide = pl.DataFrame({"s": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]}, schema={"s": pl.Array(pl.Float64, 3)})
+    cdf_case = Case("_check", "cdf", "scalar", 3, None, 0)
+    cdf_frame = pl.DataFrame({"s": [0.25, 0.5, 0.75]})
+    samples_case = Case("_check", "samples", "scalar", 2, 3, 0)
+    samples_frame = pl.DataFrame({"s": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]}, schema={"s": pl.Array(pl.Float64, 3)})
     expectations = (
-        ("matching values", True, value, ok, np.array([0.25, 0.5, 0.75])),
-        ("value past rtol", False, value, ok, np.array([0.25, 0.5, 0.7501])),
-        ("short reference", False, value, pl.DataFrame({"s": [0.25, 0.5]}), np.array([0.25, 0.5, 0.75])),
-        ("null reference", False, value, pl.DataFrame({"s": [0.25, None, 0.75]}), np.array([0.25, 0.5, 0.75])),
-        ("matching draws", True, draws, wide, np.zeros((2, 3))),
-        ("wrong draw width", False, draws, wide, np.zeros((2, 2))),
+        ("matching values", True, cdf_case, cdf_frame, np.array([0.25, 0.5, 0.75])),
+        ("value past rtol", False, cdf_case, cdf_frame, np.array([0.25, 0.5, 0.7501])),
+        ("short reference", False, cdf_case, pl.DataFrame({"s": [0.25, 0.5]}), np.array([0.25, 0.5, 0.75])),
+        ("null reference", False, cdf_case, pl.DataFrame({"s": [0.25, None, 0.75]}), np.array([0.25, 0.5, 0.75])),
+        ("matching draws", True, samples_case, samples_frame, np.zeros((2, 3))),
+        ("wrong draw width", False, samples_case, samples_frame, np.zeros((2, 2))),
+        ("frame past rtol", False, cdf_case, cdf_frame, pl.DataFrame({"s": [0.25, 0.5, 0.7501]})),
+        ("matching frame draws", True, samples_case, samples_frame, samples_frame),
     )
-    for label, expected, case, reference, other in expectations:
-        if _outputs_agree(case, reference, other) is not expected:
+    for label, expected, case, reference, challenger in expectations:
+        if _outputs_agree(case, reference, challenger) is not expected:
             msg = f"_outputs_agree is broken: {label!r} should be {expected}"
             raise RuntimeError(msg)
 
@@ -743,7 +890,9 @@ def _check_gate_can_reject() -> None:
 _check_gate_can_reject()
 
 
-def _peak_memory_worker(queue: mp.Queue[MemoryReply], comparison: Comparison, case: Case, contender: str) -> None:
+def _peak_memory_worker(
+    queue: mp.Queue[MemoryReply], comparison: Comparison, case: Case, contender: ContenderName
+) -> None:
     """Subprocess entrypoint: rebuild `contender`'s call from the registry and post back its peak."""
     try:
         queue.put(_peak_mib(CONTENDERS[contender](comparison, case)))
@@ -751,11 +900,11 @@ def _peak_memory_worker(queue: mp.Queue[MemoryReply], comparison: Comparison, ca
         queue.put(repr(exc))
 
 
-def _isolated_peak_mib(comparison: Comparison, case: Case, contender: str) -> float:
+def _isolated_peak_mib(comparison: Comparison, case: Case, contender: ContenderName) -> float:
     """Peak memory of one call, measured in a fresh spawned process."""
-    ctx = mp.get_context("spawn")
-    queue: mp.Queue[MemoryReply] = ctx.Queue()
-    proc = ctx.Process(target=_peak_memory_worker, args=(queue, comparison, case, contender))
+    spawn = mp.get_context("spawn")
+    queue: mp.Queue[MemoryReply] = spawn.Queue()
+    proc = spawn.Process(target=_peak_memory_worker, args=(queue, comparison, case, contender))
     proc.start()
     try:
         reply = queue.get(timeout=_CHILD_REPLY_TIMEOUT_S)
@@ -773,48 +922,62 @@ def _isolated_peak_mib(comparison: Comparison, case: Case, contender: str) -> fl
     raise RuntimeError(msg)
 
 
-def _measure_case(comparison: Comparison, case: Case, *, budget: Budget, memory: bool) -> Result:
-    """Time every registered contender on one case, gate correctness, and optionally profile memory.
+def _run_order(case: Case, contenders: tuple[ContenderName, ...]) -> tuple[ContenderName, ...]:
+    """`contenders`, rotated by a stable hash of `case.id`, so no contender always runs first.
+
+    `zlib.crc32` rather than `hash`, which is salted per process: a re-run must repeat the order.
+    """
+    start = zlib.crc32(case.id.encode()) % len(contenders)
+    return contenders[start:] + contenders[:start]
+
+
+def _measure_case(
+    comparison: Comparison, case: Case, *, contenders: tuple[ContenderName, ...], budget: Budget, memory: bool
+) -> Result:
+    """Time `contenders` (the reference first) on one case, gate correctness, and optionally profile memory.
 
     The correctness gate reads each timed loop's own warmup output, so no contender is called an
     extra time to produce it.
     """
-    outcomes: dict[str, Outcome] = {}
-    timings: dict[str, Measurement] = {}
-    for name, build in CONTENDERS.items():
-        outcomes[name], timings[name] = _time_call(build(comparison, case), budget)
-    reference_out = outcomes[REFERENCE_CONTENDER]
-    verdicts = [
-        _outputs_agree(case, reference_out, out) for name, out in outcomes.items() if name != REFERENCE_CONTENDER
-    ]
-    peaks = {name: _isolated_peak_mib(comparison, case, name) for name in CONTENDERS} if memory else {}
+    order = _run_order(case, contenders)
+    load_1m_before = os.getloadavg()[0]
+    outcomes: dict[ContenderName, Outcome] = {}
+    timings: dict[ContenderName, Measurement] = {}
+    for name in order:
+        outcomes[name], timings[name] = _time_call(CONTENDERS[name](comparison, case), budget)
+    reference = outcomes[REFERENCE_CONTENDER]
+    verdicts = [_outputs_agree(case, reference, outcomes[name]) for name in contenders[1:]]
+    peaks = {name: _isolated_peak_mib(comparison, case, name) for name in contenders} if memory else {}
     return Result(
         case=case,
         label=comparison.label(case.method),
-        measurements={name: replace(timing, peak_mib=peaks.get(name)) for name, timing in timings.items()},
+        measurements={name: replace(timings[name], peak_mib=peaks.get(name)) for name in contenders},
         matches=bool(verdicts) and all(verdicts),
+        order=order,
+        load_1m_before=load_1m_before,
+        load_1m_after=os.getloadavg()[0],
     )
 
 
 def measure_cases(comparison: Comparison, sweep: Sweep, *, memory: bool = False) -> Iterator[Result]:
     """Yield one `Result` per cell of the sweep grid, in report order.
 
-    A cell that raises is reported and skipped rather than discarding the cells already measured;
-    the caller can therefore still report a partial report after an interrupt.
+    A cell that raises is reported and skipped, so neither a bad cell nor an interrupt discards the
+    cells already measured.
     """
     cases = [case for case in sweep.cases(comparison.name) if case.method not in comparison.undefined_moments]
     try:
         for index, case in enumerate(cases, start=1):
             print(f"  [{index}/{len(cases)}] {case.id}", end="\r", flush=True)
             try:
-                yield _measure_case(comparison, case, budget=sweep.budget, memory=memory)
+                yield _measure_case(comparison, case, contenders=sweep.contenders, budget=sweep.budget, memory=memory)
             except Exception as exc:  # noqa: BLE001 - one bad cell must not abandon the sweep
                 print(f"\nSKIPPED {case.id}: {exc!r}")
     finally:
         print(" " * 100, end="\r")
 
 
-def report(
+def write_report(
     comparison: Comparison, results: Sequence[Result], sweep: Sweep, *, output_format: OutputFormat, output_dir: Path
 ) -> Path | None:
     """Render `results` in `output_format`. Markdown/JSON are written to ``output_dir/<name>.<ext>``; rich prints.
@@ -838,11 +1001,7 @@ def _memory_measured(results: Sequence[Result]) -> bool:
 
 
 class ReportRow(NamedTuple):
-    """One report row's values, before either renderer styles them.
-
-    The two file renderers and the terminal renderer differ only in presentation, so the cell
-    *contents* are computed once here.
-    """
+    """One report row's cell contents, shared by every renderer, which only styles them."""
 
     regime: str
     label: str
@@ -859,9 +1018,9 @@ class ReportRow(NamedTuple):
         return (self.regime, self.label, self.rows, self.n_samples, self.iterations)
 
 
-def _report_headers(*, memory: bool) -> list[str]:
-    """The report's column headers, shared by every renderer."""
-    contenders, challengers = tuple(CONTENDERS), CHALLENGERS
+def _report_headers(contenders: tuple[ContenderName, ...], *, memory: bool) -> list[str]:
+    """The report's column headers, shared by every renderer. `contenders` starts with the reference."""
+    challengers = contenders[1:]
     return [
         "regime",
         "method",
@@ -876,12 +1035,12 @@ def _report_headers(*, memory: bool) -> list[str]:
 
 
 def _report_row(result: Result, *, memory: bool, plus_minus: str) -> ReportRow:
-    contenders = tuple(CONTENDERS)
+    contenders = tuple(result.measurements)
 
-    def timing(name: str) -> str:
-        m = result.measurements[name]
-        spread = "-" if np.isnan(m.std_ms) else f"{m.std_ms:.3f}"
-        return f"{m.p50_ms:.3f} {plus_minus} {spread}"
+    def timing(name: ContenderName) -> str:
+        measurement = result.measurements[name]
+        spread = "-" if np.isnan(measurement.std_ms) else f"{measurement.std_ms:.3f}"
+        return f"{measurement.p50_ms:.3f} {plus_minus} {spread}"
 
     case = result.case
     return ReportRow(
@@ -891,7 +1050,7 @@ def _report_row(result: Result, *, memory: bool, plus_minus: str) -> ReportRow:
         n_samples="-" if case.n_samples is None else str(case.n_samples),
         iterations="/".join(str(result.measurements[name].iterations) for name in contenders),
         times=tuple(timing(name) for name in contenders),
-        ratios=tuple(result.ratio(name) for name in CHALLENGERS),
+        ratios=tuple(result.ratio(name) for name in contenders[1:]),
         peaks=tuple(f"{result.measurements[name].peak_mib:.1f}" for name in contenders if memory),
         matches=result.matches,
     )
@@ -933,7 +1092,7 @@ def require_release_build() -> None:
 
 
 class Environment(TypedDict):
-    """The version and platform stamp a saved report carries."""
+    """The version, machine and build stamp a saved report carries."""
 
     python: str
     platform: str
@@ -942,9 +1101,52 @@ class Environment(TypedDict):
     numpy: str
     polars_stats: str
     build: BuildProfile
+    cpu: str
+    cores: int | None
+    ram_bytes: int
+    threads: int
+    """`pl.thread_pool_size()`: fixed once polars is imported, so `POLARS_MAX_THREADS` is read then."""
+    git_sha: str | None
+    """The commit of the checkout the harness runs from; `None` outside a git checkout."""
+    git_dirty: bool | None
+    """Whether tracked files differ from `git_sha`. Untracked files do not count."""
+    extension_md5: str
+    """md5 of the compiled extension `polars_stats` imported, the library its plugin calls load."""
 
 
-def _environment() -> Environment:
+def _command_stdout(*args: str, cwd: Path | None = None) -> str | None:
+    """`args`' stripped stdout, or `None` when the command is missing or fails."""
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, check=True, cwd=cwd, timeout=_COMMAND_TIMEOUT_S)  # noqa: S603
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip()
+
+
+def _cpu_model() -> str:
+    """The CPU's model name, which `platform.processor()` reduces to `arm` on Apple Silicon."""
+    if sys.platform == "darwin" and (brand := _command_stdout("sysctl", "-n", "machdep.cpu.brand_string")):
+        return brand
+    if sys.platform.startswith("linux"):
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.partition(":")[2].strip()
+    return platform.processor()
+
+
+def _extension_md5() -> str:
+    return hashlib.md5(Path(_internal.__file__).read_bytes(), usedforsecurity=False).hexdigest()
+
+
+@functools.cache
+def capture_environment() -> Environment:
+    """The provenance every report of this process carries.
+
+    Cached, so the first call is the snapshot: `run.main` takes it before measuring, which keeps a
+    rebuild or commit during a long sweep from being stamped onto numbers measured before it.
+    """
+    checkout = Path(__file__).parent
+    status = _command_stdout("git", "status", "--porcelain", "--untracked-files=no", cwd=checkout)
     return {
         "python": f"{platform.python_implementation()} {platform.python_version()}",
         "platform": platform.platform(),
@@ -953,17 +1155,25 @@ def _environment() -> Environment:
         "numpy": np.__version__,
         "polars_stats": polars_stats_version,
         "build": build_profile(),
+        "cpu": _cpu_model(),
+        "cores": os.cpu_count(),
+        "ram_bytes": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+        "threads": pl.thread_pool_size(),
+        "git_sha": _command_stdout("git", "rev-parse", "HEAD", cwd=checkout),
+        "git_dirty": None if status is None else bool(status),
+        "extension_md5": _extension_md5(),
     }
 
 
 def _header_lines(sweep: Sweep, results: Sequence[Result]) -> list[str]:
-    env = _environment()
+    env = capture_environment()
     budget = sweep.budget
     memory = "peak RSS (MiB), isolated subprocess" if _memory_measured(results) else "not measured (pass --memory)"
     return [
         f"- rows: {', '.join(f'{r:_}' for r in sweep.rows)}; `samples` draws per row: "  # noqa: ISC004
         f"{', '.join(str(n) for n in sweep.n_samples)}",
         f"- methods: {', '.join(sweep.methods)}",
+        f"- contenders: {', '.join(sweep.contenders)}",
         (
             f"- regimes: {', '.join(sweep.regimes)}. **Never compare across regimes**: a column cell"
             " does strictly more work per row by design"
@@ -976,13 +1186,16 @@ def _header_lines(sweep: Sweep, results: Sequence[Result]) -> list[str]:
         f"- {env['python']} on {env['platform']}",
         f"- polars_stats {env['polars_stats']} ({env['build']} build), polars {env['polars']},"  # noqa: ISC004
         f" scipy {env['scipy']}, numpy {env['numpy']}",
+        f"- {env['cpu']}, {env['cores']} cores, {env['ram_bytes'] / (_MIB * 1024):.0f} GiB RAM,"  # noqa: ISC004
+        f" {env['threads']} polars threads",
+        f"- git {env['git_sha']}{' (dirty)' if env['git_dirty'] else ''}, extension md5 {env['extension_md5']}",
     ]
 
 
 def _render_markdown(comparison: Comparison, results: Sequence[Result], sweep: Sweep) -> str:
     """A markdown document (heading, environment stamp, table), ready to paste into the docs."""
     memory = _memory_measured(results)
-    headers = _report_headers(memory=memory)
+    headers = _report_headers(sweep.contenders, memory=memory)
     aligns = ["---", "---", *("---:" for _ in headers[2:-1]), ":---:"]
     lines = [
         f"## {comparison.name}: polars_stats vs scipy.stats",
@@ -1012,9 +1225,10 @@ class SweepPayload(TypedDict):
 
     rows: list[int]
     n_samples: list[int]
-    regimes: list[str]
+    regimes: list[Regime]
     methods: list[Method]
-    budget: dict[str, float]
+    challengers: list[Challenger]
+    budget: BudgetPayload
     seed: int
 
 
@@ -1026,9 +1240,12 @@ class ResultPayload(TypedDict):
     """The report label, the method actually called (`density` -> `pdf` / `pmf`), so not a `Method`."""
     rows: int
     n_samples: int | None
-    measurements: dict[str, MeasurementPayload]
-    ratios: dict[str, float | None]
+    measurements: dict[ContenderName, MeasurementPayload]
+    ratios: dict[ContenderName, float | None]
     matches: bool
+    order: list[ContenderName]
+    load_1m_before: float
+    load_1m_after: float
 
 
 class ReportPayload(TypedDict):
@@ -1051,13 +1268,14 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
     payload: ReportPayload = {
         "schema": SCHEMA_VERSION,
         "distribution": comparison.name,
-        "environment": _environment(),
+        "environment": capture_environment(),
         "sweep": {
             "rows": list(sweep.rows),
             "n_samples": list(sweep.n_samples),
             "regimes": list(sweep.regimes),
             "methods": list(sweep.methods),
-            "budget": asdict(sweep.budget),
+            "challengers": list(sweep.challengers),
+            "budget": sweep.budget.payload,
             "seed": sweep.seed,
         },
         "results": [
@@ -1068,8 +1286,11 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
                 "n_samples": result.case.n_samples,
                 "measurements": {name: m.payload for name, m in result.measurements.items()},
                 # `allow_nan=False` below would abort the write after the whole sweep had run.
-                "ratios": {name: _finite_or_none(result.ratio(name)) for name in CHALLENGERS},
+                "ratios": {name: _finite_or_none(result.ratio(name)) for name in sweep.contenders[1:]},
                 "matches": result.matches,
+                "order": list(result.order),
+                "load_1m_before": result.load_1m_before,
+                "load_1m_after": result.load_1m_after,
             }
             for result in results
         ],
@@ -1079,7 +1300,7 @@ def _render_json(comparison: Comparison, results: Sequence[Result], sweep: Sweep
 
 def _render_rich(comparison: Comparison, results: Sequence[Result], sweep: Sweep) -> None:
     """Print a coloured table to the terminal (ratio green when polars_stats wins, red otherwise)."""
-    env = _environment()
+    env = capture_environment()
     memory = _memory_measured(results)
     budget = sweep.budget
     table = Table(
@@ -1092,7 +1313,7 @@ def _render_rich(comparison: Comparison, results: Sequence[Result], sweep: Sweep
             f" scipy {env['scipy']}, numpy {env['numpy']}"
         ),
     )
-    headers = _report_headers(memory=memory)
+    headers = _report_headers(sweep.contenders, memory=memory)
     table.add_column(headers[0], style="magenta")
     table.add_column(headers[1], style="bold cyan")
     for header in headers[2:-1]:

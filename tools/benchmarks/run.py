@@ -73,9 +73,10 @@ from tools.benchmarks._harness import (
     OutputFormat,
     ParamSpec,
     Sweep,
+    capture_environment,
     measure_cases,
-    report,
     require_release_build,
+    write_report,
 )
 
 if TYPE_CHECKING:
@@ -320,7 +321,7 @@ def main(
     Arguments:
         distributions: Distributions to compare (e.g. `normal binomial`). Defaults to all of them.
         sweep: The grid to benchmark. Its fields are the `--rows` / `--n-samples` / `--regimes` /
-            `--methods` / `--seed` and budget flags; see `Sweep` and `Budget` for the defaults.
+            `--methods` / `--challengers` / `--seed` and budget flags; see `Sweep` and `Budget` for the defaults.
         memory: Also measure peak RSS per contender per cell. Off by default: it spawns one
             subprocess per contender per cell, which dominates the runtime of a full sweep.
         output_format: `rich` prints a coloured table to the terminal; `markdown` / `json` write a
@@ -328,6 +329,7 @@ def main(
         output_dir: Where the `markdown` / `json` files are written. Defaults to `tools/benchmarks/results/`.
     """
     require_release_build()
+    capture_environment()
     names = distributions or list(REGISTRY)
     if unknown := [n for n in names if n not in REGISTRY]:
         msg = f"unknown distribution(s): {', '.join(unknown)}. Available: {', '.join(REGISTRY)}"
@@ -343,7 +345,7 @@ def main(
         finally:
             # `finally`, so an interrupt still reports the cells already measured before it stops.
             if results:
-                report(comparison, results, sweep, output_format=output_format, output_dir=results_dir)
+                write_report(comparison, results, sweep, output_format=output_format, output_dir=results_dir)
 
 
 if __name__ == "__main__":

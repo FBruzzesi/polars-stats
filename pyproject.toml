@@ -55,6 +55,7 @@ dev = [
 # Deliberately not in `testing` as these are only run by hand.
 tools = [
     "cyclopts>=4.16.1",
+    "great-tables>=1.2.0",
     "mpmath>=1.3.0",
     "rich>=15.0.0",
 ]
