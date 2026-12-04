@@ -185,6 +185,11 @@ jobs:
         run: uv run --no-sync pytest tests
         env:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
+      - name: Run the exploration notebook
+        if: matrix.python-version == env.DEFAULT_PYTHON_VERSION
+        run: uv run --no-sync --with marimo --with altair --with scipy python notebooks/explore.py
+        env:
+          POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
 
   # polars 1.15.0 predates `POLARS_ENGINE_AFFINITY`, `collect(engine=...)` defaults to `cpu`
   # and nothing reads the variable
