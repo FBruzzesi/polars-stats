@@ -109,7 +109,7 @@ def test_constant_parameters_validate_on_empty_input(spec: DistSpec) -> None:
 def test_a_constant_the_cast_rejects_also_raises_on_an_empty_frame() -> None:
     """`n = -5` is refused by the strict `Int64 -> UInt64` cast, not a domain check, and still before any row.
 
-    A negative Python-scalar `n` has no spelling here: `coerce_n` rejects it at construction.
+    A negative Python-scalar `n` has no spelling here: `coerce_count` rejects it at construction.
     """
     empty = pl.DataFrame({"x": []}, schema={"x": pl.Float64})
 

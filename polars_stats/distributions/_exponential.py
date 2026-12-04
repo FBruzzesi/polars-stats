@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     import polars as pl
@@ -32,7 +32,7 @@ class Exponential(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "exponential"
 
     def __init__(self, rate: float | IntoExprColumn) -> None:
-        self._rate = coerce_param(rate, name="rate")
+        self._rate = coerce_float(rate, name="rate")
         self._scalar_kwargs = scalar_kwargs(rate=scalar_float(rate))
 
     @property

@@ -129,16 +129,21 @@ def _coerce(
     raise TypeError(msg)
 
 
-def coerce_param(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
-    """Coerce a float parameter (`mu`, `sigma`, `p`, ...). An `int` or `bool` scalar raises `TypeError`."""
-    return _coerce(value, name=name, scalar_label="a float", scalar_types=float, dtype=pl.Float64())
+def coerce_float(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
+    """Coerce a float parameter (`mu`, `sigma`, `p`, ...).
+
+    An `int` is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`; a `bool` raises `TypeError`.
+    """
+    if _is_int(value):
+        value = float(value)
+    return _coerce(value, name=name, scalar_label="a number (int or float)", scalar_types=float, dtype=pl.Float64())
 
 
 _MAX_WIRE_INT = 2**63 - 1
 """Largest integer that reaches a plugin: kwargs cross FFI as pickle, whose integers are `i64`."""
 
 
-def coerce_n(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_count(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
     """Coerce a count parameter into a `UInt64` literal or a column the plugin widens to `UInt64`.
 
     The one parameter whose *value* is judged at construction: a Python `int` outside
@@ -158,7 +163,7 @@ def coerce_n(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
 def coerce_int(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
     """Coerce a signed integer parameter into an `Int64` literal or a column the plugin widens to `Int64`.
 
-    A Python `int` outside `Int64` raises `ValueError` at construction, as `coerce_n` does.
+    A Python `int` outside `Int64` raises `ValueError` at construction, as `coerce_count` does.
     """
     if (bound := scalar_int(value)) is not None and not -(2**63) <= bound <= _MAX_WIRE_INT:
         msg = f"{name} must be in [{-(2**63)}, {_MAX_WIRE_INT}] as a Python int, got {bound}: pass a column instead"
@@ -324,6 +329,7 @@ class _UnivariateDistribution(ABC):
         Output length follows the surrounding context (frame length under `select` / `with_columns`,
         partition length under `over` / `group_by`). Each row's draw derives from a sub-seed mixed from
         `seed` and the row's position, so the result is independent of chunking and thread scheduling.
+        A context with no rows, `pl.select(...)` included, draws nothing.
 
         A row with an invalid parameter raises; a row with a null parameter yields null. The output is
         named `"sample"` when every parameter is constant; otherwise it follows the first parameter
@@ -337,7 +343,8 @@ class _UnivariateDistribution(ABC):
         Each row's draws are consecutive values from one per-row stream keyed by `seed` and the row's
         position, so `samples(size=1)` matches `sample` for the same seed and growing `size` extends
         each row's array without changing the existing draws. A null-parameter row yields a null array
-        (outer validity), an invalid parameterisation raises. Named like `sample`, as `"samples"`.
+        (outer validity), an invalid parameterisation raises. Output length and name follow `sample`; the name
+        is `"samples"`.
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 

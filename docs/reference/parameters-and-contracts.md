@@ -9,8 +9,9 @@ the lookup table; the how-to guides show what to do about it.
 
 ## Accepted inputs
 
-Constructor parameters and value-keyed method arguments follow the same coercion rules, with one asymmetry: a float
-parameter rejects an `int` and an integer bound rejects a `float`, while a method argument accepts either.
+Constructor parameters and value-keyed method arguments follow the same coercion rules, with one asymmetry: a count
+or integer bound rejects a `float`, while a float parameter and a method argument accept either. An `int` given to a
+float parameter is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`.
 
 The bounds of `Uniform` and `DiscreteUniform` sit on opposite sides of the float rule despite sharing the names `min`
 and `max`.
@@ -18,7 +19,7 @@ and `max`.
 | Input | Float parameter (`mu`, `sigma`, `loc`, `scale`, `p`, `rate`, `a`, `b`, `Uniform`'s `min` / `max`, `Triangular`'s `min` / `mode` / `max`) | Count parameter (`n`) | Integer bound (`DiscreteUniform`'s `min` / `max`) | Method argument (`x`, `q`) |
 |---|---|---|---|---|
 | `float` | accepted | `TypeError` | `TypeError` | accepted |
-| `int` | `TypeError` | accepted (`0` to `2**63 - 1`) | accepted (any `Int64`) | accepted |
+| `int` | accepted, as the equal `float` | accepted (`0` to `2**63 - 1`) | accepted (any `Int64`) | accepted |
 | `bool` | `TypeError` | `TypeError` | `TypeError` | `TypeError` |
 | `str` | read as `pl.col(name)` | read as `pl.col(name)` | read as `pl.col(name)` | read as `pl.col(name)` |
 | `pl.Expr` | passed through | passed through | passed through | passed through |
@@ -143,7 +144,7 @@ Element dtype is per distribution and is not normalised to `Float64`:
 
 | Aspect | Behaviour |
 |---|---|
-| Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by` |
+| Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by`; a context with no rows, `pl.select(...)` included, draws nothing |
 | `seed=<int>` | deterministic across OS, architecture, chunking, thread count, and engine (in-memory or streaming) |
 | `seed=None` | non-reproducible by design (OS entropy), resolved once per call |
 | Output name | `"sample"` / `"samples"` when every parameter is a scalar, otherwise the first parameter expression's root name |
@@ -160,7 +161,7 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 
 | Situation | When detected | Behaviour |
 |---|---|---|
-| Wrong parameter *type* (a `list`, an `int` for a float parameter, a `bool`) | Python `__init__` | `TypeError`, no query runs |
+| Wrong parameter *type* (a `list`, a `float` for a count or integer bound, a `bool`) | Python `__init__` | `TypeError`, no query runs |
 | Non-numeric column in either position (`Boolean`, `String`, `Categorical`, `Enum`, `Struct`, `Object`, temporal) | Rust evaluation | `ComputeError` naming the column and its dtype, no row computes; polars' `InvalidOperationError` where a closed-form moment's arithmetic meets a parameter column first (see [Accepted inputs](#accepted-inputs)) |
 | Invalid *present* parameter value: outside its domain, `NaN`, `+inf` or `-inf`, as a scalar or on any column row | Rust evaluation | `ComputeError`, fails the whole evaluation, never silently nulls, whatever else is on the row: a null sibling parameter, a null or `NaN` evaluation point |
 | The same, on a **0-row** frame | Rust evaluation | A *constant* parameterisation still raises; a parameter *column* returns an empty result (see below) |

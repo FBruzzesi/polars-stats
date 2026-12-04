@@ -42,10 +42,10 @@ always a column reference, never a literal.
     the first takes the constant-parameter fast path, where the parameters ride as plugin kwargs and build one
     distribution per call. An `Expr` parameter gives that up and rebuilds it per row.
 
-!!! warning "Floats are strict"
+!!! warning "Counts are strict"
 
-    A float parameter rejects an `int`: `ps.Normal(mu=0, sigma=1)` raises `TypeError`. Write `0.0` and `1.0`.
-    Count parameters are the mirror image (`Binomial(n=10, p=0.3)` wants an `int` for `n`). The full table is in
+    A float parameter takes an `int` as the equal `float`, so `ps.Normal(mu=0, sigma=1)` works. A count parameter
+    does not take a `float`: `Binomial(n=10, p=0.3)` wants an `int` for `n`. The full table is in
     [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#accepted-inputs).
 
 ## Keep parameters in a lookup table

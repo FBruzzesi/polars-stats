@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     DiscreteDistribution,
-    coerce_n,
-    coerce_param,
+    coerce_count,
+    coerce_float,
     scalar_float,
     scalar_int,
     scalar_kwargs,
@@ -44,8 +44,8 @@ class Binomial(DiscreteDistribution):
     _distribution_name: ClassVar[DistributionName] = "binomial"
 
     def __init__(self, n: int | IntoExprColumn, p: float | IntoExprColumn) -> None:
-        self._n = coerce_n(n, name="n")
-        self._p = coerce_param(p, name="p")
+        self._n = coerce_count(n, name="n")
+        self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(n=scalar_int(n), p=scalar_float(p))
 
     @property

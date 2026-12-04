@@ -33,7 +33,7 @@ _EXPLODE_HAS_EMPTY_AS_NULL = Version("1.36.0") <= PL_VERSION
 LITERAL_DISPLAYS_AS_VALUE = Version("1.36.1") <= PL_VERSION
 """Whether `str()` of a dtype-typed literal expression is just the value.
 
-`coerce_param` builds every constant parameter as `pl.lit(value, dtype=...)`. Through polars 1.35.2 that
+`coerce_float` builds every constant parameter as `pl.lit(value, dtype=...)`. Through polars 1.35.2 that
 is a dyn literal plus a cast, and `str` shows the whole tree (`dyn float: 1.0.strict_cast(Float64)`); from
 1.36.1 the literal carries the dtype and `str` gives `1.0`. 1.36.0 is yanked, so 1.36.1 is the first
 installable version with the new form.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import DiscreteDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     import polars as pl
@@ -36,8 +36,8 @@ class NegativeBinomial(DiscreteDistribution):
     _distribution_name: ClassVar[DistributionName] = "negativebinomial"
 
     def __init__(self, r: float | IntoExprColumn, p: float | IntoExprColumn) -> None:
-        self._r = coerce_param(r, name="r")
-        self._p = coerce_param(p, name="p")
+        self._r = coerce_float(r, name="r")
+        self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(r=scalar_float(r), p=scalar_float(p))
 
     @property

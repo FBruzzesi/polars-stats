@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     import polars as pl
@@ -31,8 +31,8 @@ class Gamma(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "gamma"
 
     def __init__(self, shape: float | IntoExprColumn, rate: float | IntoExprColumn) -> None:
-        self._shape = coerce_param(shape, name="shape")
-        self._rate = coerce_param(rate, name="rate")
+        self._shape = coerce_float(shape, name="shape")
+        self._rate = coerce_float(rate, name="rate")
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), rate=scalar_float(rate))
 
     @property

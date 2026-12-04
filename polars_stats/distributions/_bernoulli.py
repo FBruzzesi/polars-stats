@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import DiscreteDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn
@@ -28,7 +28,7 @@ class Bernoulli(DiscreteDistribution):
     _distribution_name: ClassVar[DistributionName] = "bernoulli"
 
     def __init__(self, p: float | IntoExprColumn) -> None:
-        self._p = coerce_param(p, name="p")
+        self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
 
     @property

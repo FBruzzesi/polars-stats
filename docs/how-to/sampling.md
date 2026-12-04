@@ -35,6 +35,21 @@ without changing the draws already there.
 `size=10_000` asks for 74.5 GiB. Too large to allocate raises `ComputeError`; too large for the machine
 to back is an OS kill, as the equivalent `numpy` array would be. Draw in batches of rows instead.
 
+## Draw without a frame
+
+A sampler draws once per row, so a context with no rows draws nothing: `pl.select(ps.Normal().sample(seed=42))`
+returns an empty frame, as `pl.select(pl.int_range(pl.len()))` does. Start from a frame with one row per draw you
+want. A `Null` column of that length holds no data, so it costs no memory:
+
+```python exec="yes" source="above" session="sampling" result="python"
+size = 3
+norm = ps.Normal()
+print(pl.select(pl.repeat(None, n=size, dtype=pl.Null()), eager=False).select(draw=norm.sample(seed=42)).collect())
+```
+
+Drawing straight into a `pl.Series` is tracked in
+[#127](https://github.com/FBruzzesi/polars-stats/issues/127).
+
 ## Reduce or expand the draws
 
 Stay in the array to summarise per row:

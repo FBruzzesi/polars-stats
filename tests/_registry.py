@@ -165,8 +165,8 @@ class Param:
             output-naming assertions discriminating: an expression that followed `inputs[1]` instead of
             polars' first-input rule would name the output after the wrong column and fail.
         integer: `True` for a parameter spelled as an `int` and carried in an `Int64` column
-            (`Binomial.n` via `coerce_n`, `DiscreteUniform`'s bounds via `coerce_int`). It accepts an
-            `int` and rejects a `float`, the mirror image of every other parameter, so the constructor
+            (`Binomial.n` via `coerce_count`, `DiscreteUniform`'s bounds via `coerce_int`). It accepts an
+            `int` and rejects a `float`, where every other parameter accepts both, so the constructor
             type assertions have to know which side a parameter is on.
         paired: `True` when this parameter's *domain* rule reads a sibling rather than the value alone
             (both `Uniform` bounds and both `DiscreteUniform` bounds, whose rule is an ordering). A
@@ -186,12 +186,7 @@ class Param:
         return pl.Int64() if self.integer else pl.Float64()
 
     def cast(self, value: float) -> float:
-        """`value` in this parameter's Python type: an `int` for an integer parameter, else unchanged.
-
-        Not `float(value)` on the other branch: the coercers reject an `int` where a `float` is meant, so
-        a row that spelled a float parameter as `0` should fail loudly in
-        `registry_test.test_spec_builds_every_parameter_regime` rather than be repaired here.
-        """
+        """`value` in this parameter's Python type: an `int` for an integer parameter, else unchanged."""
         return int(value) if self.integer else value
 
 
@@ -372,7 +367,7 @@ _BINOMIAL = DistSpec(
     bounds=(0.0, 7.0),
     on_support_point=1.0,
     sample_dtype=pl.UInt64(),
-    # A negative or oversized `n` is absent on purpose: `coerce_n` rejects it as a `ValueError` at
+    # A negative or oversized `n` is absent on purpose: `coerce_count` rejects it as a `ValueError` at
     # construction, so it never reaches a plugin and cannot be built through `build`. Only a column can
     # carry one to a validator, which the integer-dtype cases in `precision_test.py` cover.
     invalid=(

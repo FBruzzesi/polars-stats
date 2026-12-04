@@ -49,7 +49,7 @@ inside. Both run once, on length-1 literals, when the parameters are constant.
 
 ## Column-valued parameters
 
-Every distribution `__init__` coerces each parameter with a single shared helper, `coerce_param` (`coerce_n` for count
+Every distribution `__init__` coerces each parameter with a single shared helper, `coerce_float` (`coerce_count` for count
 parameters like Binomial's `n`). The accepted inputs and their coercions are tabulated in
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#accepted-inputs).
 
