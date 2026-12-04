@@ -187,7 +187,7 @@ jobs:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
       - name: Run the exploration notebook
         if: matrix.python-version == env.DEFAULT_PYTHON_VERSION
-        run: uv run --no-sync --with marimo --with altair --with scipy python notebooks/explore.py
+        run: uv run --no-sync --with marimo --with altair --with scipy --with wigglystuff python notebooks/explore.py
         env:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
 
