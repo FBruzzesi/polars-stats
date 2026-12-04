@@ -144,7 +144,7 @@ Element dtype is per distribution and is not normalised to `Float64`:
 
 | Aspect | Behaviour |
 |---|---|
-| Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by` |
+| Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by`; a context with no rows, `pl.select(...)` included, draws nothing |
 | `seed=<int>` | deterministic across OS, architecture, chunking, thread count, and engine (in-memory or streaming) |
 | `seed=None` | non-reproducible by design (OS entropy), resolved once per call |
 | Output name | `"sample"` / `"samples"` when every parameter is a scalar, otherwise the first parameter expression's root name |

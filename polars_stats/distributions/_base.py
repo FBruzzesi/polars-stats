@@ -329,6 +329,7 @@ class _UnivariateDistribution(ABC):
         Output length follows the surrounding context (frame length under `select` / `with_columns`,
         partition length under `over` / `group_by`). Each row's draw derives from a sub-seed mixed from
         `seed` and the row's position, so the result is independent of chunking and thread scheduling.
+        A context with no rows, `pl.select(...)` included, draws nothing.
 
         A row with an invalid parameter raises; a row with a null parameter yields null. The output is
         named `"sample"` when every parameter is constant; otherwise it follows the first parameter
@@ -342,7 +343,8 @@ class _UnivariateDistribution(ABC):
         Each row's draws are consecutive values from one per-row stream keyed by `seed` and the row's
         position, so `samples(size=1)` matches `sample` for the same seed and growing `size` extends
         each row's array without changing the existing draws. A null-parameter row yields a null array
-        (outer validity), an invalid parameterisation raises. Named like `sample`, as `"samples"`.
+        (outer validity), an invalid parameterisation raises. Output length and name follow `sample`; the name
+        is `"samples"`.
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 
