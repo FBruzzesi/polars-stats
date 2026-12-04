@@ -142,14 +142,16 @@ ignore = [
   "UP",
   "SLF",
 ]
-# marimo notebooks: each cell is an untyped `def _(...)` that shows its last expression, imports live in the first cell,
-# the file must open with `import marimo`, and asserts are the visible checks a reader runs.
+# marimo notebooks: each cell is an untyped `def _(...)` taking every name it reads and showing its last expression,
+# imports live in the first cell, the file must open with `import marimo`, and asserts are visible checks.
 "notebooks/*" = [
   "ANN001",
   "ANN202",
   "B018",
   "I002",
   "PLC0415",
+  "PLR0913",
+  "PLR0917",
   "S101",
 ]
 
