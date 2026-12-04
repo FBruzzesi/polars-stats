@@ -160,6 +160,10 @@ engine.
 
 ## Where to next
 
+* Explore interactively: the [exploration notebook](https://github.com/FBruzzesi/polars-stats/blob/main/notebooks/explore.py)
+    is a marimo notebook of the same ideas on a small fleet you can edit, with widgets for every method. Download it
+    and run `uvx marimo edit --sandbox explore.py`, which installs its dependencies in an isolated environment. It
+    runs locally only: `polars-stats` has no WebAssembly build, so it cannot run in the browser.
 * Solve a specific problem: the [How-to guides](how-to/index.md) cover deriving parameters from data, sampling,
     nulls, and porting `scipy.stats` code.
 * Look something up: the [API reference](reference/index.md) has the distribution catalogue and the full method
