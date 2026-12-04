@@ -130,8 +130,13 @@ def _coerce(
 
 
 def coerce_param(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
-    """Coerce a float parameter (`mu`, `sigma`, `p`, ...). An `int` or `bool` scalar raises `TypeError`."""
-    return _coerce(value, name=name, scalar_label="a float", scalar_types=float, dtype=pl.Float64())
+    """Coerce a float parameter (`mu`, `sigma`, `p`, ...).
+
+    An `int` is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`; a `bool` raises `TypeError`.
+    """
+    if _is_int(value):
+        value = float(value)
+    return _coerce(value, name=name, scalar_label="a number (int or float)", scalar_types=float, dtype=pl.Float64())
 
 
 _MAX_WIRE_INT = 2**63 - 1

@@ -12,10 +12,12 @@ the fast path as a kwarg. Those are bespoke and live at the bottom of this file.
 from __future__ import annotations
 
 import math
+import re
 from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from polars_stats import Binomial, DiscreteUniform, LogNormal, Normal
 from tests._registry import ALL_SPECS, density
@@ -34,19 +36,43 @@ _PARAMETERS = [
 
 @pytest.mark.parametrize(("spec", "param"), _PARAMETERS)
 def test_a_wrong_scalar_type_is_refused(spec: DistSpec, param: Param) -> None:
-    """Every parameter names itself and the type it wants, and rejects the other side's scalar.
+    """Every parameter names itself and the type it wants.
 
-    An integer parameter takes an `int` and refuses a `float`; every other parameter is the mirror
-    image. Getting that backwards for one parameter of one distribution is the mistake this catches,
-    and it is invisible to any test that only passes valid values.
+    An integer parameter takes an `int` and refuses a `float`; every other parameter takes either.
+    Getting that backwards for one parameter of one distribution is the mistake this catches, and it
+    is invisible to any test that only passes valid values.
     """
-    wrong_number = 1.5 if param.integer else 2
-    label = "an int" if param.integer else "a float"
+    wrong_numbers = [1.5] if param.integer else []
+    label = "an int" if param.integer else "a number (int or float)"
     valid = {p.name: p.cast(v) for p, v in spec.pairs()}
 
-    for bad in [*_ALWAYS_REFUSED, wrong_number]:
-        with pytest.raises(TypeError, match=f"{param.name} should be {label} or IntoExprColumn"):
+    for bad in [*_ALWAYS_REFUSED, *wrong_numbers]:
+        with pytest.raises(TypeError, match=re.escape(f"{param.name} should be {label} or IntoExprColumn")):
             spec.cls(**{**valid, param.name: bad})
+
+
+_INTEGRAL_FLOAT_PARAMETERS = [
+    pytest.param(spec, param, id=f"{spec.name}.{param.name}")
+    for spec in ALL_SPECS
+    for param, value in spec.pairs()
+    if not param.integer and float(value).is_integer()
+]
+
+
+@pytest.mark.parametrize(("spec", "param"), _INTEGRAL_FLOAT_PARAMETERS)
+def test_an_int_spells_the_equal_float(spec: DistSpec, param: Param) -> None:
+    """`sigma=2` is `sigma=2.0`: the same constant-parameter fast path, rows and `repr`."""
+    as_float = {p.name: p.cast(v) for p, v in spec.pairs()}
+    as_int = {**as_float, param.name: int(as_float[param.name])}
+    frame = pl.DataFrame({"x": [spec.on_support_point] * 3})
+
+    expected, got = spec.cls(**as_float), spec.cls(**as_int)
+
+    assert repr(got) == repr(expected)
+    assert_frame_equal(
+        frame.select(density(got, pl.col("x")), got.mean(), got.sample(seed=1)),
+        frame.select(density(expected, pl.col("x")), expected.mean(), expected.sample(seed=1)),
+    )
 
 
 @pytest.mark.parametrize(("spec", "param"), _PARAMETERS)
