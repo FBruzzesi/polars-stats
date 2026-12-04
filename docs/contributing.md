@@ -211,7 +211,7 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       their `<Name>Params`. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs` constructor for the
       row loops; behind the pass it cannot fail.
 2. **Python**: add `polars_stats/distributions/_<name>.py`, subclassing `ContinuousDistribution` or
-   `DiscreteDistribution`. In `__init__`, coerce each parameter with `coerce_param` / `coerce_n` (types only, **never
+   `DiscreteDistribution`. In `__init__`, coerce each parameter with `coerce_float` / `coerce_count` (types only, **never
    validate values** at construction, let invalid values raise in Rust) and store the fast-path bundle
    `self._scalar_kwargs = scalar_kwargs(...)`. The base owns all routing (`sample`, `samples`, `_value_plugin`,
    `_param_plugin`, `_validated`, `_moment`); a subclass declares only what is distribution-specific:

@@ -7,7 +7,7 @@ import polars as pl
 
 from polars_stats.distributions._base import (
     ContinuousDistribution,
-    coerce_param,
+    coerce_float,
     scalar_float,
     scalar_kwargs,
 )
@@ -53,9 +53,9 @@ class Triangular(ContinuousDistribution):
         mode: float | IntoExprColumn,
         max: float | IntoExprColumn,  # noqa: A002
     ) -> None:
-        self._min = coerce_param(min, name="min")
-        self._mode = coerce_param(mode, name="mode")
-        self._max = coerce_param(max, name="max")
+        self._min = coerce_float(min, name="min")
+        self._mode = coerce_float(mode, name="mode")
+        self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), mode=scalar_float(mode), max=scalar_float(max))
 
     @property

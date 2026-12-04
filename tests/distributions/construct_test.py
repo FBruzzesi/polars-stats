@@ -4,7 +4,7 @@
 of the wrong *type* is a `TypeError` at construction; an out-of-domain *value* is not checked here at
 all, because a column-valued parameter could not be, and the two spellings must behave alike.
 
-Two exceptions, both about a value the wire cannot carry rather than a domain: `coerce_n` refuses a
+Two exceptions, both about a value the wire cannot carry rather than a domain: `coerce_count` refuses a
 Python `int` outside `[0, 2**63 - 1]` and `coerce_int` one outside `Int64`, since a scalar count rides
 the fast path as a kwarg. Those are bespoke and live at the bottom of this file.
 """

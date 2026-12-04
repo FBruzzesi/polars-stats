@@ -360,7 +360,7 @@ def test_multi_chunk_frame_broadcasts() -> None:
     ],
 )
 def test_broadcast_n_still_rejects_a_bad_dtype(n: pl.Expr, message: str) -> None:
-    """A length-1 `n` beside a column `p` aligns before the cast, so `coerce_n` judges the expanded column.
+    """A length-1 `n` beside a column `p` aligns before the cast, so Rust's `coerce_n` judges the expanded column.
 
     `n` is the one parameter whose cast can reject, so it is the one place the order is observable.
     """

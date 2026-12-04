@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     ONE_TWELFTH,
     ContinuousDistribution,
-    coerce_param,
+    coerce_float,
     scalar_float,
     scalar_kwargs,
 )
@@ -40,8 +40,8 @@ class Uniform(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "uniform"
 
     def __init__(self, min: float | IntoExprColumn, max: float | IntoExprColumn) -> None:  # noqa: A002
-        self._min = coerce_param(min, name="min")
-        self._max = coerce_param(max, name="max")
+        self._min = coerce_float(min, name="min")
+        self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))
 
     @property

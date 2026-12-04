@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     EULER_GAMMA,
     ContinuousDistribution,
-    coerce_param,
+    coerce_float,
     scalar_float,
     scalar_kwargs,
 )
@@ -37,8 +37,8 @@ class Gumbel(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "gumbel"
 
     def __init__(self, loc: float | IntoExprColumn = 0.0, scale: float | IntoExprColumn = 1.0) -> None:
-        self._loc = coerce_param(loc, name="loc")
-        self._scale = coerce_param(scale, name="scale")
+        self._loc = coerce_float(loc, name="loc")
+        self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @property

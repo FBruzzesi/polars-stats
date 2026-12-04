@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     import polars as pl
@@ -35,8 +35,8 @@ class Normal(ContinuousDistribution):
         mu: float | IntoExprColumn = 0.0,
         sigma: float | IntoExprColumn = 1.0,
     ) -> None:
-        self._mu = coerce_param(mu, name="mu")
-        self._sigma = coerce_param(sigma, name="sigma")
+        self._mu = coerce_float(mu, name="mu")
+        self._sigma = coerce_float(sigma, name="sigma")
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
 
     @property

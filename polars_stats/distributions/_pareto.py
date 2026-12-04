@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn
@@ -41,8 +41,8 @@ class Pareto(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "pareto"
 
     def __init__(self, scale: float | IntoExprColumn, shape: float | IntoExprColumn) -> None:
-        self._scale = coerce_param(scale, name="scale")
-        self._shape = coerce_param(shape, name="shape")
+        self._scale = coerce_float(scale, name="scale")
+        self._shape = coerce_float(shape, name="shape")
         self._scalar_kwargs = scalar_kwargs(scale=scalar_float(scale), shape=scalar_float(shape))
 
     @property

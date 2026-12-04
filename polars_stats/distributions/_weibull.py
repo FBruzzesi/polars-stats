@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     EULER_GAMMA,
     ContinuousDistribution,
-    coerce_param,
+    coerce_float,
     scalar_float,
     scalar_kwargs,
 )
@@ -37,8 +37,8 @@ class Weibull(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "weibull"
 
     def __init__(self, shape: float | IntoExprColumn, scale: float | IntoExprColumn) -> None:
-        self._shape = coerce_param(shape, name="shape")
-        self._scale = coerce_param(scale, name="scale")
+        self._shape = coerce_float(shape, name="shape")
+        self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), scale=scalar_float(scale))
 
     @property

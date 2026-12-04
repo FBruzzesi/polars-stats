@@ -8,7 +8,7 @@ import polars as pl
 from polars_stats.distributions._base import (
     UNDEFINED_MOMENT,
     ContinuousDistribution,
-    coerce_param,
+    coerce_float,
     register_plugin,
     scalar_float,
     scalar_kwargs,
@@ -57,9 +57,9 @@ class StudentsT(ContinuousDistribution):
         loc: float | IntoExprColumn = 0.0,
         scale: float | IntoExprColumn = 1.0,
     ) -> None:
-        self._dof = coerce_param(dof, name="dof")
-        self._loc = coerce_param(loc, name="loc")
-        self._scale = coerce_param(scale, name="scale")
+        self._dof = coerce_float(dof, name="dof")
+        self._loc = coerce_float(loc, name="loc")
+        self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof), loc=scalar_float(loc), scale=scalar_float(scale))
 
     @property

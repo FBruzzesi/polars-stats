@@ -129,7 +129,7 @@ def _coerce(
     raise TypeError(msg)
 
 
-def coerce_param(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_float(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
     """Coerce a float parameter (`mu`, `sigma`, `p`, ...).
 
     An `int` is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`; a `bool` raises `TypeError`.
@@ -143,7 +143,7 @@ _MAX_WIRE_INT = 2**63 - 1
 """Largest integer that reaches a plugin: kwargs cross FFI as pickle, whose integers are `i64`."""
 
 
-def coerce_n(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_count(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
     """Coerce a count parameter into a `UInt64` literal or a column the plugin widens to `UInt64`.
 
     The one parameter whose *value* is judged at construction: a Python `int` outside
@@ -163,7 +163,7 @@ def coerce_n(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
 def coerce_int(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
     """Coerce a signed integer parameter into an `Int64` literal or a column the plugin widens to `Int64`.
 
-    A Python `int` outside `Int64` raises `ValueError` at construction, as `coerce_n` does.
+    A Python `int` outside `Int64` raises `ValueError` at construction, as `coerce_count` does.
     """
     if (bound := scalar_int(value)) is not None and not -(2**63) <= bound <= _MAX_WIRE_INT:
         msg = f"{name} must be in [{-(2**63)}, {_MAX_WIRE_INT}] as a Python int, got {bound}: pass a column instead"

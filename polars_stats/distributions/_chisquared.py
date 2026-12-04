@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_param, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
     import polars as pl
@@ -30,7 +30,7 @@ class ChiSquared(ContinuousDistribution):
     _distribution_name: ClassVar[DistributionName] = "chisquared"
 
     def __init__(self, dof: float | IntoExprColumn) -> None:
-        self._dof = coerce_param(dof, name="dof")
+        self._dof = coerce_float(dof, name="dof")
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof))
 
     @property
