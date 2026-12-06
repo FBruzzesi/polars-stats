@@ -33,9 +33,10 @@ in the report with its reason rather than dropping it. `--skip` replaces that de
 ## Use the log methods in the tails, where they are log methods
 
 `cdf` and `sf` return `0.0` once the true value drops below ~`1e-308`, which is a `float64` range
-limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `StudentsT`, `Beta`,
-`Binomial`, `Poisson`, `NegativeBinomial` and the closed-form distributions (`Uniform`, `Triangular`, `Exponential`,
-`Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`, `DiscreteUniform`), `log_cdf` and
+limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `InverseGamma`,
+`StudentsT`, `Beta`, `Binomial`, `Poisson`, `NegativeBinomial` and the closed-form distributions (`Uniform`,
+`Triangular`, `Exponential`, `Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`,
+`DiscreteUniform`), `log_cdf` and
 `log_sf` stay finite far past that and are the right methods for tail scoring. Likewise `isf(q)` rather than
 `ppf(1 - q)` on all of those but `Beta` and `Binomial`: forming the complement quantises the tail mass to `1.1e-16`
 absolute before any inverse runs.
@@ -193,6 +194,14 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     meaningful below `shape ~ 1e4`. The audited range is `shape` in `1e-8` to `1e8` and `rate` in `1e-8` to `1e8`.
 * **`ChiSquared(dof)` runs `Gamma(dof / 2, 1 / 2)`'s code**, so every limit above holds at `shape = dof / 2`. The
   audited range is `dof` in `2e-8` to `2e8`.
+* **`InverseGamma(shape, scale)` reads `Gamma`'s incomplete gamma at `t = scale / x`** with the tails swapped, so
+  every limit above holds there, the rounding of `t` included: `scale / x` always rounds, which is `2.3e-13` relative
+  on `pdf` and `log_sf` five standard deviations from the mean of `InverseGamma(1e6, 1e6)`, where `scipy`'s `logpdf`
+  and `logsf` are `1.9e-9` and `7.8e-7` off. `scipy`'s `gammaincinv` is `5.5e-10` relative off on the same
+  distribution's `isf(1e-7)`. `entropy` is the closed form below `shape = 30`, which holds `2.2e-13` absolute
+  there and so loses its relative digits where it crosses `0` (near `shape = 3` at `scale = 1`), and `Gamma`'s
+  series above, which holds `1e-14` absolute. The audited range is `shape` in `1e-8` to `1e8` and `scale` in `1e-8`
+  to `1e8`.
 * **`StudentsT` reads the same log-space incomplete beta as `Beta`'s log tails**, at `x = dof / (dof + t^2)` with
   `y = t^2 / (dof + t^2)` formed beside it rather than as `1 - x`, and solves its own inverse. `statrs`' `StudentsT`
   switches to the normal from `dof = 1e8` and squares the standardised point, and `scipy` does the latter too:

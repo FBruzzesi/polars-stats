@@ -28,6 +28,8 @@ The concrete classes follow, alphabetically, and list only what they define or o
 
 ::: polars_stats.Gumbel
 
+::: polars_stats.InverseGamma
+
 ::: polars_stats.Laplace
 
 ::: polars_stats.LogNormal

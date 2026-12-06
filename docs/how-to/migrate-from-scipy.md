@@ -37,6 +37,7 @@ Some of these translations are not identities, so check this table rather than g
 | `expon(scale=1 / rate)` | `Exponential(rate=rate)` | **inverted**: `scale` is `1 / rate` |
 | `gamma(a=shape, scale=1 / rate)` | `Gamma(shape=shape, rate=rate)` | **`a` is the shape** and `scale` is `1 / rate`, as for `expon` |
 | `chi2(df)` | `ChiSquared(dof=df)` | **`df` is `dof`**; it is `Gamma(shape=dof / 2, rate=1 / 2)` |
+| `invgamma(a=shape, scale=scale)` | `InverseGamma(shape=shape, scale=scale)` | **`a` is the shape**; `scale` multiplies the variate, unlike `Gamma`'s `rate` |
 | `uniform(loc=min, scale=max - min)` | `Uniform(min=min, max=max)` | **`scale` is the width**, not the upper bound |
 | `triang(c, loc=loc, scale=scale)` | `Triangular(min=loc, mode=loc + c * scale, max=loc + scale)` | **`c` is the mode's fraction of the width**; the mode is passed as a point |
 | `beta(a, b)` | `Beta(a=a, b=b)` | same meaning |
