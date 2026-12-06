@@ -71,6 +71,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     LogNormal,
     NegativeBinomial,
@@ -822,21 +823,21 @@ def pareto_isf(params: Params, q: float) -> mp.mpf:
     return mp.mpf(scale) * mp.e ** (-ln(mp.mpf(q)) / mp.mpf(shape))
 
 
-PARETO_MEAN_SHAPE = 1
-PARETO_VARIANCE_SHAPE = 2
+MEAN_DIVERGES_AT_SHAPE = 1
+VARIANCE_DIVERGES_AT_SHAPE = 2
 """Largest `shape` at which the mean, respectively the variance, integral still diverges."""
 
 
 def pareto_mean(params: Params, _x: float) -> mp.mpf:
     """`shape scale / (shape - 1)` for `shape > 1`, else `+inf`."""
     scale, shape = mp.mpf(params[0]), mp.mpf(params[1])
-    return shape * scale / (shape - 1) if shape > PARETO_MEAN_SHAPE else mp.inf
+    return shape * scale / (shape - 1) if shape > MEAN_DIVERGES_AT_SHAPE else mp.inf
 
 
 def pareto_variance(params: Params, _x: float) -> mp.mpf:
     """`scale^2 shape / ((shape - 1)^2 (shape - 2))` for `shape > 2`, else `+inf`."""
     scale, shape = mp.mpf(params[0]), mp.mpf(params[1])
-    return scale**2 * shape / ((shape - 1) ** 2 * (shape - 2)) if shape > PARETO_VARIANCE_SHAPE else mp.inf
+    return scale**2 * shape / ((shape - 1) ** 2 * (shape - 2)) if shape > VARIANCE_DIVERGES_AT_SHAPE else mp.inf
 
 
 # Weibull oracles: the unit exponential oracles read at `t = (x / scale)^shape`, which `mpmath` forms exactly.
@@ -1058,6 +1059,90 @@ def at_half_dof(function: Callable[Concatenate[Params, _P], _T]) -> Callable[Con
         return function((params[0] / 2, 0.5), *args, **kwargs)
 
     return wrapped
+
+
+# InverseGamma oracles: `scale / Y` for `Y ~ Gamma(shape, 1)`, so every oracle is the gamma's at the exact
+# `t = scale / x` with the two tails swapped: `P(X <= x) = Q(shape, t)`.
+
+
+def inverse_gamma_ln_tail(params: Params, x: float, tail: GammaTail) -> mp.mpf:
+    """`ln P(shape, scale / x)` or `ln Q(shape, scale / x)`, with the support edges' limits."""
+    if x <= 0:
+        return mp.ninf if tail == "Q" else mp.mpf(0)
+    if math.isinf(x):
+        return mp.mpf(0) if tail == "Q" else mp.ninf
+    return gamma_ln_standard_tail(mp.mpf(params[0]), mp.mpf(params[1]) / mp.mpf(x), tail)
+
+
+def inverse_gamma_log_cdf(params: Params, x: float) -> mp.mpf:
+    """`ln Q(shape, scale / x)`."""
+    return inverse_gamma_ln_tail(params, x, "Q")
+
+
+def inverse_gamma_log_sf(params: Params, x: float) -> mp.mpf:
+    """`ln P(shape, scale / x)`."""
+    return inverse_gamma_ln_tail(params, x, "P")
+
+
+def inverse_gamma_cdf(params: Params, x: float) -> mp.mpf:
+    """`Q(shape, scale / x)`, `0` at and below the origin."""
+    return exp_neg(-inverse_gamma_log_cdf(params, x))
+
+
+def inverse_gamma_sf(params: Params, x: float) -> mp.mpf:
+    """`P(shape, scale / x)`, `1` at and below the origin."""
+    return exp_neg(-inverse_gamma_log_sf(params, x))
+
+
+def inverse_gamma_log_pdf(params: Params, x: float) -> mp.mpf:
+    """`shape ln scale - ln Gamma(shape) - (shape + 1) ln x - scale / x`; `-inf` off the open support."""
+    if x <= 0 or math.isinf(x):
+        return mp.ninf
+    shape, scale, value = mp.mpf(params[0]), mp.mpf(params[1]), mp.mpf(x)
+    return shape * mp.log(scale) - mp.loggamma(shape) - (shape + 1) * mp.log(value) - scale / value
+
+
+def inverse_gamma_pdf(params: Params, x: float) -> mp.mpf:
+    """`exp` of [`inverse_gamma_log_pdf`]."""
+    return exp_neg(-inverse_gamma_log_pdf(params, x))
+
+
+def inverse_gamma_quantile(gamma_quantile: SeededOracle, params: Params, q: float, seed: float) -> mp.mpf:
+    """`scale / gamma_quantile(q)` on `Gamma(shape, 1)`, seeded at `scale / seed`; `0` where the gamma's is `+inf`."""
+    scale = params[1]
+    gamma_seed = scale / seed if 0 < seed < math.inf else math.inf
+    t = gamma_quantile((params[0], 1.0), q, gamma_seed)
+    if t == 0:
+        return mp.inf
+    return mp.mpf(scale) / t
+
+
+def inverse_gamma_ppf(params: Params, q: float, seed: float) -> mp.mpf:
+    """`scale / Q^-1(shape, q)`."""
+    return inverse_gamma_quantile(gamma_isf, params, q, seed)
+
+
+def inverse_gamma_isf(params: Params, q: float, seed: float) -> mp.mpf:
+    """`scale / P^-1(shape, q)`."""
+    return inverse_gamma_quantile(gamma_ppf, params, q, seed)
+
+
+def inverse_gamma_mean(params: Params, _x: float) -> mp.mpf:
+    """`scale / (shape - 1)` for `shape > 1`, else `+inf`."""
+    shape, scale = mp.mpf(params[0]), mp.mpf(params[1])
+    return scale / (shape - 1) if shape > MEAN_DIVERGES_AT_SHAPE else mp.inf
+
+
+def inverse_gamma_variance(params: Params, _x: float) -> mp.mpf:
+    """`scale^2 / ((shape - 1)^2 (shape - 2))` for `shape > 2`, else `+inf`."""
+    shape, scale = mp.mpf(params[0]), mp.mpf(params[1])
+    return scale**2 / ((shape - 1) ** 2 * (shape - 2)) if shape > VARIANCE_DIVERGES_AT_SHAPE else mp.inf
+
+
+def inverse_gamma_entropy(params: Params, _x: float) -> mp.mpf:
+    """`shape + ln scale + ln Gamma(shape) - (1 + shape) psi(shape)`."""
+    shape, scale = mp.mpf(params[0]), mp.mpf(params[1])
+    return shape + mp.log(scale) + mp.loggamma(shape) - (1 + shape) * mp.digamma(shape)
 
 
 # Bernoulli oracles.
@@ -2212,6 +2297,17 @@ def gamma_points(params: Params, rng: random.Random, count: int) -> list[Point]:
     return [(x, origin) for x, origin in points if math.isfinite(x)]
 
 
+def inverse_gamma_points(params: Params, rng: random.Random, count: int) -> list[Point]:
+    """`scale / t` at every [`gamma_points`] `t` of `Gamma(shape, 1)`, plus both sides of the origin.
+
+    The gamma's log-uniform sweep over `t` puts `x / scale` log-uniform from `1e-300` to `1e300`.
+    """
+    shape, scale = params
+    points: list[Point] = [(-scale, "danger"), (-0.0, "danger"), (0.0, "danger"), (math.nextafter(0.0, 1.0), "danger")]
+    points.extend((scale / t, origin) for t, origin in gamma_points((shape, 1.0), rng, count) if t > 0)
+    return [(x, origin) for x, origin in points if math.isfinite(x)]
+
+
 def uniform_points(params: Params, rng: random.Random, count: int) -> list[Point]:
     """Probes hugging both support edges, where the comparison chains live."""
     lo, hi = params
@@ -3096,6 +3192,44 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                     entropy=triangular_entropy,
                     tolerance=CLOSED_FORM_RTOL,
                 ),
+            ),
+        ),
+        DistributionSpec(
+            name="InverseGamma",
+            build=lambda p: InverseGamma(shape=p[0], scale=p[1]),
+            param_names=("shape", "scale"),
+            # The Gamma sweep's shapes, read at `t = scale / x`; `0.5`, `1.5` and `2` put the mean and the variance
+            # on both sides of their divergence.
+            params=(
+                (1.0, 1.0),
+                (0.5, 2.0),
+                (1.5, 1.0),
+                (2.0, 1.5),
+                (3.0, 1.0),
+                (1e-8, 1.0),
+                (1e-3, 5.0),
+                (10.0, 0.5),
+                (30.0, 4.0),
+                (100.0, 2.0),
+                (1e4, 1.0),
+                (1e8, 3.0),
+                (2.0, 1e-8),
+                (2.0, 1e8),
+            ),
+            methods=(
+                AuditedMethod("pdf", inverse_gamma_pdf, SPECIAL_RTOL, inverse_gamma_points),
+                AuditedMethod("log_pdf", inverse_gamma_log_pdf, LOG_RTOL, inverse_gamma_points),
+                AuditedMethod("cdf", inverse_gamma_cdf, SPECIAL_RTOL, inverse_gamma_points),
+                AuditedMethod("log_cdf", inverse_gamma_log_cdf, LOG_RTOL, inverse_gamma_points),
+                AuditedMethod("sf", inverse_gamma_sf, SPECIAL_RTOL, inverse_gamma_points),
+                AuditedMethod("log_sf", inverse_gamma_log_sf, LOG_RTOL, inverse_gamma_points),
+                AuditedMethod("ppf", inverse_gamma_ppf, CLOSED_FORM_RTOL, quantile_points, seeded_oracle=True),
+                AuditedMethod("isf", inverse_gamma_isf, CLOSED_FORM_RTOL, survival_points, seeded_oracle=True),
+                AuditedMethod("mean", inverse_gamma_mean, CLOSED_FORM_RTOL),
+                AuditedMethod("variance", inverse_gamma_variance, CLOSED_FORM_RTOL),
+                AuditedMethod("std", sqrt_of(inverse_gamma_variance), CLOSED_FORM_RTOL),
+                AuditedMethod("median", at_median_seeded(inverse_gamma_ppf), CLOSED_FORM_RTOL, seeded_oracle=True),
+                AuditedMethod("entropy", inverse_gamma_entropy, SPECIAL_RTOL),
             ),
         ),
     )
