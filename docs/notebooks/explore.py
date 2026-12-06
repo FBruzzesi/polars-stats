@@ -41,22 +41,22 @@ def _(mo):
 
     [`polars-stats`](https://github.com/FBruzzesi/polars-stats) puts probability distributions inside Polars queries.
 
-    You build a distribution, such as `ps.Normal(mu=0.0, sigma=1.0)`, and its methods return Polars expressions,
-    so they go anywhere an expression goes: `select`, `with_columns`, `filter`, eager or lazy.
-    Any parameter can be a number, a column name or an expression, so every row can have its own distribution.
+    Build a distribution, such as `ps.Normal(mu=0.0, sigma=1.0)`. Its methods return Polars expressions, so you can
+    use them anywhere an expression goes: `select`, `with_columns`, `filter`, eager or lazy.
+    Any parameter can be a number, a column name or an expression, so each row can have its own distribution.
 
     | You want | Method |
     |:---|:---|
     | how likely a value is | `pdf(x)` (continuous), `pmf(k)` (discrete) |
     | the probability of a value at most `x`, or above it | `cdf(x)`, `sf(x)` |
     | the value below which a fraction `q` falls, or above which | `ppf(q)`, `isf(q)` |
-    | the same, far in the tails | `log_{pdf,pmf,cdf,sf}` |
+    | the logarithm of these, accurate far in the tails | `log_{pdf,pmf,cdf,sf}` |
     | random draws | `sample(seed)`, `samples(size, seed)` |
     | summaries | `mean()`, `variance()`, `std()`, `median()`, `entropy()` |
 
-    This tour has eleven short sections. Each answers a question you would ask on day one, shows the answer in a few
-    lines of code, and links the docs page with the details. Everything is live: change a widget and every cell that
-    depends on it runs again.
+    This tour has eleven short sections. Each section answers one day-one question in a few lines of code, and links
+    to the docs page with the details. Everything is live: when you change a widget, every cell that uses it runs
+    again.
     """)
 
 
@@ -92,12 +92,12 @@ def _(mo, pl):
             mo.md(r"""
     ## The running example: a fleet of sensors
 
-    Eight sensors each send one reading a day. Every row of the table describes one sensor, and you can edit any
-    number in it:
-    * `baseline`: the reading a healthy sensor centres on.
+    Eight sensors each send one reading a day. Each row of the table describes one sensor. You can edit any number
+    in it:
+    * `baseline`: the mean reading of a healthy sensor.
     * `noise`: how far its readings scatter around the baseline (the standard deviation).
-    * `alarm_rate`: how many alarms it raises on an average day.
-    * `fail_rate`: the chance that its daily self-test fails.
+    * `alarm_rate`: the mean number of alarms it raises in a day.
+    * `fail_rate`: the probability that its daily self-test fails.
     """),
             fleet_editor,
             mo.hstack([n_days, readings_seed], justify="start", gap=2),
@@ -114,8 +114,9 @@ def _(fleet_editor, mo, pl):
     _quarantined = fleet_editor.value.join(fleet, on="sensor", how="anti")["sensor"].to_list()
     mo.callout(
         mo.md(
-            f"Left out: {', '.join(_quarantined)}. `noise` and `alarm_rate` must be positive and `fail_rate` between 0 "
-            "and 1. An invalid parameter makes the whole query raise (section 9), so these rows are dropped first."
+            f"Left out: {', '.join(_quarantined)}. `noise` and `alarm_rate` must be positive, and `fail_rate` must be "
+            "between 0 and 1. An invalid parameter makes the whole query raise an error (section 9), so the notebook "
+            "drops these rows first."
         ),
         kind="warn",
     ) if _quarantined else None
@@ -138,20 +139,20 @@ def _(mo, sensor_names, wiggly):
 
     A healthy fleet gives the later sections nothing to find, so plant two faults.
 
-    The first is a **drift**: from a start day on, one sensor's readings move away from its baseline. The offset is
-    counted in standard deviations, so 6 means six times that sensor's `noise`. Pick one of three shapes:
+    The first fault is a **drift**. From a start day on, the readings of one sensor move away from its baseline. The
+    offset is in standard deviations: 6 means six times the `noise` of that sensor. Pick one of three shapes:
 
     * **step**: the full offset arrives on the start day and stays, as after a knock or a wrong recalibration.
-    * **ramp**: the offset grows by the same amount every day and reaches its full size on the last day, as a sensor
-      that ages steadily.
-    * **fouling**: the offset builds up over a week, drops back to zero when the sensor is cleaned, and starts again,
-      as a sensor whose surface collects dirt between weekly cleanings.
+    * **ramp**: the offset grows by the same amount each day and reaches its full size on the last day, like a sensor
+      that ages at a constant rate.
+    * **fouling**: the offset grows for a week, goes back to zero when someone cleans the sensor, and then grows
+      again, like a sensor whose surface collects dirt between weekly cleanings.
     """),
             mo.hstack([drift_sensor, drift_shape], justify="start", gap=2),
             mo.md(
                 f"The drift starts on day {drift_start} and reaches {drift_size} standard deviations. The second fault "
                 f"is a one-day **spike** of {spike_size} standard deviations on day {spike_day} at the {spike_sensor} "
-                "sensor. Drag the numbers, click the name."
+                "sensor. Drag a number to change it. Click the name to change the sensor."
             ),
         ]
     )
@@ -204,11 +205,11 @@ def _(mo):
     mo.md(r"""
     ### Simulate the readings
 
-    The next cell is the first polars-stats code: `ps.Normal(mu="baseline", sigma="noise").sample(seed=...)` draws one
-    reading per row, and because the parameters are column names, each row draws from its own sensor's `Normal`.
+    The next cell has the first polars-stats code. `ps.Normal(mu="baseline", sigma="noise").sample(seed=...)` draws
+    one reading per row. The parameters are column names, so each row draws from the `Normal` of its own sensor.
 
-    `Poisson` draws the daily alarm counts and `Bernoulli` the self-test results, the same way. Then plain Polars adds
-    the two faults: `drift` is the offset you shaped above, as an expression of `day`.
+    In the same way, `Poisson` draws the daily alarm counts and `Bernoulli` draws the self-test results. Then plain
+    Polars adds the two faults. `drift` is the offset that you set above, as an expression of `day`.
     """)
 
 
@@ -278,8 +279,9 @@ def _(
 
     ## 1. Every row its own distribution
 
-    Pass a column name where a number would go and each row gets its own distribution. The charts draw each sensor's
-    density, `Normal(mu="baseline", sigma="noise").pdf(x)`, with that sensor's readings as red ticks underneath. See
+    Pass a column name instead of a number, and each row gets its own distribution. Each chart shows the density of
+    one sensor, `Normal(mu="baseline", sigma="noise").pdf(x)`, with the readings of that sensor as red ticks below.
+    See
     [Use column-valued parameters](https://fbruzzesi.github.io/polars-stats/how-to/column-parameters/).
     """)
 
@@ -342,11 +344,12 @@ def _(mo, scipy_view):
     mo.vstack(
         [
             mo.md(r"""
-    `density_own_sensor` scores each reading against its own sensor's distribution. `density_whole_fleet` scores it
-    against a single Normal fitted to all readings, whose parameters are two Polars aggregations, `mean()` and `std()`.
-    Number, column or expression: the API is the same.
+    `density_own_sensor` scores each reading against the distribution of its own sensor. `density_whole_fleet` scores
+    it against one Normal fitted to all readings. The parameters of that Normal are two Polars aggregations, `mean()`
+    and `std()`. The API is the same for a number, a column or an expression.
 
-    In `scipy.stats` the same score leaves the query: collect, convert to NumPy, compute, and attach the result back.
+    With `scipy.stats`, the same score must leave the query: you collect, convert to NumPy, compute, and attach the
+    result again.
     See [Migrate from scipy.stats](https://fbruzzesi.github.io/polars-stats/how-to/migrate-from-scipy/).
     """),
             mo.accordion({"The same score with scipy.stats": scipy_view}),
@@ -359,30 +362,31 @@ def _(mo):
     mo.md(r"""
     ## 2. How unusual is this reading?
 
-    Start from an assumption, the null hypothesis: the sensor is healthy, so its readings follow
-    `Normal(mu=baseline, sigma=noise)` with the values in the fleet table. The **p-value** of a reading is the
-    probability, computed under that assumption, of a reading at least as far from the baseline as the one observed,
-    in either direction.
+    Start from an assumption, the null hypothesis: the sensor is healthy. Then its readings follow
+    `Normal(mu=baseline, sigma=noise)`, with the values from the fleet table. The **p-value** of a reading is the
+    probability of a reading at least as far from the baseline as the observed one, in either direction. You compute
+    it under that assumption.
 
-    `cdf(x)` is the probability of a reading at most `x`, and `sf(x)`, the survival function, the probability of a
-    reading above `x`. The smaller of the two is the tail on the side the reading fell. A Normal is symmetric, so the
-    readings just as far out on the other side carry the same probability, and the p-value is `2 * min(cdf, sf)`.
+    `cdf(x)` is the probability of a reading at most `x`. `sf(x)`, the survival function, is the probability of a
+    reading above `x`. The smaller of the two is the tail on the side of the reading. A Normal is symmetric, so the
+    tail on the other side has the same probability. So the p-value is `2 * min(cdf, sf)`.
 
     Three cautions:
 
-    * **It is not the probability that the sensor is healthy**, nor that the reading is a fluke. It is computed by
-      assuming the sensor is healthy, so it cannot measure that assumption. A small p-value says the reading would be
-      rare if the sensor were healthy; how likely the sensor is to be faulty also depends on how common faults are.
-    * **Small p-values turn up by chance when you test many readings.** Flagging every reading with a p-value below
-      `alpha` flags a healthy reading with probability `alpha`, so out of many healthy readings about `alpha` times
-      their number are flagged. The count above the heatmap shows that number next to the flags.
-    * **It is only as good as the model.** For the healthy readings here it is exact, because they were drawn from
-      these very Normals with known parameters. On real data, estimated parameters or tails heavier than the Normal's
-      make it approximate.
+    * **It is not the probability that the sensor is healthy**, and not the probability that the reading is a fluke.
+      Its calculation assumes that the sensor is healthy, so it cannot measure that assumption. A small p-value says
+      that the reading would be rare if the sensor were healthy. The probability that the sensor is faulty also
+      depends on how common faults are.
+    * **Small p-values occur by chance when you test many readings.** If you flag each reading with a p-value below
+      `alpha`, you flag each healthy reading with probability `alpha`. Out of `N` healthy readings, you flag about
+      `alpha * N`. The text above the heatmap shows this number next to the number of flagged readings.
+    * **It is only as good as the model.** Here it is exact for the healthy readings, because the notebook drew them
+      from these Normals with known parameters. On real data, the p-value is approximate when you estimate the
+      parameters, or when the tails are heavier than those of a Normal.
 
-    The heatmap colours each reading by `-log10(p)`: 2 means p = 0.01, 6 means p = 0.000001. Readings whose p-value is
-    below `alpha` get a black outline. Click cells to list them under the chart. The colour comes from `log_cdf` and
-    `log_sf`, for the reason section 3 shows.
+    The heatmap colours each reading by `-log10(p)`: 2 means p = 0.01, and 6 means p = 0.000001. A reading with a
+    p-value below `alpha` gets a black outline. Click cells to list them below the chart. The colour comes from
+    `log_cdf` and `log_sf`. Section 3 shows why.
     """)
 
 
@@ -440,8 +444,9 @@ def _(alpha, alt, mo, pl, scored):
     mo.vstack(
         [
             mo.md(
-                f"At `alpha = {alpha.value:g}`, **{_frame['flagged'].sum()}** of {_frame.height} readings are flagged. "
-                f"If every sensor were healthy, about {alpha.value * _frame.height:.2g} would be flagged by chance."
+                f"At `alpha = {alpha.value:g}`, the test flags **{_frame['flagged'].sum()}** of {_frame.height} "
+                f"readings. If all sensors were healthy, it would flag about {alpha.value * _frame.height:.2g} by "
+                "chance."
             ),
             heatmap,
         ]
@@ -463,10 +468,10 @@ def _(mo, wiggly):
     mo.md(f"""
     ## 3. When the probability underflows
 
-    Take three readings {z_distance} standard deviations above their baseline, then 5 and 10 more (drag the number),
-    and rank them from the most extreme (rank 1, the smallest tail probability). Far enough out, `sf` drops below the
-    smallest positive double (about `5e-324`) and rounds to `0.0`: two readings that both round to `0.0` tie. `log_sf`
-    computes the logarithm directly and keeps them apart.
+    Take three readings: {z_distance} standard deviations above their baseline, then 5 and 10 more (drag the number).
+    Rank them from the most extreme: rank 1 has the smallest tail probability. Far enough out, `sf` drops below the
+    smallest positive double (about `5e-324`) and rounds to `0.0`. Two readings that both round to `0.0` tie.
+    `log_sf` computes the logarithm directly, so it keeps them apart.
     """)
     return (z_distance,)
 
@@ -504,13 +509,13 @@ def _(mo, pl, ranked, standard_normal):
     _zeros = int((ranked["sf"] == 0.0).sum())
     _ties = {
         0: "No reading reaches that far yet, so both rankings agree.",
-        1: "Only the farthest reading rounds to `0.0`, which still ranks it first, so both rankings agree.",
+        1: "Only the farthest reading rounds to `0.0`. It still ranks first, so both rankings agree.",
     }
     mo.md(
         _ties.get(
             _zeros,
-            f"**{_zeros}** readings round to `0.0`, so `rank_by_sf` ties them at rank 1 while `rank_by_log_sf` still "
-            "orders them.",
+            f"**{_zeros}** readings round to `0.0`, so `rank_by_sf` ties them at rank 1, but `rank_by_log_sf` still "
+            "puts them in order.",
         )
         + f" `sf` returns `0.0` from about {sf_underflow_z:.2f} standard deviations."
     )
@@ -545,8 +550,9 @@ def _(alt, math, pl, standard_normal, z_distance):
 @app.cell(hide_code=True)
 def _(mo, sf_underflow_z):
     mo.md(f"""
-    The chart draws the same curve both ways. `log10(sf)` stops at {sf_underflow_z:.2f} standard deviations, where `sf`
-    first returns `0.0`; `log_sf` carries on. **Use the `log_*` methods for anything you rank, sum or multiply.** See
+    The chart draws the same curve in two ways. `log10(sf)` stops at {sf_underflow_z:.2f} standard deviations, where
+    `sf` first returns `0.0`. `log_sf` continues. **Use the `log_*` methods for all values that you rank, sum or
+    multiply.** See
     [Numerical accuracy](https://fbruzzesi.github.io/polars-stats/explanation/accuracy/).
     """)
 
@@ -561,12 +567,13 @@ def _(drift_sensor, mo, n_days, spike_day, spike_sensor):
     ## 4. Where should each sensor's alert threshold be?
 
     The quantile functions go the other way, from a probability back to a reading. `ppf(q)`, the inverse of `cdf`,
-    returns the reading a sensor stays below with probability `q`, so `ppf(0.025)` and `ppf(0.975)` bound a 95% band.
-    `isf(q)`, the inverse of `sf`, returns the reading a sensor stays above with probability `q`.
+    returns the reading that a sensor stays below with probability `q`. So `ppf(0.025)` and `ppf(0.975)` are the
+    limits of a 95% band. `isf(q)`, the inverse of `sf`, returns the reading that a sensor stays above with
+    probability `q`.
 
-    Section 2 flags a reading when its p-value is below `alpha`, which happens exactly when the reading falls below
-    `ppf(alpha / 2)` or above `isf(alpha / 2)`: those are the two dashed lines, each sensor's alert thresholds. Watch
-    **{drift_sensor.value}**, the drifting sensor, walk out of its band{_spike}.
+    Section 2 flags a reading when its p-value is below `alpha`. This happens exactly when the reading is below
+    `ppf(alpha / 2)` or above `isf(alpha / 2)`. These two values are the alert thresholds of each sensor: the two
+    dashed lines. Watch **{drift_sensor.value}**, the drifting sensor, walk out of its band{_spike}.
     """)
 
 
@@ -631,7 +638,7 @@ def _(alpha, alt, band_quantiles, mo, n_days, pl, readings, sensor_normal):
                 f"Shaded: from `ppf({_low:g})` to `ppf({_high:g})`, the central {_high - _low:.1%} band. A healthy "
                 f"sensor spends about {(1 - _high + _low) * n_days.value:.1f} of its {n_days.value} days outside it by "
                 f"chance. Dashed: `ppf({alpha.value / 2:g})` and `isf({alpha.value / 2:g})`, at `alpha = "
-                f"{alpha.value:g}`. Red points fall outside the band."
+                f"{alpha.value:g}`. Red points are outside the band."
             ),
             alt.layer(
                 _base.mark_area(opacity=0.2).encode(
@@ -664,10 +671,10 @@ def _(mo, sensor_names):
             mo.md(r"""
     ## 5. Counting events
 
-    Alarm counts are whole numbers, so they follow a discrete distribution: each sensor's daily alarms are
-    `Poisson(rate="alarm_rate")`, and `pmf(k)` is the probability of exactly `k`. Discrete distributions hide one trap:
-    `sf(k)` is P(X > k), strictly greater, so "at least `k`" is `sf(k - 1)`. Pick a sensor, move `k` and compare the
-    two.
+    Alarm counts are whole numbers, so they follow a discrete distribution. The daily alarms of each sensor follow
+    `Poisson(rate="alarm_rate")`, and `pmf(k)` is the probability of exactly `k` alarms. Discrete distributions hide
+    one trap: `sf(k)` is P(X > k), strictly greater. So "at least `k`" is `sf(k - 1)`. Pick a sensor, move `k`, and
+    compare the two.
     """),
             focus_sensor,
             alarm_count,
@@ -717,8 +724,9 @@ def _(alarm_count, alt, focus_row, mo, pl, ps):
             mo.md(
                 f"**{focus_row['sensor']}** (`alarm_rate = {_rate}`): "
                 f"P(X > {_k}) = `sf({_k})` = {_tails['more_than']:.4f}, "
-                f"P(X ≥ {_k}) = `sf({_k - 1})` = {_tails['at_least']:.4f}. A 99% count threshold is "
-                f"`ppf(0.99)` = {_tails['threshold_99']:.0f}: alert on `>`, since P(X ≥ it) can exceed 1%."
+                f"P(X ≥ {_k}) = `sf({_k - 1})` = {_tails['at_least']:.4f}. The 99% count threshold is "
+                f"`ppf(0.99)` = {_tails['threshold_99']:.0f}. Alert only when the count is above it, because "
+                f"P(X ≥ {_tails['threshold_99']:.0f}) can be more than 1%."
             ),
             alt.Chart(_bars)
             .mark_bar()
@@ -768,10 +776,10 @@ def _(mo, wiggly):
     mo.md(r"""
     ## 6. How sure are we about a failure rate?
 
-    Each sensor runs a daily self-test. After `f` failures and `n` passes, which failure rates are plausible? Start
-    from "every rate is equally likely" and the answer is the distribution `Beta(1 + f, 1 + n)`, the posterior. Its
-    `mean()` is the best single guess, and `ppf(0.05)` and `ppf(0.95)` bound a 90% interval. Drag the dot, right for
-    more failures and up for more passes, and watch the interval narrow as tests add up.
+    Each sensor runs a daily self-test. After `f` failures and `n` passes, which failure rates are plausible? If you
+    start from "all rates are equally likely", the answer is the distribution `Beta(1 + f, 1 + n)`, the posterior. Its
+    `mean()` is the best single guess. `ppf(0.05)` and `ppf(0.95)` are the limits of a 90% interval. Drag the dot:
+    right for more failures, up for more passes. The interval gets narrower as the number of tests increases.
     """)
     return labelled_pad, self_test_pad
 
@@ -810,9 +818,10 @@ def _(alt, labelled_pad, mo, pl, ps, self_test_pad):
 @app.cell(hide_code=True)
 def _(mo, n_days):
     mo.md(f"""
-    The same posterior for every sensor at once, from its {n_days.value} simulated self-tests. A Polars `group_by`
-    counts `failures` and `passes`, and the counts go straight into `ps.Beta` as columns. Sorting by the lower bound
-    puts first the sensors we are surest are failing; `fail_rate` is the true rate you set in the fleet table.
+    Below is the same posterior for all sensors at once, from the {n_days.value} simulated self-tests of each sensor.
+    A Polars `group_by` counts `failures` and `passes`. The counts go directly into `ps.Beta` as columns. The table is
+    sorted by the lower bound, so the sensors that most surely have a high failure rate come first. `fail_rate` is
+    the true rate that you set in the fleet table.
     """)
 
 
@@ -838,7 +847,7 @@ def _(pl, ps, readings):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **polars-stats does not fit distributions.** Polars aggregations compute the parameters, and that is usually all
+    **polars-stats does not fit distributions.** Polars aggregations compute the parameters. Usually, that is all that
     fitting needs.
     """)
 
@@ -857,8 +866,8 @@ def _(mo, sensor_names):
             mo.md(r"""
     ## 7. Does it stay lazy?
 
-    Every method returns a `pl.Expr`, so the query optimiser sees through it like any other expression. The query
-    below scores every reading from section 2, then keeps one sensor. `explain()` prints the plan Polars will run:
+    Every method returns a `pl.Expr`, so the query optimiser sees through it, as with any other expression. The query
+    below scores all readings from section 2, then keeps one sensor. `explain()` prints the plan that Polars runs:
     """),
             mo.hstack([plan_sensor, engine], justify="start", gap=2),
         ]
@@ -884,10 +893,10 @@ def _(mo, one_sensor_rows, plan, readings):
         [
             mo.plain_text(plan),
             mo.md(f"""
-    The plan prints top-down, and the bottom line runs first. The `FILTER` sits
-    **{"below" if _filter_below else "above"}** the `WITH_COLUMNS` holding the polars-stats calls, so only
-    {one_sensor_rows.height} of {readings.height} readings are scored. The cell above also checks that both engines
-    return the same frame. See
+    Polars prints the plan from the top down, but runs the bottom line first. The `FILTER` is
+    **{"below" if _filter_below else "above"}** the `WITH_COLUMNS` with the polars-stats calls, so polars-stats
+    scores {one_sensor_rows.height if _filter_below else readings.height} of {readings.height} readings. The cell
+    above also checks that both engines return the same frame. See
     [Compose in lazy pipelines](https://fbruzzesi.github.io/polars-stats/how-to/lazy-pipelines/), and the post
     *Where the plan stops* on the [blog](https://fbruzzesi.github.io/polars-stats/blog/).
     """),
@@ -906,9 +915,10 @@ def _(mo):
             mo.md(r"""
     ## 8. Simulate, reproducibly
 
-    `sample(seed)` draws one value per row. `samples(size, seed)` draws `size` values per row as an array column,
-    split into columns below. The same seed gives the same draws. Grow `size` and the earlier draws stay put; change
-    the seed and they all move. Switch on `seed=None` and every click on "draw again" gives fresh draws.
+    `sample(seed)` draws one value per row. `samples(size, seed)` draws `size` values per row as an array column. The
+    table below splits the array into columns. The same seed gives the same draws. If you increase `size`, the
+    earlier draws stay the same. If you change the seed, all draws change. Switch on `seed=None`, and each click on
+    "draw again" gives new draws.
     """),
             mo.hstack(
                 [draws_per_sensor, draw_seed, unseeded, redraw],
@@ -947,8 +957,8 @@ def _(mo, wiggly):
     mo.vstack(
         [
             mo.md(
-                "Press play to draw more and more readings for the sensor picked in section 5: the histogram settles "
-                "onto its density curve."
+                "Press play to draw more and more readings for the sensor that you picked in section 5. The histogram "
+                "gets closer to the density curve of that sensor."
             ),
             n_draws,
         ]
@@ -1001,8 +1011,8 @@ def _(mo):
     ## 9. What goes wrong, loudly
 
     A null parameter or a null evaluation point gives `null` on that row only. An invalid parameter, such as a zero
-    or negative `sigma`, makes the whole query raise `ComputeError` rather than return a quiet null you might miss.
-    Try a positive, zero and negative `sigma`, and switch on a null `mu`. See
+    or negative `sigma`, makes the whole query raise `ComputeError`, instead of a quiet null that you might
+    miss. Try a positive, a zero and a negative `sigma`. Then switch on a null `mu`. See
     [Handle nulls and errors](https://fbruzzesi.github.io/polars-stats/how-to/nulls-and-errors/) and
     [Parameters and contracts](https://fbruzzesi.github.io/polars-stats/reference/parameters-and-contracts/).
     """),
@@ -1046,10 +1056,11 @@ def _(mo):
             mo.md(r"""
     ## 10. Is it fast?
 
-    Your machine, your numbers: `cdf` and `sample` with column parameters, `polars-stats` against scipy's frozen
-    distributions, best of five runs. The speedup is scipy's time over polars-stats': blue where polars-stats is
-    faster, orange where scipy is, white at parity. Try a small frame too. The full grid and its caveats are on the
-    [Performance](https://fbruzzesi.github.io/polars-stats/performance/) page.
+    Your machine, your numbers. The benchmark times `cdf` and `sample` with column parameters, for `polars-stats` and
+    for the frozen distributions of scipy, and keeps the best of five runs. The speedup is the scipy time divided by
+    the polars-stats time. Blue means that polars-stats is faster, orange means that scipy is faster, and white means
+    that they are equal. Try a small frame too. The
+    [Performance](https://fbruzzesi.github.io/polars-stats/performance/) page has the full grid and its caveats.
     """),
             mo.hstack([bench_rows, run_benchmark], justify="start", gap=2),
         ]
@@ -1122,8 +1133,8 @@ def _(mo, pl, ps):
 
     * **No fitting (MLE).** Aggregate with Polars and pass the result in, as in section 6.
     * **No categorical or multivariate distributions.**
-    * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_rows_without_frame} rows:
-      start from a frame with one row per draw, as section 8 does. See
+    * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_rows_without_frame} rows.
+      For more draws, start from a frame with one row per draw, as section 8 does. See
       [Sample reproducibly](https://fbruzzesi.github.io/polars-stats/how-to/sampling/#draw-without-a-frame).
 
     ## Where next
