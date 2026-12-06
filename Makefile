@@ -1,6 +1,6 @@
 SHELL=/bin/bash
 
-.PHONY: audit lint test benchmark typing install install-release talks docs docs-serve
+.PHONY: audit lint test benchmark typing install install-release talks docs docs-serve notebook-snapshot
 
 audit:
 	uv run --group tools -m tools.accuracy.audit
@@ -41,3 +41,7 @@ docs: talks
 
 docs-serve: talks
 	uv run --group docs zensical serve
+
+# molab's GitHub preview renders the saved outputs in docs/notebooks/__marimo__/session/; CI fails when they are stale.
+notebook-snapshot:
+	uv run --with-requirements docs/notebooks/explore.py marimo export session --no-sandbox --force-overwrite docs/notebooks/explore.py
