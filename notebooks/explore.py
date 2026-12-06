@@ -357,13 +357,30 @@ def _(mo):
     mo.md(r"""
     ## 2. How unusual is this reading?
 
-    A p-value answers: if this sensor is healthy, how likely is a reading at least this far from its baseline? For a
-    deviation in either direction it is `2 * min(cdf, sf)`, where `cdf(x)` is the probability of a reading at most `x`
-    and `sf(x)`, the survival function, of a reading above it.
+    Start from an assumption, the null hypothesis: the sensor is healthy, so its readings follow
+    `Normal(mu=baseline, sigma=noise)` with the values in the fleet table. The **p-value** of a reading is the
+    probability, computed under that assumption, of a reading at least as far from the baseline as the one observed,
+    in either direction.
 
-    The heatmap colours each reading by its surprise, `-log10(p)`: 2 means one in a hundred, 6 one in a million.
-    Readings whose p-value is below `alpha` get a black outline. Click cells to list them under the chart. The surprise
-    comes from `log_cdf` and `log_sf`, for the reason section 3 shows.
+    `cdf(x)` is the probability of a reading at most `x`, and `sf(x)`, the survival function, the probability of a
+    reading above `x`. The smaller of the two is the tail on the side the reading fell. A Normal is symmetric, so the
+    readings just as far out on the other side carry the same probability, and the p-value is `2 * min(cdf, sf)`.
+
+    Three cautions:
+
+    * **It is not the probability that the sensor is healthy**, nor that the reading is a fluke. It is computed by
+      assuming the sensor is healthy, so it cannot measure that assumption. A small p-value says the reading would be
+      rare if the sensor were healthy; how likely the sensor is to be faulty also depends on how common faults are.
+    * **Small p-values turn up by chance when you test many readings.** Flagging every reading with a p-value below
+      `alpha` flags a healthy reading with probability `alpha`, so out of many healthy readings about `alpha` times
+      their number are flagged. The count above the heatmap shows that number next to the flags.
+    * **It is only as good as the model.** For the healthy readings here it is exact, because they were drawn from
+      these very Normals with known parameters. On real data, estimated parameters or tails heavier than the Normal's
+      make it approximate.
+
+    The heatmap colours each reading by `-log10(p)`: 2 means p = 0.01, 6 means p = 0.000001. Readings whose p-value is
+    below `alpha` get a black outline. Click cells to list them under the chart. The colour comes from `log_cdf` and
+    `log_sf`, for the reason section 3 shows.
     """)
 
 
@@ -421,7 +438,8 @@ def _(alpha, alt, mo, pl, scored):
     mo.vstack(
         [
             mo.md(
-                f"At `alpha = {alpha.value:g}`, **{_frame['flagged'].sum()}** of {_frame.height} readings are flagged."
+                f"At `alpha = {alpha.value:g}`, **{_frame['flagged'].sum()}** of {_frame.height} readings are flagged. "
+                f"If every sensor were healthy, about {alpha.value * _frame.height:.2g} would be flagged by chance."
             ),
             heatmap,
         ]
