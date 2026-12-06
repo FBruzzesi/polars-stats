@@ -187,7 +187,10 @@ jobs:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
       - name: Run the exploration notebook
         if: matrix.python-version == env.DEFAULT_PYTHON_VERSION
-        run: uv run --no-sync --with marimo --with altair --with scipy --with wigglystuff python notebooks/explore.py
+        # The notebook's PEP 723 header lists its dependencies; the built wheel already satisfies `polars-stats`.
+        run: |
+          uv pip install -r notebooks/explore.py
+          uv run --no-sync python notebooks/explore.py
         env:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
 
