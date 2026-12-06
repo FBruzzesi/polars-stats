@@ -3,6 +3,7 @@
 # dependencies = [
 #     "altair",
 #     "marimo",
+#     "polars",
 #     "polars-stats",
 #     "scipy",
 #     "wigglystuff",
@@ -28,16 +29,7 @@ def _():
 
     import polars_stats as ps
 
-    return (
-        alt,
-        math,
-        mo,
-        pl,
-        ps,
-        stats,
-        timeit,
-        wiggly,
-    )
+    return alt, math, mo, pl, ps, stats, timeit, wiggly
 
 
 @app.cell(hide_code=True)
@@ -45,16 +37,28 @@ def _(mo):
     mo.md(r"""
     # Explore polars-stats
 
-    `polars-stats` gives you `scipy.stats`-style distributions as Polars expressions, with parameters that can be
-    columns. This notebook is a tour: each section answers one question, and every widget re-runs the cells that
-    depend on it.
+    [`polars-stats`](https://github.com/FBruzzesi/polars-stats) puts probability distributions inside Polars queries.
 
-    The running example is a small fleet of sensors read once a day. **You own the fleet**: edit any parameter in the
-    table below, change the period or the seed, draw a drift, inject a spike, and every section follows.
+    You build a distribution, such as `ps.Normal(mu=0.0, sigma=1.0)`, and its methods return Polars expressions,
+    so they go anywhere an expression goes: `select`, `with_columns`, `filter`, eager or lazy.
+    Any parameter can be a number, a column name or an expression, so every row can have its own distribution.
+
+    | You want | Method |
+    |:---|:---|
+    | how likely a value is | `pdf(x)` (continuous), `pmf(k)` (discrete) |
+    | the probability of a value at most `x`, or above it | `cdf(x)`, `sf(x)` |
+    | the value below which a fraction `q` falls, or above which | `ppf(q)`, `isf(q)` |
+    | the same, far in the tails | `log_{pdf,pmf,cdf,sf}` |
+    | random draws | `sample(seed)`, `samples(size, seed)` |
+    | summaries | `mean()`, `variance()`, `std()`, `median()`, `entropy()` |
+
+    This tour has eleven short sections. Each answers a question you would ask on day one, shows the answer in a few
+    lines of code, and links the docs page with the details. Everything is live: change a widget and every cell that
+    depends on it runs again.
     """)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo, pl):
     sensor_names = [
         "boiler",
@@ -80,9 +84,24 @@ def _(mo, pl):
         label="The fleet: one row per sensor",
     )
     n_days = mo.ui.slider(start=7, stop=90, value=30, label="days", show_value=True)
-    seed = mo.ui.number(start=0, stop=10_000, value=1, label="seed")
-    mo.vstack([fleet_editor, mo.hstack([n_days, seed], justify="start", gap=2)])
-    return fleet_editor, n_days, seed, sensor_names
+    readings_seed = mo.ui.number(start=0, stop=10_000, step=1, value=1, label="seed")
+    mo.vstack(
+        [
+            mo.md(r"""
+    ## The running example: a fleet of sensors
+
+    Eight sensors each send one reading a day. Every row of the table describes one sensor, and you can edit any
+    number in it:
+    * `baseline`: the reading a healthy sensor centres on.
+    * `noise`: how far its readings scatter around the baseline (the standard deviation).
+    * `alarm_rate`: how many alarms it raises on an average day.
+    * `fail_rate`: the chance that its daily self-test fails.
+    """),
+            fleet_editor,
+            mo.hstack([n_days, readings_seed], justify="start", gap=2),
+        ]
+    )
+    return fleet_editor, n_days, readings_seed, sensor_names
 
 
 @app.cell(hide_code=True)
@@ -93,52 +112,66 @@ def _(fleet_editor, mo, pl):
     _quarantined = fleet_editor.value.join(fleet, on="sensor", how="anti")["sensor"].to_list()
     mo.callout(
         mo.md(
-            f"Quarantined {', '.join(_quarantined)}: an invalid parameter raises for the whole query (section 9), "
-            "so those rows are filtered out before scoring."
+            f"Left out: {', '.join(_quarantined)}. `noise` and `alarm_rate` must be positive and `fail_rate` between 0 "
+            "and 1. An invalid parameter makes the whole query raise (section 9), so these rows are dropped first."
         ),
         kind="warn",
     ) if _quarantined else None
     return (fleet,)
 
 
-@app.cell
-def _(mo, n_days, sensor_names, wiggly):
+@app.cell(hide_code=True)
+def _(mo, sensor_names, wiggly):
     drift_sensor = mo.ui.dropdown(sensor_names, value="lab", label="drifting sensor")
     drift_curve = mo.ui.anywidget(
         wiggly.CurveEditor(
             points=[
                 {"x": 1.0, "y": 0.0},
-                {"x": n_days.value / 2, "y": 0.5},
-                {"x": float(n_days.value), "y": 6.0},
+                {"x": 15.0, "y": 0.5},
+                {"x": 30.0, "y": 6.0},
+                {"x": 90.0, "y": 6.0},
             ],
             curve="monotone_x",
-            x_bounds=(1.0, float(n_days.value)),
+            x_bounds=(1.0, 90.0),
             y_bounds=(-8.0, 8.0),
             show_axes=True,
             width=600,
             height=220,
         )
     )
+    spike_size = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=0, max_value=80, step=1, digits=0))
+    spike_day = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=1, max_value=90, step=1, digits=0))
+    spike_sensor = mo.ui.anywidget(wiggly.TangleChoice(choices=sensor_names))
     mo.vstack(
         [
-            mo.md("Drag the knots to draw how far one sensor drifts, in standard deviations, day by day."),
+            mo.md(
+                "### Plant two anomalies\n\n"
+                "A healthy fleet gives the later sections nothing to find, so plant two faults. First a slow drift: "
+                "drag the knots to draw how far one sensor moves away from its baseline, in standard deviations, day "
+                "by day. Days after the last one are ignored."
+            ),
             drift_sensor,
             drift_curve,
+            mo.md(
+                f"Then a one-day spike of {spike_size} standard deviations on day {spike_day} at the {spike_sensor} "
+                "sensor (drag the numbers, click the name)."
+            ),
         ]
     )
-    return drift_curve, drift_sensor
+    return drift_curve, drift_sensor, spike_day, spike_sensor, spike_size
 
 
-@app.cell
-def _(mo, n_days, sensor_names, wiggly):
-    spike_size = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=0, max_value=80, step=1, digits=0))
-    spike_day = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=1, max_value=n_days.value, step=1, digits=0))
-    spike_sensor = mo.ui.anywidget(wiggly.TangleChoice(choices=sensor_names))
-    mo.md(
-        f"Inject a spike of {spike_size} standard deviations on day {spike_day} at the {spike_sensor} sensor "
-        "(drag the numbers, click the name)."
-    )
-    return spike_day, spike_sensor, spike_size
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Simulate the readings
+
+    The next cell is the first polars-stats code: `ps.Normal(mu="baseline", sigma="noise").sample(seed=...)` draws one
+    reading per row, and because the parameters are column names, each row draws from its own sensor's `Normal`.
+
+    `Poisson` draws the daily alarm counts and `Bernoulli` the self-test results, the same way. Then plain Polars adds
+    the drift and the spike.
+    """)
 
 
 @app.cell
@@ -149,11 +182,12 @@ def _(
     n_days,
     pl,
     ps,
-    seed,
+    readings_seed,
     spike_day,
     spike_sensor,
     spike_size,
 ):
+    _seed = int(readings_seed.value or 0)
     _knots = drift_curve.value["samples"] or drift_curve.value["points"]
     drift = (
         pl.LazyFrame({"day": pl.int_range(1, n_days.value + 1, eager=True)})
@@ -170,9 +204,9 @@ def _(
         fleet.lazy()
         .join(drift, how="cross", maintain_order="left_right")
         .with_columns(
-            reading=ps.Normal(mu="baseline", sigma="noise").sample(seed=seed.value),
-            alarms=ps.Poisson(rate="alarm_rate").sample(seed=seed.value + 1),
-            failed=ps.Bernoulli(p="fail_rate").sample(seed=seed.value + 2),
+            reading=ps.Normal(mu="baseline", sigma="noise").sample(seed=_seed),
+            alarms=ps.Poisson(rate="alarm_rate").sample(seed=_seed + 1),
+            failed=ps.Bernoulli(p="fail_rate").sample(seed=_seed + 2),
         )
         .with_columns(
             reading=pl.when(
@@ -191,15 +225,31 @@ def _(
 
 
 @app.cell(hide_code=True)
-def _(fleet, mo, readings):
+def _(
+    drift_sensor,
+    fleet,
+    mo,
+    n_days,
+    readings,
+    spike_day,
+    spike_sensor,
+    spike_size,
+):
+    _spike_day = int(spike_day.value["amount"])
+    _spike = (
+        f"a {spike_size.value['amount']:.0f} standard deviation spike at {spike_sensor.value['choice']} on day "
+        f"{_spike_day}"
+        if _spike_day <= n_days.value
+        else f"no spike, since day {_spike_day} comes after the last day ({n_days.value})"
+    )
     mo.md(f"""
-    {readings.height} readings: {fleet.height} sensors, {readings["day"].n_unique()} days each, every one drawn
-    from its own row's `Normal(mu="baseline", sigma="noise")`, with no NumPy in sight.
+    {readings.height} readings ({fleet.height} sensors over {n_days.value} days), with {drift_sensor.value} drifting
+    and {_spike}.
 
     ## 1. Every row its own distribution
 
-    Pass a column name where a number would go, and each row gets its own distribution. Below, each sensor's density
-    is drawn from its own parameters, with that sensor's readings as ticks underneath. See
+    Pass a column name where a number would go and each row gets its own distribution. The charts draw each sensor's
+    density, `Normal(mu="baseline", sigma="noise").pdf(x)`, with that sensor's readings as red ticks underneath. See
     [Use column-valued parameters](https://fbruzzesi.github.io/polars-stats/how-to/column-parameters/).
     """)
 
@@ -208,9 +258,16 @@ def _(fleet, mo, readings):
 def _(alt, fleet, pl, ps, readings):
     _curves = (
         fleet.lazy()
-        .join(pl.LazyFrame({"t": pl.linear_space(-4.0, 4.0, 81, eager=True)}), how="cross")
+        .join(
+            pl.LazyFrame({"t": pl.linear_space(-4.0, 4.0, 81, eager=True)}),
+            how="cross",
+        )
         .with_columns(x=pl.col("baseline") + pl.col("t") * pl.col("noise"))
-        .select("sensor", "x", density=ps.Normal(mu="baseline", sigma="noise").pdf("x"))
+        .select(
+            "sensor",
+            "x",
+            density=ps.Normal(mu="baseline", sigma="noise").pdf("x"),
+        )
     )
     _ticks = readings.lazy().select("sensor", x="reading")
     _frame = pl.concat([_curves, _ticks], how="diagonal").collect()
@@ -235,27 +292,34 @@ def _(pl, ps, readings):
         "sensor",
         "day",
         "reading",
-        own_sensor=ps.Normal(mu="baseline", sigma="noise").pdf("reading"),
-        whole_fleet=ps.Normal(mu=pl.col("reading").mean(), sigma=pl.col("reading").std()).pdf("reading"),
+        density_own_sensor=ps.Normal(mu="baseline", sigma="noise").pdf("reading"),
+        density_whole_fleet=ps.Normal(mu=pl.col("reading").mean(), sigma=pl.col("reading").std()).pdf("reading"),
     ).head(4).collect()
 
 
 @app.cell(hide_code=True)
 def _(mo, pl, readings, stats):
-    def _scipy_version():
-        frame = readings.lazy().select("sensor", "day", "reading", "baseline", "noise").collect()
-        density = stats.norm(loc=frame["baseline"].to_numpy(), scale=frame["noise"].to_numpy()).pdf(
-            frame["reading"].to_numpy()
-        )
-        return frame.with_columns(pl.Series("own_sensor", density)).head(4)
+    _frame = readings.select("sensor", "day", "reading", "baseline", "noise")
+    _density = stats.norm(loc=_frame["baseline"].to_numpy(), scale=_frame["noise"].to_numpy()).pdf(
+        _frame["reading"].to_numpy()
+    )
+    scipy_view = mo.show_code(_frame.with_columns(pl.Series("density_own_sensor", _density)).head(4))
+    return (scipy_view,)
 
+
+@app.cell(hide_code=True)
+def _(mo, scipy_view):
     mo.vstack(
         [
-            mo.md(
-                "`own_sensor` uses column parameters, `whole_fleet` one distribution fitted with two Polars "
-                "aggregations: same API, scalar or column."
-            ),
-            mo.accordion({"The same score with scipy.stats": mo.show_code(_scipy_version())}),
+            mo.md(r"""
+    `density_own_sensor` scores each reading against its own sensor's distribution. `density_whole_fleet` scores it
+    against a single Normal fitted to all readings, whose parameters are two Polars aggregations, `mean()` and `std()`.
+    Number, column or expression: the API is the same.
+
+    In `scipy.stats` the same score leaves the query: collect, convert to NumPy, compute, and attach the result back.
+    See [Migrate from scipy.stats](https://fbruzzesi.github.io/polars-stats/how-to/migrate-from-scipy/).
+    """),
+            mo.accordion({"The same score with scipy.stats": scipy_view}),
         ]
     )
 
@@ -265,24 +329,41 @@ def _(mo):
     mo.md(r"""
     ## 2. How unusual is this reading?
 
-    A two-sided p-value is `2 * min(cdf, sf)`. The heatmap colours every reading by how surprising it is, and outlines
-    those below `alpha`. Click cells to inspect them.
+    A p-value answers: if this sensor is healthy, how likely is a reading at least this far from its baseline? For a
+    deviation in either direction it is `2 * min(cdf, sf)`, where `cdf(x)` is the probability of a reading at most `x`
+    and `sf(x)`, the survival function, of a reading above it.
+
+    The heatmap colours each reading by its surprise, `-log10(p)`: 2 means one in a hundred, 6 one in a million.
+    Readings whose p-value is below `alpha` get a black outline. Click cells to list them under the chart. The surprise
+    comes from `log_cdf` and `log_sf`, for the reason section 3 shows.
     """)
 
 
 @app.cell
 def _(math, pl, ps, readings):
-    own = ps.Normal(mu="baseline", sigma="noise")
+    sensor_normal = ps.Normal(mu="baseline", sigma="noise")
     scored = readings.lazy().with_columns(
-        p_value=2 * pl.min_horizontal(own.cdf("reading"), own.sf("reading")),
-        surprise=-(math.log(2) + pl.min_horizontal(own.log_cdf("reading"), own.log_sf("reading"))) / math.log(10),
+        p_value=2 * pl.min_horizontal(sensor_normal.cdf("reading"), sensor_normal.sf("reading")),
+        surprise=-(
+            math.log(2)
+            + pl.min_horizontal(
+                sensor_normal.log_cdf("reading"),
+                sensor_normal.log_sf("reading"),
+            )
+        )
+        / math.log(10),
     )
-    return own, scored
+    return scored, sensor_normal
 
 
 @app.cell
 def _(mo):
-    alpha = mo.ui.slider(steps=[1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 0.05, 0.1], value=1e-3, label="alpha", show_value=True)
+    alpha = mo.ui.slider(
+        steps=[1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 0.05, 0.1],
+        value=1e-3,
+        label="alpha",
+        show_value=True,
+    )
     alpha
     return (alpha,)
 
@@ -297,13 +378,17 @@ def _(alpha, alt, mo, pl, scored):
             x=alt.X("day:O"),
             y=alt.Y("sensor:N", title=None),
             color=alt.Color(
-                "surprise:Q", title="-log10 p", scale=alt.Scale(scheme="oranges", domain=[0, 8], clamp=True)
+                "surprise:Q",
+                title="-log10 p",
+                scale=alt.Scale(scheme="oranges", domain=[0, 8], clamp=True),
             ),
             stroke=alt.condition("datum.flagged", alt.value("black"), alt.value(None)),
             strokeWidth=alt.value(2),
             tooltip=["sensor", "day", "reading", "p_value"],
         )
         .properties(width="container", height=220),
+        chart_selection="point",
+        legend_selection=False,
     )
     mo.vstack(
         [
@@ -326,28 +411,24 @@ def _(heatmap, mo):
 
 @app.cell(hide_code=True)
 def _(mo, wiggly):
-    distance = mo.ui.anywidget(wiggly.TangleSlider(amount=30, min_value=0, max_value=60, step=0.5, digits=1))
-    return (distance,)
-
-
-@app.cell(hide_code=True)
-def _(distance, mo):
+    z_distance = mo.ui.anywidget(wiggly.TangleSlider(amount=30, min_value=0, max_value=60, step=0.5, digits=1))
     mo.md(f"""
     ## 3. When the probability underflows
 
-    Take three readings at {distance}, that plus 5 and that plus 10 standard deviations above their baseline (drag
-    the number). Far enough out, `sf` is smaller than the smallest positive double, so it rounds to `0.0` and ranking
-    by it ties. `log_sf` computes the logarithm directly and keeps them apart.
+    Take three readings {z_distance} standard deviations above their baseline, then 5 and 10 more (drag the number).
+    Far enough out, `sf` drops below the smallest positive double (about `5e-324`) and rounds to `0.0`, so ranking the
+    readings by it ties them. `log_sf` computes the logarithm directly and keeps them apart.
     """)
+    return (z_distance,)
 
 
 @app.cell
-def _(distance, mo, pl, ps):
-    _z = distance.value["amount"]
-    standard = ps.Normal(mu=0.0, sigma=1.0)
+def _(mo, pl, ps, z_distance):
+    _z = z_distance.value["amount"]
+    standard_normal = ps.Normal(mu=0.0, sigma=1.0)
     _ranked = (
         pl.LazyFrame({"z": [_z, _z + 5.0, _z + 10.0]})
-        .with_columns(sf=standard.sf("z"), log_sf=standard.log_sf("z"))
+        .with_columns(sf=standard_normal.sf("z"), log_sf=standard_normal.log_sf("z"))
         .with_columns(
             rank_by_sf=pl.col("sf").rank("min"),
             rank_by_log_sf=pl.col("log_sf").rank("min"),
@@ -359,17 +440,17 @@ def _(distance, mo, pl, ps):
         format_mapping={"sf": "{:.3e}", "log_sf": "{:.1f}"},
         selection=None,
     )
-    return (standard,)
+    return (standard_normal,)
 
 
 @app.cell
-def _(alt, distance, math, pl, standard):
+def _(alt, math, pl, standard_normal, z_distance):
     _curve = (
         pl.LazyFrame({"z": pl.linear_space(0.0, 70.0, 281, eager=True)})
         .select(
             "z",
-            log10_of_sf=standard.sf("z").log10(),
-            log_sf_over_ln10=standard.log_sf("z") / math.log(10),
+            log10_of_sf=standard_normal.sf("z").log10(),
+            log_sf_over_ln10=standard_normal.log_sf("z") / math.log(10),
         )
         .unpivot(index="z", variable_name="computed as")
         .filter(pl.col("value").is_finite())
@@ -378,32 +459,47 @@ def _(alt, distance, math, pl, standard):
     (
         alt.Chart(_curve)
         .mark_line()
-        .encode(x=alt.X("z:Q", title="standard deviations above baseline"), y=alt.Y("value:Q", title="log10 of sf"))
+        .encode(
+            x=alt.X("z:Q", title="standard deviations above baseline"),
+            y=alt.Y("value:Q", title="log10 of sf"),
+        )
         .encode(color="computed as:N", strokeDash="computed as:N")
-        + alt.Chart(pl.DataFrame({"z": [distance.value["amount"]]})).mark_rule(color="gray").encode(x="z:Q")
+        + alt.Chart(pl.DataFrame({"z": [z_distance.value["amount"]]})).mark_rule(color="gray").encode(x="z:Q")
     ).properties(width="container", height=220)
 
 
 @app.cell(hide_code=True)
-def _(mo, pl, standard):
+def _(mo, pl, standard_normal):
     _first_zero = (
         pl.LazyFrame({"z": pl.linear_space(30.0, 40.0, 10_001, eager=True)})
-        .filter(standard.sf("z") == 0.0)
+        .filter(standard_normal.sf("z") == 0.0)
         .select(pl.col("z").min())
         .collect()
         .item()
     )
     mo.md(f"""
-    `log10(sf)` stops at {_first_zero:.2f} standard deviations, where `sf` first returns `0.0`; `log_sf` carries on.
-    **Use the `log_*` methods for anything you rank, sum or multiply.** See
+    The chart draws the same curve both ways. `log10(sf)` stops at {_first_zero:.2f} standard deviations, where `sf`
+    first returns `0.0`; `log_sf` carries on. **Use the `log_*` methods for anything you rank, sum or multiply.** See
     [Numerical accuracy](https://fbruzzesi.github.io/polars-stats/explanation/accuracy/).
     """)
 
 
 @app.cell(hide_code=True)
-def _(drift_sensor, mo, sensor_names):
-    focus = mo.ui.radio(sensor_names, value=drift_sensor.value, inline=True, label="sensor")
-    band_q = mo.ui.range_slider(
+def _(drift_sensor, mo):
+    mo.md(f"""
+    ## 4. Where should each sensor's alert threshold be?
+
+    The quantile functions go the other way, from a probability back to a reading. `ppf(q)`, the inverse of `cdf`,
+    returns the reading a sensor stays below with probability `q`, so `ppf(0.025)` and `ppf(0.975)` bound a 95% band.
+    `isf(q)`, the inverse of `sf`, gives an upper threshold directly: `isf(alpha / 2)` is the dashed line, the reading
+    above which section 2 flags. Pick **{drift_sensor.value}**, the drifting sensor, to watch it walk out of its band.
+    """)
+
+
+@app.cell(hide_code=True)
+def _(mo, sensor_names):
+    focus_sensor = mo.ui.radio(sensor_names, value="lab", inline=True, label="sensor")
+    band_quantiles = mo.ui.range_slider(
         steps=[
             0.001,
             0.005,
@@ -425,59 +521,48 @@ def _(drift_sensor, mo, sensor_names):
         label="band quantiles",
         show_value=True,
     )
-    mo.vstack(
-        [
-            mo.md(r"""
-    ## 4. Where should each sensor's alert threshold be?
-
-    The quantile functions turn a probability back into a reading, per sensor: `ppf(q)` gives the band edges, and
-    `isf(alpha / 2)` the upper edge of the test in section 2. The drifting sensor walks out of its band.
-    """),
-            focus,
-            band_q,
-        ]
-    )
-    return band_q, focus
+    mo.vstack([focus_sensor, band_quantiles])
+    return band_quantiles, focus_sensor
 
 
 @app.cell(hide_code=True)
-def _(fleet, focus, mo, pl):
-    _rows = fleet.filter(pl.col("sensor") == focus.value)
+def _(fleet, focus_sensor, mo, pl):
+    _focus_rows = fleet.filter(pl.col("sensor") == focus_sensor.value)
     mo.stop(
-        _rows.is_empty(),
+        _focus_rows.is_empty(),
         mo.callout(
-            mo.md(f"**{focus.value}** is quarantined: fix its row in the fleet table."),
+            mo.md(f"**{focus_sensor.value}** was left out: fix its row in the fleet table."),
             kind="warn",
         ),
     )
-    focus_row = _rows.row(0, named=True)
+    focus_row = _focus_rows.row(0, named=True)
     return (focus_row,)
 
 
 @app.cell
-def _(alpha, alt, band_q, focus_row, mo, own, pl, readings):
-    _low, _high = band_q.value
+def _(alpha, alt, band_quantiles, focus_row, mo, pl, readings, sensor_normal):
+    _low, _high = band_quantiles.value
     _band = (
         readings.lazy()
         .filter(pl.col("sensor") == focus_row["sensor"])
         .select(
             "day",
             "reading",
-            lower=own.ppf(_low),
-            upper=own.ppf(_high),
-            threshold=own.isf(alpha.value / 2),
+            lower=sensor_normal.ppf(_low),
+            upper=sensor_normal.ppf(_high),
+            threshold=sensor_normal.isf(alpha.value / 2),
         )
         .collect()
     )
-    _outside = _band.select(
+    _days_outside = _band.select(
         ((pl.col("reading") < pl.col("lower")) | (pl.col("reading") > pl.col("upper"))).sum()
     ).item()
     _base = alt.Chart(_band).encode(x=alt.X("day:Q", title="day"))
     mo.vstack(
         [
             mo.md(
-                f"**{focus_row['sensor']}**: {_outside} of {_band.height} days outside the {_high - _low:.1%} band, "
-                f"where {(1 - _high + _low) * _band.height:.1f} are expected by chance."
+                f"**{focus_row['sensor']}**: {_days_outside} of {_band.height} days outside the "
+                f"{_high - _low:.1%} band, where {(1 - _high + _low) * _band.height:.1f} are expected by chance."
             ),
             (
                 _base.mark_area(opacity=0.2).encode(
@@ -493,30 +578,32 @@ def _(alpha, alt, band_q, focus_row, mo, own, pl, readings):
 
 @app.cell(hide_code=True)
 def _(mo):
-    count = mo.ui.slider(start=0, stop=15, value=3, label="k", show_value=True)
+    alarm_count = mo.ui.slider(start=0, stop=15, value=3, label="k", show_value=True)
     mo.vstack(
         [
             mo.md(r"""
     ## 5. Counting events
 
-    Each sensor raises alarms at its own `alarm_rate`, a `Poisson` count. The discrete half of the API has one trap:
-    `sf(k)` is P(X > k), so "at least k" is `sf(k - 1)`. Move `k` and compare.
+    Alarm counts are whole numbers, so they follow a discrete distribution: each sensor's daily alarms are
+    `Poisson(rate="alarm_rate")`, and `pmf(k)` is the probability of exactly `k`. Discrete distributions hide one trap:
+    `sf(k)` is P(X > k), strictly greater, so "at least `k`" is `sf(k - 1)`. Move `k` and compare the two for the
+    sensor picked in section 4.
     """),
-            count,
+            alarm_count,
         ]
     )
-    return (count,)
+    return (alarm_count,)
 
 
 @app.cell
-def _(alt, count, focus_row, mo, pl, ps):
+def _(alarm_count, alt, focus_row, mo, pl, ps):
     _rate = focus_row["alarm_rate"]
-    _alarms = ps.Poisson(rate=_rate)
-    _k = count.value
+    _daily_alarms = ps.Poisson(rate=_rate)
+    _k = alarm_count.value
     _bars = (
         pl.LazyFrame({"k": pl.int_range(0, 16, eager=True)})
         .with_columns(
-            pmf=_alarms.pmf("k"),
+            pmf=_daily_alarms.pmf("k"),
             side=pl.when(pl.col("k") > _k)
             .then(pl.lit("more than k"))
             .when(pl.col("k") == _k)
@@ -526,9 +613,9 @@ def _(alt, count, focus_row, mo, pl, ps):
         .collect()
     )
     _tails = pl.select(
-        more_than=_alarms.sf(pl.lit(_k)),
-        at_least=_alarms.sf(pl.lit(_k - 1)),
-        threshold_99=_alarms.ppf(0.99),
+        more_than=_daily_alarms.sf(pl.lit(_k)),
+        at_least=_daily_alarms.sf(pl.lit(_k - 1)),
+        threshold_99=_daily_alarms.ppf(0.99),
     ).row(0, named=True)
     mo.vstack(
         [
@@ -558,7 +645,7 @@ def _(alt, count, focus_row, mo, pl, ps):
 
 @app.cell(hide_code=True)
 def _(mo, wiggly):
-    pad = mo.ui.anywidget(
+    self_test_pad = mo.ui.anywidget(
         wiggly.Slider2D(
             x=3.0,
             y=27.0,
@@ -571,15 +658,20 @@ def _(mo, wiggly):
     mo.md(r"""
     ## 6. How sure are we about a failure rate?
 
-    Each sensor runs a daily self-test. With a flat prior, `f` failures and `n` passes give the posterior failure rate
-    `Beta(1 + f, 1 + n)`. Drag the dot: right for more failures, up for more passes.
+    Each sensor runs a daily self-test. After `f` failures and `n` passes, which failure rates are plausible? Start
+    from "every rate is equally likely" and the answer is the distribution `Beta(1 + f, 1 + n)`, the posterior. Its
+    `mean()` is the best single guess, and `ppf(0.05)` and `ppf(0.95)` bound a 90% interval. Drag the dot, right for
+    more failures and up for more passes, and watch the interval narrow as tests add up.
     """)
-    return (pad,)
+    return (self_test_pad,)
 
 
 @app.cell
-def _(alt, mo, pad, pl, ps):
-    _failures, _passes = round(pad.value["x"]), round(pad.value["y"])
+def _(alt, mo, pl, ps, self_test_pad):
+    _failures, _passes = (
+        round(self_test_pad.value["x"]),
+        round(self_test_pad.value["y"]),
+    )
     _posterior = ps.Beta(a=1.0 + _failures, b=1.0 + _passes)
     _summary = pl.select(
         mean=_posterior.mean(),
@@ -602,7 +694,16 @@ def _(alt, mo, pad, pl, ps):
         f"**{_failures}** failures, **{_passes}** passes: mean {_summary['mean']:.3f}, 90% interval "
         f"[{_summary['lower']:.3f}, {_summary['upper']:.3f}]."
     )
-    mo.hstack([pad, mo.vstack([_text, _chart])], justify="start", gap=2)
+    mo.hstack([self_test_pad, mo.vstack([_text, _chart])], justify="start", gap=2)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The same posterior for every sensor at once, from the simulated self-tests. A Polars `group_by` counts `failures`
+    and `passes`, and the counts go straight into `ps.Beta` as columns. Sorting by the lower bound puts first the
+    sensors we are surest are failing; `fail_rate` is the true rate you set in the fleet table.
+    """)
 
 
 @app.cell
@@ -627,9 +728,6 @@ def _(pl, ps, readings):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The same posterior for the whole fleet, from its simulated self-tests, sorted by the lower bound: the sensors we
-    are surest are bad come first, and `fail_rate` is the truth you set in the table.
-
     **polars-stats does not fit distributions.** Polars aggregations compute the parameters, and that is usually all
     fitting needs.
     """)
@@ -649,7 +747,8 @@ def _(mo, sensor_names):
             mo.md(r"""
     ## 7. Does it stay lazy?
 
-    Every method returns a `pl.Expr`, so the optimiser sees through it. Score every reading, then keep one sensor:
+    Every method returns a `pl.Expr`, so the query optimiser sees through it like any other expression. The query
+    below scores every reading from section 2, then keeps one sensor. `explain()` prints the plan Polars will run:
     """),
             mo.hstack([plan_sensor, engine], justify="start", gap=2),
         ]
@@ -659,23 +758,26 @@ def _(mo, sensor_names):
 
 @app.cell
 def _(engine, pl, plan_sensor, scored):
-    one_sensor = scored.filter(pl.col("sensor") == plan_sensor.value)
-    plan = one_sensor.explain(engine=engine.value)
-    kept = one_sensor.collect(engine=engine.value)
-    assert kept.equals(one_sensor.collect(engine="in-memory" if engine.value == "streaming" else "streaming"))
-    return kept, plan
+    one_sensor_query = scored.filter(pl.col("sensor") == plan_sensor.value)
+    plan = one_sensor_query.explain(engine=engine.value)
+    one_sensor_rows = one_sensor_query.collect(engine=engine.value)
+    assert one_sensor_rows.equals(
+        one_sensor_query.collect(engine="in-memory" if engine.value == "streaming" else "streaming")
+    )
+    return one_sensor_rows, plan
 
 
 @app.cell(hide_code=True)
-def _(engine, kept, mo, plan):
-    _below = plan.find("FILTER") > plan.find("WITH_COLUMNS") >= 0
+def _(mo, one_sensor_rows, plan, readings):
+    _filter_below = plan.find("FILTER") > plan.find("WITH_COLUMNS") >= 0
     mo.vstack(
         [
             mo.plain_text(plan),
             mo.md(f"""
-    The plan prints top-down, so the line nearer the bottom runs first: the `FILTER` sits
-    **{"below" if _below else "above"}** the `WITH_COLUMNS` holding the plugin call, and only {kept.height} rows are
-    scored. The `{engine.value}` engine and the other one return the same frame. See
+    The plan prints top-down, and the bottom line runs first. The `FILTER` sits
+    **{"below" if _filter_below else "above"}** the `WITH_COLUMNS` holding the polars-stats calls, so only
+    {one_sensor_rows.height} of {readings.height} readings are scored. The cell above also checks that both engines
+    return the same frame. See
     [Compose in lazy pipelines](https://fbruzzesi.github.io/polars-stats/how-to/lazy-pipelines/), and the post
     *Where the plan stops* on the [blog](https://fbruzzesi.github.io/polars-stats/blog/).
     """),
@@ -685,8 +787,8 @@ def _(engine, kept, mo, plan):
 
 @app.cell(hide_code=True)
 def _(mo):
-    size = mo.ui.slider(start=1, stop=8, value=3, label="size", show_value=True)
-    draw_seed = mo.ui.number(start=0, stop=10_000, value=42, label="seed")
+    draws_per_sensor = mo.ui.slider(start=1, stop=8, value=3, label="size", show_value=True)
+    draw_seed = mo.ui.number(start=0, stop=10_000, step=1, value=42, label="seed")
     unseeded = mo.ui.switch(label="seed=None")
     redraw = mo.ui.button(label="draw again")
     mo.vstack(
@@ -694,33 +796,49 @@ def _(mo):
             mo.md(r"""
     ## 8. Simulate, reproducibly
 
-    `samples(size, seed)` draws `size` values per row. Grow `size`: the earlier draws stay put. Change the seed:
-    everything moves. Switch to `seed=None` and every redraw differs.
+    `sample(seed)` draws one value per row. `samples(size, seed)` draws `size` values per row as an array column,
+    split into columns below. The same seed gives the same draws. Grow `size` and the earlier draws stay put; change
+    the seed and they all move. Switch on `seed=None` and every click on "draw again" gives fresh draws.
     """),
-            mo.hstack([size, draw_seed, unseeded, redraw], justify="start", gap=2),
+            mo.hstack(
+                [draws_per_sensor, draw_seed, unseeded, redraw],
+                justify="start",
+                gap=2,
+            ),
         ]
     )
-    return draw_seed, redraw, size, unseeded
+    return draw_seed, draws_per_sensor, redraw, unseeded
 
 
 @app.cell
-def _(draw_seed, fleet, own, pl, redraw, size, unseeded):
-    _seed = None if unseeded.value else draw_seed.value
+def _(draw_seed, draws_per_sensor, fleet, pl, redraw, sensor_normal, unseeded):
+    _seed = None if unseeded.value else int(draw_seed.value or 0)
     _ = redraw.value
     fleet.lazy().select(
-        "sensor", draws=own.samples(size.value, seed=_seed).arr.to_struct([f"draw_{i + 1}" for i in range(size.value)])
+        "sensor",
+        draws=sensor_normal.samples(draws_per_sensor.value, seed=_seed).arr.to_struct(
+            [f"draw_{i + 1}" for i in range(draws_per_sensor.value)]
+        ),
     ).unnest("draws").with_columns(pl.selectors.starts_with("draw_").round(2)).collect()
 
 
 @app.cell(hide_code=True)
 def _(mo, wiggly):
     n_draws = mo.ui.anywidget(
-        wiggly.PlaySlider(value=10, min_value=10, max_value=2_000, step=10, interval_ms=150, width=500)
+        wiggly.PlaySlider(
+            value=10,
+            min_value=10,
+            max_value=2_000,
+            step=10,
+            interval_ms=150,
+            width=500,
+        )
     )
     mo.vstack(
         [
             mo.md(
-                "Press play: more draws for the focus sensor from section 4, and the histogram settles on its density."
+                "Press play to draw more and more readings for the sensor picked in section 4: the histogram settles "
+                "onto its density curve."
             ),
             n_draws,
         ]
@@ -730,18 +848,21 @@ def _(mo, wiggly):
 
 @app.cell
 def _(alt, focus_row, mo, n_draws, pl, ps):
-    _params = focus_row
-    _dist = ps.Normal(mu=_params["baseline"], sigma=_params["noise"])
+    _focus_normal = ps.Normal(mu=focus_row["baseline"], sigma=focus_row["noise"])
     _n = int(n_draws.value["value"])
-    _draws = pl.select(pl.repeat(None, n=_n, dtype=pl.Null()), eager=False).select(draw=_dist.sample(seed=7)).collect()
+    _draws = (
+        pl.select(pl.repeat(None, n=_n, dtype=pl.Null()), eager=False)
+        .select(draw=_focus_normal.sample(seed=7))
+        .collect()
+    )
     _grid = (
-        pl.LazyFrame({"x": pl.linear_space(-4.0, 4.0, 161, eager=True) * _params["noise"] + _params["baseline"]})
-        .with_columns(density=_dist.pdf("x"))
+        pl.LazyFrame({"x": pl.linear_space(-4.0, 4.0, 161, eager=True) * focus_row["noise"] + focus_row["baseline"]})
+        .with_columns(density=_focus_normal.pdf("x"))
         .collect()
     )
     mo.vstack(
         [
-            mo.md(f"**{_n}** draws from {_params['sensor']}'s distribution."),
+            mo.md(f"**{_n}** draws from {focus_row['sensor']}'s distribution."),
             (
                 alt.Chart(_draws)
                 .transform_bin(["start", "end"], "draw", bin=alt.Bin(maxbins=40))
@@ -762,30 +883,36 @@ def _(alt, focus_row, mo, n_draws, pl, ps):
 
 @app.cell(hide_code=True)
 def _(mo):
-    bad_sigma = mo.ui.number(start=-5.0, stop=5.0, step=0.5, value=-1.0, label="sigma")
+    trial_sigma = mo.ui.number(start=-5.0, stop=5.0, step=0.5, value=-1.0, label="sigma")
     null_mu = mo.ui.switch(label="null mu on the second row")
     mo.vstack(
         [
             mo.md(r"""
     ## 9. What goes wrong, loudly
 
-    A null parameter or evaluation point gives `null` on that row only. An invalid value raises `ComputeError` for
-    the whole query instead of a silent null. Try a positive, zero and negative `sigma`, and a null `mu`.
+    A null parameter or a null evaluation point gives `null` on that row only. An invalid parameter, such as a zero
+    or negative `sigma`, makes the whole query raise `ComputeError` rather than return a quiet null you might miss.
+    Try a positive, zero and negative `sigma`, and switch on a null `mu`. See
+    [Handle nulls and errors](https://fbruzzesi.github.io/polars-stats/how-to/nulls-and-errors/) and
+    [Parameters and contracts](https://fbruzzesi.github.io/polars-stats/reference/parameters-and-contracts/).
     """),
-            mo.hstack([bad_sigma, null_mu], justify="start", gap=2),
+            mo.hstack([trial_sigma, null_mu], justify="start", gap=2),
         ]
     )
-    return bad_sigma, null_mu
+    return null_mu, trial_sigma
 
 
 @app.cell
-def _(bad_sigma, mo, null_mu, pl, ps):
+def _(mo, null_mu, pl, ps, trial_sigma):
     _frame = pl.LazyFrame(
-        {"mu": [20.0, None if null_mu.value else 20.0, 20.0], "reading": [20.2, 20.2, None]},
+        {
+            "mu": [20.0, None if null_mu.value else 20.0, 20.0],
+            "reading": [20.2, 20.2, None],
+        },
         schema={"mu": pl.Float64, "reading": pl.Float64},
     )
     try:
-        _outcome = _frame.with_columns(density=ps.Normal(mu="mu", sigma=bad_sigma.value).pdf("reading")).collect()
+        _outcome = _frame.with_columns(density=ps.Normal(mu="mu", sigma=trial_sigma.value).pdf("reading")).collect()
     except pl.exceptions.ComputeError as exc:
         _outcome = mo.callout(mo.md(f"`ComputeError`: {str(exc).splitlines()[0]}"), kind="danger")
     _outcome
@@ -794,7 +921,12 @@ def _(bad_sigma, mo, null_mu, pl, ps):
 @app.cell(hide_code=True)
 def _(mo):
     bench_rows = mo.ui.dropdown(
-        {"1 thousand": 1_000, "10 thousand": 10_000, "100 thousand": 100_000, "1 million": 1_000_000},
+        {
+            "1 thousand": 1_000,
+            "10 thousand": 10_000,
+            "100 thousand": 100_000,
+            "1 million": 1_000_000,
+        },
         value="1 million",
         label="rows",
     )
@@ -802,13 +934,10 @@ def _(mo):
     mo.vstack(
         [
             mo.md(r"""
-    See [Handle nulls and errors](https://fbruzzesi.github.io/polars-stats/how-to/nulls-and-errors/) and
-    [Parameters and contracts](https://fbruzzesi.github.io/polars-stats/reference/parameters-and-contracts/).
-
     ## 10. Is it fast?
 
-    Your machine, your numbers: column parameters, `polars-stats` against scipy's frozen distributions, best of five
-    runs. Try a small frame too. The full grid and its caveats are on the
+    Your machine, your numbers: `cdf` and `sample` with column parameters, `polars-stats` against scipy's frozen
+    distributions, best of five runs. Try a small frame too. The full grid and its caveats are on the
     [Performance](https://fbruzzesi.github.io/polars-stats/performance/) page.
     """),
             mo.hstack([bench_rows, run_benchmark], justify="start", gap=2),
@@ -819,7 +948,10 @@ def _(mo):
 
 @app.cell
 def _(bench_rows, mo, pl, ps, run_benchmark, stats, timeit):
-    mo.stop(not run_benchmark.value, mo.md("_Press the button to time it on this machine._"))
+    mo.stop(
+        not run_benchmark.value,
+        mo.md("_Press the button to time it on this machine._"),
+    )
 
     _frame = (
         pl.select(pl.repeat(None, n=bench_rows.value, dtype=pl.Null()), eager=False)
@@ -832,14 +964,14 @@ def _(bench_rows, mo, pl, ps, run_benchmark, stats, timeit):
     )
     _mu, _sigma, _x = (_frame[c].to_numpy() for c in ("mu", "sigma", "x"))
     _lazy = _frame.lazy()
-    _dist = ps.Normal(mu="mu", sigma="sigma")
+    _column_normal = ps.Normal(mu="mu", sigma="sigma")
     _cases = {
         "cdf": (
-            lambda: _lazy.select(_dist.cdf("x")).collect(),
+            lambda: _lazy.select(_column_normal.cdf("x")).collect(),
             lambda: stats.norm(loc=_mu, scale=_sigma).cdf(_x),
         ),
         "sample": (
-            lambda: _lazy.select(_dist.sample(seed=1)).collect(),
+            lambda: _lazy.select(_column_normal.sample(seed=1)).collect(),
             lambda: stats.norm(loc=_mu, scale=_sigma).rvs(random_state=1),
         ),
     }
@@ -854,21 +986,30 @@ def _(bench_rows, mo, pl, ps, run_benchmark, stats, timeit):
         ]
     ).with_columns(speedup=pl.col("scipy_ms") / pl.col("polars_stats_ms"))
     mo.vstack(
-        [mo.md(f"{bench_rows.value:,} rows, Polars thread pool of **{pl.thread_pool_size()}** threads."), _timings]
+        [
+            mo.md(f"{bench_rows.value:,} rows, Polars thread pool of **{pl.thread_pool_size()}** threads."),
+            _timings,
+        ]
     )
 
 
 @app.cell(hide_code=True)
 def _(mo, pl, ps):
-    _empty_draws = pl.select(ps.Normal().samples(5, seed=1)).height
+    _rows_without_frame = pl.select(ps.Normal().samples(5, seed=1)).height
     mo.md(f"""
     ## 11. Where it stops
 
     * **No fitting (MLE).** Aggregate with Polars and pass the result in, as in section 6.
     * **No categorical or multivariate distributions.**
-    * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_empty_draws} rows:
+    * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_rows_without_frame} rows:
       start from a frame with one row per draw, as section 8 does. See
       [Sample reproducibly](https://fbruzzesi.github.io/polars-stats/how-to/sampling/#draw-without-a-frame).
+
+    ## Where next
+
+    * The [Tutorial](https://fbruzzesi.github.io/polars-stats/tutorial/) builds a sensor monitor step by step.
+    * The [How-to guides](https://fbruzzesi.github.io/polars-stats/how-to/) solve one task each.
+    * The [API reference](https://fbruzzesi.github.io/polars-stats/reference/) lists every distribution and method.
     """)
 
 
