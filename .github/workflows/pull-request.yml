@@ -189,8 +189,8 @@ jobs:
         if: matrix.python-version == env.DEFAULT_PYTHON_VERSION
         # The notebook's PEP 723 header lists its dependencies; the built wheel already satisfies `polars-stats`.
         run: |
-          uv pip install -r notebooks/explore.py
-          uv run --no-sync python notebooks/explore.py
+          uv pip install -r docs/notebooks/explore.py
+          uv run --no-sync python docs/notebooks/explore.py
         env:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
 

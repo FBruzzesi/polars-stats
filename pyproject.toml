@@ -142,7 +142,7 @@ ignore = [
   "UP",
   "SLF",
 ]
-"notebooks/*" = [
+"docs/notebooks/*" = [
   "ANN001",  # marimo cells are untyped `def _(...)` functions
   "ANN202",
   "B018",    # a cell displays its last expression
@@ -184,7 +184,7 @@ files = ["polars_stats", "tests"]
 # stubs, so `disallow_any_unimported` reports every oracle as returning `Any`. pyright and pyrefly
 # already scope themselves to the same two packages below; this keeps mypy consistent with them.
 # marimo cells are untyped `def _(...)` functions; CI runs the notebooks as scripts instead.
-exclude = ["^tools/", "^notebooks/"]
+exclude = ["^tools/", "^docs/notebooks/"]
 
 [tool.pyright]
 pythonPlatform = "All"
@@ -200,7 +200,7 @@ enableExperimentalFeatures = true
 typeCheckingMode = "strict"
 include = ["polars_stats", "tests"]
 # marimo cells are untyped; `ignore` also silences the editor, which checks open files whatever `include` says.
-ignore = ["notebooks"]
+ignore = ["docs/notebooks"]
 
 [tool.pyrefly]
 project-includes = ["polars_stats", "tests"]

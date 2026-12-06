@@ -41,9 +41,11 @@ nav = [
 ]
 
 # A talk folder holds a Slidev deck's source; only its build, `dist/` (see `make talks`), is published.
+# The marimo notebooks are run from the repository, not served as pages.
 exclude_docs = """
 talks/*/*
 !talks/*/dist/
+notebooks/
 """
 
 #extra_css = ["stylesheets/extra.css"]
