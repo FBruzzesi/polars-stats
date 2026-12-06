@@ -400,11 +400,11 @@ def test_two_degree_chisquared_log_sf_is_the_exact_exponential_tail() -> None:
 # Across the gamma's Stirling (`shape = 10`) and Temme (`shape = 100`) switches.
 _INVERSE_GAMMA_SHAPES = [0.3, 1.0, 2.5, 20.0, 250.0]
 _INVERSE_GAMMA_SCALE = 3.0
-_INVERSE_GAMMA_TAIL_OF: dict[Method, Method] = {"cdf": "sf", "log_cdf": "log_sf", "sf": "cdf", "log_sf": "log_cdf"}
+_SWAPPED_GAMMA_TAIL: dict[Method, Method] = {"cdf": "sf", "log_cdf": "log_sf", "sf": "cdf", "log_sf": "log_cdf"}
 
 
 @pytest.mark.parametrize("shape", _INVERSE_GAMMA_SHAPES, ids=lambda shape: f"shape={shape}")
-@pytest.mark.parametrize("method", list(_INVERSE_GAMMA_TAIL_OF))
+@pytest.mark.parametrize("method", list(_SWAPPED_GAMMA_TAIL))
 def test_inverse_gamma_tails_are_the_gamma_tails_at_scale_over_x(shape: float, method: Method) -> None:
     """Bit for bit: both run `IncompleteGamma::tails` at the same `t`, formed here in Python so no polars kernel
     rounds it differently.
@@ -413,7 +413,7 @@ def test_inverse_gamma_tails_are_the_gamma_tails_at_scale_over_x(shape: float, m
     frame = pl.DataFrame({"x": xs, "t": [_INVERSE_GAMMA_SCALE / x for x in xs]})
     got = frame.select(
         inverse=getattr(InverseGamma(shape=shape, scale=_INVERSE_GAMMA_SCALE), method)(pl.col("x")),
-        gamma=getattr(Gamma(shape=shape, rate=1.0), _INVERSE_GAMMA_TAIL_OF[method])(pl.col("t")),
+        gamma=getattr(Gamma(shape=shape, rate=1.0), _SWAPPED_GAMMA_TAIL[method])(pl.col("t")),
     )
     assert_series_equal(got["inverse"], got["gamma"], rel_tol=0.0, abs_tol=0.0, check_names=False)
 

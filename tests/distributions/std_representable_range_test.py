@@ -72,7 +72,7 @@ def test_pareto_std_is_the_spread_times_the_root_shape_ratio(spread: float) -> N
 
 
 @pytest.mark.parametrize("spread", _EXTREME_SCALES, ids=lambda s: f"spread={s:.0e}")
-def test_inverse_gamma_std_is_the_scale_over_a_root(spread: float) -> None:
+def test_inverse_gamma_std_is_half_the_scale_at_shape_three(spread: float) -> None:
     """`InverseGamma(3, scale).std()` is `scale / 2`, finite wherever `scale / (shape - 1)` is."""
     got = pl.DataFrame({"z": [0.0]}).select(r=InverseGamma(shape=3.0, scale=2.0 * spread).std())["r"].item()
     assert got == pytest.approx(spread, rel=1e-15, abs=0.0)
