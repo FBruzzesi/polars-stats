@@ -550,20 +550,26 @@ def _(mo, sf_underflow_z):
 
 
 @app.cell(hide_code=True)
-def _(drift_sensor, mo):
+def _(drift_sensor, mo, n_days, spike_day, spike_sensor):
+    _spike_day = int(spike_day.value["amount"])
+    _spike = (
+        f", and **{spike_sensor.value['choice']}** jump out on day {_spike_day}" if _spike_day <= n_days.value else ""
+    )
     mo.md(f"""
     ## 4. Where should each sensor's alert threshold be?
 
     The quantile functions go the other way, from a probability back to a reading. `ppf(q)`, the inverse of `cdf`,
     returns the reading a sensor stays below with probability `q`, so `ppf(0.025)` and `ppf(0.975)` bound a 95% band.
-    `isf(q)`, the inverse of `sf`, gives an upper threshold directly: `isf(alpha / 2)` is the dashed line, the reading
-    above which section 2 flags. Pick **{drift_sensor.value}**, the drifting sensor, to watch it walk out of its band.
+    `isf(q)`, the inverse of `sf`, returns the reading a sensor stays above with probability `q`.
+
+    Section 2 flags a reading when its p-value is below `alpha`, which happens exactly when the reading falls below
+    `ppf(alpha / 2)` or above `isf(alpha / 2)`: those are the two dashed lines, each sensor's alert thresholds. Watch
+    **{drift_sensor.value}**, the drifting sensor, walk out of its band{_spike}.
     """)
 
 
 @app.cell(hide_code=True)
-def _(mo, sensor_names):
-    focus_sensor = mo.ui.radio(sensor_names, value="lab", inline=True, label="sensor")
+def _(mo):
     band_quantiles = mo.ui.range_slider(
         steps=[
             0.001,
@@ -586,8 +592,86 @@ def _(mo, sensor_names):
         label="band quantiles",
         show_value=True,
     )
-    mo.vstack([focus_sensor, band_quantiles])
-    return band_quantiles, focus_sensor
+    band_quantiles
+    return (band_quantiles,)
+
+
+@app.cell
+def _(alpha, alt, band_quantiles, mo, n_days, pl, readings, sensor_normal):
+    _low, _high = band_quantiles.value
+    _band = (
+        readings.lazy()
+        .select(
+            "sensor",
+            "day",
+            "reading",
+            lower=sensor_normal.ppf(_low),
+            upper=sensor_normal.ppf(_high),
+            alert_low=sensor_normal.ppf(alpha.value / 2),
+            alert_high=sensor_normal.isf(alpha.value / 2),
+        )
+        .with_columns(outside=~pl.col("reading").is_between("lower", "upper"))
+        .with_columns(
+            panel=pl.format(
+                "{}: outside on {} of {} days",
+                "sensor",
+                pl.col("outside").sum().over("sensor"),
+                pl.len().over("sensor"),
+            ),
+        )
+        .collect()
+    )
+    _base = alt.Chart().encode(x=alt.X("day:Q", title=None))
+    _alert = alt.Chart().mark_rule(strokeDash=[4, 4], color="firebrick")
+    mo.vstack(
+        [
+            mo.md(
+                f"Shaded: from `ppf({_low:g})` to `ppf({_high:g})`, the central {_high - _low:.1%} band. A healthy "
+                f"sensor spends about {(1 - _high + _low) * n_days.value:.1f} of its {n_days.value} days outside it by "
+                f"chance. Dashed: `ppf({alpha.value / 2:g})` and `isf({alpha.value / 2:g})`, at `alpha = "
+                f"{alpha.value:g}`. Red points fall outside the band."
+            ),
+            alt.layer(
+                _base.mark_area(opacity=0.2).encode(
+                    y=alt.Y("lower:Q", title="reading", scale=alt.Scale(zero=False)),
+                    y2="upper:Q",
+                ),
+                _alert.encode(y="mean(alert_low):Q"),
+                _alert.encode(y="mean(alert_high):Q"),
+                _base.mark_line(color="gray").encode(y="reading:Q"),
+                _base.mark_point(filled=True, color="firebrick", size=20).encode(
+                    y="reading:Q",
+                    opacity=alt.condition("datum.outside", alt.value(1.0), alt.value(0.0)),
+                    tooltip=["day", "reading"],
+                ),
+                data=_band,
+            )
+            .properties(width=170, height=110)
+            .facet(facet=alt.Facet("panel:N", title=None), columns=4)
+            .resolve_scale(y="independent"),
+        ]
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo, sensor_names):
+    focus_sensor = mo.ui.radio(sensor_names, value="server-room", inline=True, label="sensor")
+    alarm_count = mo.ui.slider(start=0, stop=15, value=3, label="k", show_value=True)
+    mo.vstack(
+        [
+            mo.md(r"""
+    ## 5. Counting events
+
+    Alarm counts are whole numbers, so they follow a discrete distribution: each sensor's daily alarms are
+    `Poisson(rate="alarm_rate")`, and `pmf(k)` is the probability of exactly `k`. Discrete distributions hide one trap:
+    `sf(k)` is P(X > k), strictly greater, so "at least `k`" is `sf(k - 1)`. Pick a sensor, move `k` and compare the
+    two.
+    """),
+            focus_sensor,
+            alarm_count,
+        ]
+    )
+    return alarm_count, focus_sensor
 
 
 @app.cell(hide_code=True)
@@ -602,62 +686,6 @@ def _(fleet, focus_sensor, mo, pl):
     )
     focus_row = _focus_rows.row(0, named=True)
     return (focus_row,)
-
-
-@app.cell
-def _(alpha, alt, band_quantiles, focus_row, mo, pl, readings, sensor_normal):
-    _low, _high = band_quantiles.value
-    _band = (
-        readings.lazy()
-        .filter(pl.col("sensor") == focus_row["sensor"])
-        .select(
-            "day",
-            "reading",
-            lower=sensor_normal.ppf(_low),
-            upper=sensor_normal.ppf(_high),
-            threshold=sensor_normal.isf(alpha.value / 2),
-        )
-        .collect()
-    )
-    _days_outside = _band.select(
-        ((pl.col("reading") < pl.col("lower")) | (pl.col("reading") > pl.col("upper"))).sum()
-    ).item()
-    _base = alt.Chart(_band).encode(x=alt.X("day:Q", title="day"))
-    mo.vstack(
-        [
-            mo.md(
-                f"**{focus_row['sensor']}**: {_days_outside} of {_band.height} days outside the "
-                f"{_high - _low:.1%} band, where {(1 - _high + _low) * _band.height:.1f} are expected by chance."
-            ),
-            (
-                _base.mark_area(opacity=0.2).encode(
-                    y=alt.Y("lower:Q", title="reading", scale=alt.Scale(zero=False)),
-                    y2="upper:Q",
-                )
-                + alt.Chart(_band).mark_rule(strokeDash=[4, 4], color="firebrick").encode(y="mean(threshold):Q")
-                + _base.mark_line(point=True).encode(y="reading:Q", tooltip=["day", "reading"])
-            ).properties(width="container", height=240),
-        ]
-    )
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    alarm_count = mo.ui.slider(start=0, stop=15, value=3, label="k", show_value=True)
-    mo.vstack(
-        [
-            mo.md(r"""
-    ## 5. Counting events
-
-    Alarm counts are whole numbers, so they follow a discrete distribution: each sensor's daily alarms are
-    `Poisson(rate="alarm_rate")`, and `pmf(k)` is the probability of exactly `k`. Discrete distributions hide one trap:
-    `sf(k)` is P(X > k), strictly greater, so "at least `k`" is `sf(k - 1)`. Move `k` and compare the two for the
-    sensor picked in section 4.
-    """),
-            alarm_count,
-        ]
-    )
-    return (alarm_count,)
 
 
 @app.cell
@@ -902,7 +930,7 @@ def _(mo, wiggly):
     mo.vstack(
         [
             mo.md(
-                "Press play to draw more and more readings for the sensor picked in section 4: the histogram settles "
+                "Press play to draw more and more readings for the sensor picked in section 5: the histogram settles "
                 "onto its density curve."
             ),
             n_draws,
