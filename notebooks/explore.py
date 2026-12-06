@@ -2,6 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = [
 #     "altair",
+#     "great-tables",
 #     "marimo",
 #     "polars",
 #     "polars-stats",
@@ -22,6 +23,7 @@ def _():
     import timeit
 
     import altair as alt
+    import great_tables as gt
     import marimo as mo
     import polars as pl
     import wigglystuff as wiggly
@@ -29,7 +31,7 @@ def _():
 
     import polars_stats as ps
 
-    return alt, math, mo, pl, ps, stats, timeit, wiggly
+    return alt, gt, math, mo, pl, ps, stats, timeit, wiggly
 
 
 @app.cell(hide_code=True)
@@ -1045,7 +1047,8 @@ def _(mo):
     ## 10. Is it fast?
 
     Your machine, your numbers: `cdf` and `sample` with column parameters, `polars-stats` against scipy's frozen
-    distributions, best of five runs. Try a small frame too. The full grid and its caveats are on the
+    distributions, best of five runs. The speedup is scipy's time over polars-stats': blue where polars-stats is
+    faster, orange where scipy is, white at parity. Try a small frame too. The full grid and its caveats are on the
     [Performance](https://fbruzzesi.github.io/polars-stats/performance/) page.
     """),
             mo.hstack([bench_rows, run_benchmark], justify="start", gap=2),
@@ -1055,7 +1058,7 @@ def _(mo):
 
 
 @app.cell
-def _(bench_rows, mo, pl, ps, run_benchmark, stats, timeit):
+def _(bench_rows, gt, mo, pl, ps, run_benchmark, stats, timeit):
     mo.stop(
         not run_benchmark.value,
         mo.md("_Press the button to time it on this machine._"),
@@ -1092,12 +1095,22 @@ def _(bench_rows, mo, pl, ps, run_benchmark, stats, timeit):
             }
             for method, (ours, theirs) in _cases.items()
         ]
-    ).with_columns(speedup=pl.col("scipy_ms") / pl.col("polars_stats_ms"))
-    mo.vstack(
-        [
-            mo.md(f"{bench_rows.value:,} rows, Polars thread pool of **{pl.thread_pool_size()}** threads."),
-            _timings,
-        ]
+    ).with_columns(log_speedup=(pl.col("scipy_ms") / pl.col("polars_stats_ms")).log10())
+    _reach = max(2.0, _timings["log_speedup"].abs().max())
+    (
+        gt.GT(_timings, rowname_col="method")
+        .tab_header(
+            title=f"polars-stats vs scipy, {bench_rows.value:,} rows",
+            subtitle=f"best of five runs, Polars thread pool of {pl.thread_pool_size()} threads",
+        )
+        .cols_label(polars_stats_ms="polars-stats (ms)", scipy_ms="scipy (ms)", log_speedup="speedup")
+        .fmt_number(columns=["polars_stats_ms", "scipy_ms"], decimals=2)
+        .fmt(lambda log_speedup: f"{10**log_speedup:.2g}x", columns="log_speedup")
+        .data_color(
+            columns="log_speedup",
+            palette=["#c2410c", "#fdba74", "#ffffff", "#93c5fd", "#1d4ed8"],
+            domain=[-_reach, _reach],
+        )
     )
 
 
