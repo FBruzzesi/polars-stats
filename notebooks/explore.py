@@ -748,6 +748,21 @@ def _(mo, wiggly):
             height=240,
         )
     )
+    labelled_pad = mo.hstack(
+        [
+            mo.Html('<div style="writing-mode: vertical-rl; transform: rotate(180deg)">passes, 0 to 120 &rarr;</div>'),
+            mo.vstack(
+                [
+                    self_test_pad,
+                    mo.Html('<div style="width: 240px; text-align: center">failures, 0 to 30 &rarr;</div>'),
+                ],
+                gap=0.25,
+            ),
+        ],
+        justify="start",
+        align="center",
+        gap=0.5,
+    )
     mo.md(r"""
     ## 6. How sure are we about a failure rate?
 
@@ -756,11 +771,11 @@ def _(mo, wiggly):
     `mean()` is the best single guess, and `ppf(0.05)` and `ppf(0.95)` bound a 90% interval. Drag the dot, right for
     more failures and up for more passes, and watch the interval narrow as tests add up.
     """)
-    return (self_test_pad,)
+    return labelled_pad, self_test_pad
 
 
 @app.cell
-def _(alt, mo, pl, ps, self_test_pad):
+def _(alt, labelled_pad, mo, pl, ps, self_test_pad):
     _failures, _passes = (
         round(self_test_pad.value["x"]),
         round(self_test_pad.value["y"]),
@@ -787,15 +802,15 @@ def _(alt, mo, pl, ps, self_test_pad):
         f"**{_failures}** failures, **{_passes}** passes: mean {_summary['mean']:.3f}, 90% interval "
         f"[{_summary['lower']:.3f}, {_summary['upper']:.3f}]."
     )
-    mo.hstack([self_test_pad, mo.vstack([_text, _chart])], justify="start", gap=2)
+    mo.hstack([labelled_pad, mo.vstack([_text, _chart])], justify="start", gap=2)
 
 
 @app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    The same posterior for every sensor at once, from the simulated self-tests. A Polars `group_by` counts `failures`
-    and `passes`, and the counts go straight into `ps.Beta` as columns. Sorting by the lower bound puts first the
-    sensors we are surest are failing; `fail_rate` is the true rate you set in the fleet table.
+def _(mo, n_days):
+    mo.md(f"""
+    The same posterior for every sensor at once, from its {n_days.value} simulated self-tests. A Polars `group_by`
+    counts `failures` and `passes`, and the counts go straight into `ps.Beta` as columns. Sorting by the lower bound
+    puts first the sensors we are surest are failing; `fail_rate` is the true rate you set in the fleet table.
     """)
 
 
