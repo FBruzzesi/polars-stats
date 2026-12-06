@@ -549,12 +549,14 @@ def _(alt, math, pl, standard_normal, z_distance):
 
 @app.cell(hide_code=True)
 def _(mo, sf_underflow_z):
-    mo.md(f"""
+    # molab's preview shows a cell that is only `mo.md(f"...")` as source text, with its placeholders unfilled.
+    _text = f"""
     The chart draws the same curve in two ways. `log10(sf)` stops at {sf_underflow_z:.2f} standard deviations, where
     `sf` first returns `0.0`. `log_sf` continues. **Use the `log_*` methods for all values that you rank, sum or
     multiply.** See
     [Numerical accuracy](https://fbruzzesi.github.io/polars-stats/explanation/accuracy/).
-    """)
+    """
+    mo.md(_text)
 
 
 @app.cell(hide_code=True)
@@ -817,12 +819,14 @@ def _(alt, labelled_pad, mo, pl, ps, self_test_pad):
 
 @app.cell(hide_code=True)
 def _(mo, n_days):
-    mo.md(f"""
+    # molab's preview shows a cell that is only `mo.md(f"...")` as source text, with its placeholders unfilled.
+    _text = f"""
     Below is the same posterior for all sensors at once, from the {n_days.value} simulated self-tests of each sensor.
     A Polars `group_by` counts `failures` and `passes`. The counts go directly into `ps.Beta` as columns. The table is
     sorted by the lower bound, so the sensors that most surely have a high failure rate come first. `fail_rate` is
     the true rate that you set in the fleet table.
-    """)
+    """
+    mo.md(_text)
 
 
 @app.cell
