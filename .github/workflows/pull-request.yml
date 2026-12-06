@@ -193,6 +193,15 @@ jobs:
           uv run --no-sync python docs/notebooks/explore.py
         env:
           POLARS_ENGINE_AFFINITY: ${{ matrix.engine }}
+      - name: Check the notebook's session snapshot is fresh
+        if: matrix.python-version == env.DEFAULT_PYTHON_VERSION
+        # marimo skips a snapshot whose cell-code and header hashes match the notebook, and rewrites a stale one.
+        run: |
+          uv run --no-sync marimo export session --no-sandbox docs/notebooks/explore.py
+          if [ -n "$(git status --porcelain -- docs/notebooks/__marimo__)" ]; then
+            echo "::error::The notebook's session snapshot is stale: run 'make notebook-snapshot' and commit it."
+            exit 1
+          fi
 
   # polars 1.15.0 predates `POLARS_ENGINE_AFFINITY`, `collect(engine=...)` defaults to `cpu`
   # and nothing reads the variable
