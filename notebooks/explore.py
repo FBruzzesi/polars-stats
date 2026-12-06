@@ -457,13 +457,14 @@ def _(heatmap, mo):
 
 @app.cell(hide_code=True)
 def _(mo, wiggly):
-    z_distance = mo.ui.anywidget(wiggly.TangleSlider(amount=30, min_value=0, max_value=60, step=0.5, digits=1))
+    z_distance = mo.ui.anywidget(wiggly.TangleSlider(amount=34, min_value=0, max_value=60, step=0.5, digits=1))
     mo.md(f"""
     ## 3. When the probability underflows
 
-    Take three readings {z_distance} standard deviations above their baseline, then 5 and 10 more (drag the number).
-    Far enough out, `sf` drops below the smallest positive double (about `5e-324`) and rounds to `0.0`, so ranking the
-    readings by it ties them. `log_sf` computes the logarithm directly and keeps them apart.
+    Take three readings {z_distance} standard deviations above their baseline, then 5 and 10 more (drag the number),
+    and rank them from the most extreme (rank 1, the smallest tail probability). Far enough out, `sf` drops below the
+    smallest positive double (about `5e-324`) and rounds to `0.0`: two readings that both round to `0.0` tie. `log_sf`
+    computes the logarithm directly and keeps them apart.
     """)
     return (z_distance,)
 
@@ -472,7 +473,7 @@ def _(mo, wiggly):
 def _(mo, pl, ps, z_distance):
     _z = z_distance.value["amount"]
     standard_normal = ps.Normal(mu=0.0, sigma=1.0)
-    _ranked = (
+    ranked = (
         pl.LazyFrame({"z": [_z, _z + 5.0, _z + 10.0]})
         .with_columns(sf=standard_normal.sf("z"), log_sf=standard_normal.log_sf("z"))
         .with_columns(
@@ -482,11 +483,36 @@ def _(mo, pl, ps, z_distance):
         .collect()
     )
     mo.ui.table(
-        _ranked,
+        ranked,
         format_mapping={"sf": "{:.3e}", "log_sf": "{:.1f}"},
         selection=None,
     )
-    return (standard_normal,)
+    return ranked, standard_normal
+
+
+@app.cell(hide_code=True)
+def _(mo, pl, ranked, standard_normal):
+    sf_underflow_z = (
+        pl.LazyFrame({"z": pl.linear_space(30.0, 40.0, 10_001, eager=True)})
+        .filter(standard_normal.sf("z") == 0.0)
+        .select(pl.col("z").min())
+        .collect()
+        .item()
+    )
+    _zeros = int((ranked["sf"] == 0.0).sum())
+    _ties = {
+        0: "No reading reaches that far yet, so both rankings agree.",
+        1: "Only the farthest reading rounds to `0.0`, which still ranks it first, so both rankings agree.",
+    }
+    mo.md(
+        _ties.get(
+            _zeros,
+            f"**{_zeros}** readings round to `0.0`, so `rank_by_sf` ties them at rank 1 while `rank_by_log_sf` still "
+            "orders them.",
+        )
+        + f" `sf` returns `0.0` from about {sf_underflow_z:.2f} standard deviations."
+    )
+    return (sf_underflow_z,)
 
 
 @app.cell
@@ -515,16 +541,9 @@ def _(alt, math, pl, standard_normal, z_distance):
 
 
 @app.cell(hide_code=True)
-def _(mo, pl, standard_normal):
-    _first_zero = (
-        pl.LazyFrame({"z": pl.linear_space(30.0, 40.0, 10_001, eager=True)})
-        .filter(standard_normal.sf("z") == 0.0)
-        .select(pl.col("z").min())
-        .collect()
-        .item()
-    )
+def _(mo, sf_underflow_z):
     mo.md(f"""
-    The chart draws the same curve both ways. `log10(sf)` stops at {_first_zero:.2f} standard deviations, where `sf`
+    The chart draws the same curve both ways. `log10(sf)` stops at {sf_underflow_z:.2f} standard deviations, where `sf`
     first returns `0.0`; `log_sf` carries on. **Use the `log_*` methods for anything you rank, sum or multiply.** See
     [Numerical accuracy](https://fbruzzesi.github.io/polars-stats/explanation/accuracy/).
     """)
