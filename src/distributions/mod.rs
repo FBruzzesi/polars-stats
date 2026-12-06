@@ -27,6 +27,7 @@ pub mod exponential;
 pub mod gamma;
 pub mod geometric;
 pub mod gumbel;
+pub mod inverse_gamma;
 pub mod laplace;
 pub mod lognormal;
 pub mod negative_binomial;

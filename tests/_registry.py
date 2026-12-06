@@ -28,6 +28,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     LogNormal,
     NegativeBinomial,
@@ -796,6 +797,32 @@ _CHISQUARED = DistSpec(
     integration_bounds=lambda p: (0.0, p[0] + 7.0 * sqrt(2.0 * p[0])),
 )
 
+_INVERSE_GAMMA = DistSpec(
+    name="inversegamma",
+    cls=InverseGamma,
+    continuous=True,
+    parameters=(Param("shape", "shape"), Param("scale", "scale")),
+    # `shape` starts at 3, where every moment the suite reads is finite; the divergent ones below it are the
+    # parity and moments suites'.
+    param_strategy=st.tuples(_finite(3.0, 30.0), _finite(0.1, 10.0)),
+    example=(4.0, 3.0),
+    # From the zero region below `0` out to ten standard deviations above the mean.
+    eval_range=lambda p: (-0.5 * p[1] / p[0], p[1] / (p[0] - 1.0) * (1.0 + 10.0 / sqrt(p[0] - 2.0))),
+    bounds=(0.0, inf),
+    on_support_point=1.0,
+    sample_dtype=pl.Float64(),
+    invalid=(
+        InvalidCase("shape=0", (0.0, 3.0), "shape must be"),
+        InvalidCase("shape=-1", (-1.0, 3.0), "shape must be"),
+        InvalidCase("scale=0", (4.0, 0.0), "scale must be"),
+        InvalidCase("scale=-1", (4.0, -1.0), "scale must be"),
+    ),
+    # Out to 45 standard deviations above the mean, which by Cantelli's inequality leaves under `1 / 2000` of the
+    # mass, half the tolerance, however heavy the tail.
+    integration_bounds=lambda p: (0.0, p[1] / (p[0] - 1.0) * (1.0 + 45.0 / sqrt(p[0] - 2.0))),
+)
+
+
 _BETA = DistSpec(
     name="beta",
     cls=Beta,
@@ -903,6 +930,7 @@ ALL_SPECS = [
     _WEIBULL,
     _GAMMA,
     _CHISQUARED,
+    _INVERSE_GAMMA,
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}
@@ -921,6 +949,7 @@ ULP_TOLERANT_MOMENTS: dict[DistributionName, frozenset[Moment]] = {
     "gamma": frozenset({"variance", "std"}),
     "negativebinomial": frozenset({"std"}),
     "triangular": frozenset({"std"}),
+    "inversegamma": frozenset({"std"}),
 }
 """The `(spec, moment)` pairs that compare to `ULP_REL_TOL` instead of bit-exactly.
 
@@ -939,6 +968,7 @@ random `p`); only the `pl.repeat` spelling moves the last bit.
 `negativebinomial`'s `std` is `sqrt(r (1 - p)) / p`, which `variance().sqrt()` rounds differently in the last bit;
 the direct form is kept because squaring `p` overflows first, as `geometric`'s. `triangular`'s is the same trade on
 `width sqrt(1 - below above / width**2) / sqrt(18)`, whose `variance` squares the spans either side of the mode.
+`inversegamma`'s is `scale / (shape - 1) / sqrt(shape - 2)` against a `variance` that squares `scale / (shape - 1)`.
 """
 
 

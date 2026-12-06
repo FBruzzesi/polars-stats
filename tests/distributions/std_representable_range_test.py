@@ -23,6 +23,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     LogNormal,
     NegativeBinomial,
@@ -68,6 +69,13 @@ def test_pareto_std_is_the_spread_times_the_root_shape_ratio(spread: float) -> N
     """`Pareto(scale, 3).std()` is `scale / 2 * sqrt(3)`, finite wherever `scale / (shape - 1)` is."""
     got = pl.DataFrame({"z": [0.0]}).select(r=Pareto(scale=2.0 * spread, shape=3.0).std())["r"].item()
     assert got == pytest.approx(spread * math.sqrt(3.0), rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("spread", _EXTREME_SCALES, ids=lambda s: f"spread={s:.0e}")
+def test_inverse_gamma_std_is_the_scale_over_a_root(spread: float) -> None:
+    """`InverseGamma(3, scale).std()` is `scale / 2`, finite wherever `scale / (shape - 1)` is."""
+    got = pl.DataFrame({"z": [0.0]}).select(r=InverseGamma(shape=3.0, scale=2.0 * spread).std())["r"].item()
+    assert got == pytest.approx(spread, rel=1e-15, abs=0.0)
 
 
 @pytest.mark.parametrize("rate", _EXTREME_SCALES, ids=lambda r: f"rate={r:.0e}")
@@ -184,8 +192,9 @@ def test_lognormal_std_outlives_its_variance(sigma: float) -> None:
         (Pareto(scale=2.0, shape=3.0), math.sqrt(3.0)),
         (NegativeBinomial(r=4.0, p=0.25), 2.0 * math.sqrt(0.75) / 0.25),
         (Triangular(min=-1.0, mode=0.0, max=3.0), math.sqrt(13.0 / 18.0)),
+        (InverseGamma(shape=4.0, scale=3.0), 1.0 / math.sqrt(2.0)),
     ],
-    ids=["normal", "exponential", "uniform", "geometric", "pareto", "negativebinomial", "triangular"],
+    ids=["normal", "exponential", "uniform", "geometric", "pareto", "negativebinomial", "triangular", "inversegamma"],
 )
 def test_std_squared_still_agrees_with_variance_in_the_ordinary_range(
     dist: _UnivariateDistribution, expected: float

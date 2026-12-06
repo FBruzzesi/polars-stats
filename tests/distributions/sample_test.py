@@ -24,6 +24,7 @@ from polars_stats import (
     DiscreteUniform,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     NegativeBinomial,
     Poisson,
@@ -515,3 +516,40 @@ def test_a_triangular_draw_keeps_its_mean_variance_and_skewness() -> None:
     assert isinstance(third_moment, float)
     allowance = _CLT_SIGMAS * math.sqrt((_TRIANGULAR_SIXTH_MOMENT - _TRIANGULAR_SKEWNESS**2) / _TRIANGULAR_ROWS)
     assert abs(third_moment - _TRIANGULAR_SKEWNESS) <= allowance
+
+
+_INVERSE_GAMMA_ROWS = 200_000
+
+
+def test_an_inverse_gamma_draw_is_the_reciprocal_of_a_gamma_draw() -> None:
+    """At `shape = 2` the reciprocal of the draw keeps `Gamma(shape, rate = scale)`'s mean `shape / scale`, variance
+    `shape / scale**2` and skewness `2 / sqrt(shape)`, where the draw's own variance diverges.
+
+    A symmetric draw of the same mean and variance has skewness `0`, so the third moment is what pins the gamma stage.
+    On the standardised gamma `E z**4 = 3 + 6 / shape = 6` and `E z**6 = 120 / shape**2 + 130 / shape + 15 = 110`, from
+    the cumulants `kappa_n = (n - 1)! / shape ** (n / 2 - 1)`.
+    """
+    shape, scale = 2.0, 0.5
+    mu, sd, skewness = shape / scale, math.sqrt(shape) / scale, 2.0 / math.sqrt(shape)
+    drawn = 1.0 / _frame(_INVERSE_GAMMA_ROWS).select(z=InverseGamma(shape=shape, scale=scale).sample(seed=_SEED))["z"]
+    mean, variance = drawn.mean(), drawn.var()
+    assert isinstance(mean, float)
+    assert isinstance(variance, float)
+    assert abs(mean - mu) <= _CLT_SIGMAS * sd / math.sqrt(_INVERSE_GAMMA_ROWS)
+    assert variance == pytest.approx(sd**2, rel=_CLT_SIGMAS * math.sqrt(5.0 / _INVERSE_GAMMA_ROWS))
+    third_moment = (((drawn - mu) / sd) ** 3).mean()
+    assert isinstance(third_moment, float)
+    assert abs(third_moment - skewness) <= _CLT_SIGMAS * math.sqrt((110.0 - skewness**2) / _INVERSE_GAMMA_ROWS)
+
+
+def test_an_inverse_gamma_draw_is_infinite_where_the_gamma_draw_underflows() -> None:
+    """At `shape = 1e-3` the gamma draw falls below `1 / f64::MAX` with probability `sf(f64::MAX) = 0.492`, and the
+    share of `+inf` draws matches it, with none NaN.
+    """
+    dist = InverseGamma(shape=1e-3, scale=1.0)
+    drawn = _frame(_INVERSE_GAMMA_ROWS).select(z=dist.sample(seed=_SEED))["z"]
+    share = 0.49203456086562492
+    infinite = drawn.is_infinite().mean()
+    assert isinstance(infinite, float)
+    assert drawn.is_nan().sum() == 0
+    assert abs(infinite - share) <= _CLT_SIGMAS * math.sqrt(share * (1 - share) / _INVERSE_GAMMA_ROWS)

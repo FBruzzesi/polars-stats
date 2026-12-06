@@ -536,7 +536,7 @@ impl IncompleteGamma {
     /// catches rounding. The bracket's ends are bounds that hold for every shape: `P <= t^a /
     /// Gamma(a + 1)` below, the median below the mean `a` for `P`, and Chernoff's
     /// `Q <= 2^a e^(-t / 2)` above.
-    fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
+    pub(super) fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
         let a = self.a;
         let (lo, hi, seed) = match tail {
             Tail::Lower => {
@@ -833,7 +833,7 @@ fn gamma_rate(inputs: &[Series]) -> PolarsResult<Series> {
 /// From this shape the entropy is its asymptotic series: statrs' `shape + ln_gamma(shape) +
 /// (1 - shape) digamma(shape)` cancels terms of order `shape ln shape` down to `ln(shape) / 2`, and
 /// is `2.3e-8` relative off at `shape = 1e8`. The truncated series holds `3e-16` relative here.
-const ENTROPY_SERIES_FROM: f64 = 30.0;
+pub(super) const ENTROPY_SERIES_FROM: f64 = 30.0;
 
 /// The coefficients `c_j` of `a^-j`, `j = 1..=8`, in `a + ln Gamma(a) + (1 - a) psi(a) - ln(2 pi e a) / 2`:
 /// `B_2k / (2k - 1)` and `-B_2k / (2k)` from the Stirling series of the two terms, the first less `1/2`.

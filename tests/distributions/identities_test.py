@@ -28,6 +28,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     NegativeBinomial,
     Normal,
@@ -388,6 +389,66 @@ def test_two_degree_chisquared_log_sf_is_the_exact_exponential_tail() -> None:
     xs = [1e-300, 1e-8, 0.5, 3.0, 80.0, 1500.0, 1e5, 1e300]
     got = pl.DataFrame({"x": xs}).select(r=ChiSquared(dof=2.0).log_sf(pl.col("x")))["r"]
     assert_series_equal(got, pl.Series("r", [-x / 2.0 for x in xs]), rel_tol=1e-13, abs_tol=0.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# InverseGamma(shape, scale) is `scale / Y` for `Y ~ Gamma(shape, 1)`: its tails are the gamma's at `t = scale / x`
+# with the two swapped, its inverses are `scale` over the gamma's opposite inverse, and at `shape = 1` its cdf is
+# `exp(-scale / x)`.
+# --------------------------------------------------------------------------------------------------
+
+# Across the gamma's Stirling (`shape = 10`) and Temme (`shape = 100`) switches.
+_INVERSE_GAMMA_SHAPES = [0.3, 1.0, 2.5, 20.0, 250.0]
+_INVERSE_GAMMA_SCALE = 3.0
+_INVERSE_GAMMA_TAIL_OF: dict[Method, Method] = {"cdf": "sf", "log_cdf": "log_sf", "sf": "cdf", "log_sf": "log_cdf"}
+
+
+@pytest.mark.parametrize("shape", _INVERSE_GAMMA_SHAPES, ids=lambda shape: f"shape={shape}")
+@pytest.mark.parametrize("method", list(_INVERSE_GAMMA_TAIL_OF))
+def test_inverse_gamma_tails_are_the_gamma_tails_at_scale_over_x(shape: float, method: Method) -> None:
+    """Bit for bit: both run `IncompleteGamma::tails` at the same `t`, formed here in Python so no polars kernel
+    rounds it differently.
+    """
+    xs = [1e-3, 0.05, 0.5, _INVERSE_GAMMA_SCALE / shape, 7.0, 1e3, 1e250]
+    frame = pl.DataFrame({"x": xs, "t": [_INVERSE_GAMMA_SCALE / x for x in xs]})
+    got = frame.select(
+        inverse=getattr(InverseGamma(shape=shape, scale=_INVERSE_GAMMA_SCALE), method)(pl.col("x")),
+        gamma=getattr(Gamma(shape=shape, rate=1.0), _INVERSE_GAMMA_TAIL_OF[method])(pl.col("t")),
+    )
+    assert_series_equal(got["inverse"], got["gamma"], rel_tol=0.0, abs_tol=0.0, check_names=False)
+
+
+@pytest.mark.parametrize("shape", _INVERSE_GAMMA_SHAPES, ids=lambda shape: f"shape={shape}")
+@pytest.mark.parametrize(("method", "gamma_method"), [("ppf", "isf"), ("isf", "ppf")])
+def test_inverse_gamma_inverses_are_scale_over_the_gamma_inverses(
+    shape: float, method: Method, gamma_method: Method
+) -> None:
+    """To a few ulps: `scale exp(-u / 2) exp(-u / 2)` against `scale / (exp(u / 2) exp(u / 2))` at the same `u`."""
+    frame = pl.DataFrame({"q": [0.0, 1e-300, 1e-6, 0.3, 0.5, 0.99, 1.0]})
+    got = frame.select(
+        inverse=getattr(InverseGamma(shape=shape, scale=_INVERSE_GAMMA_SCALE), method)(pl.col("q")),
+        gamma=_INVERSE_GAMMA_SCALE / getattr(Gamma(shape=shape, rate=1.0), gamma_method)(pl.col("q")),
+    )
+    assert_series_equal(got["inverse"], got["gamma"], rel_tol=1e-15, abs_tol=0.0, check_names=False)
+
+
+def test_unit_shape_inverse_gamma_tails_are_the_exact_exponential() -> None:
+    """`InverseGamma(1, scale)` has `cdf = exp(-scale / x)`, so `log_cdf` is `-scale / x` itself and `sf` is
+    `-expm1(-scale / x)`: exact oracles, out to where `cdf` has underflowed and `sf` is `3e-300`.
+
+    `1e-13`, not `1e-15`: the gamma's lower tail is `exp` of a log near `ln t = -690` at `x = 1e300`, whose rounding
+    is `3.5e-14` there, bit for bit what `Gamma(1, 1).log_sf` returns at the same `t`.
+    """
+    xs = [1e-3, 0.01, 0.5, 3.0, 80.0, 1e5, 1e300]
+    ts = [_INVERSE_GAMMA_SCALE / x for x in xs]
+    got = pl.DataFrame({"x": xs}).select(
+        cdf=InverseGamma(shape=1.0, scale=_INVERSE_GAMMA_SCALE).cdf(pl.col("x")),
+        log_cdf=InverseGamma(shape=1.0, scale=_INVERSE_GAMMA_SCALE).log_cdf(pl.col("x")),
+        sf=InverseGamma(shape=1.0, scale=_INVERSE_GAMMA_SCALE).sf(pl.col("x")),
+    )
+    assert_series_equal(got["cdf"], pl.Series("cdf", [math.exp(-t) for t in ts]), rel_tol=1e-13, abs_tol=0.0)
+    assert_series_equal(got["log_cdf"], pl.Series("log_cdf", [-t for t in ts]), rel_tol=1e-13, abs_tol=0.0)
+    assert_series_equal(got["sf"], pl.Series("sf", [-math.expm1(-t) for t in ts]), rel_tol=1e-13, abs_tol=0.0)
 
 
 # --------------------------------------------------------------------------------------------------
