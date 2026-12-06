@@ -123,42 +123,78 @@ def _(fleet_editor, mo, pl):
 @app.cell(hide_code=True)
 def _(mo, sensor_names, wiggly):
     drift_sensor = mo.ui.dropdown(sensor_names, value="lab", label="drifting sensor")
-    drift_curve = mo.ui.anywidget(
-        wiggly.CurveEditor(
-            points=[
-                {"x": 1.0, "y": 0.0},
-                {"x": 15.0, "y": 0.5},
-                {"x": 30.0, "y": 6.0},
-                {"x": 90.0, "y": 6.0},
-            ],
-            curve="monotone_x",
-            x_bounds=(1.0, 90.0),
-            y_bounds=(-8.0, 8.0),
-            show_axes=True,
-            width=600,
-            height=220,
-        )
-    )
+    drift_shape = mo.ui.radio(["step", "ramp", "fouling"], value="ramp", inline=True, label="shape")
+    drift_start = mo.ui.anywidget(wiggly.TangleSlider(amount=10, min_value=1, max_value=90, step=1, digits=0))
+    drift_size = mo.ui.anywidget(wiggly.TangleSlider(amount=6, min_value=1, max_value=12, step=0.5, digits=1))
     spike_size = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=0, max_value=80, step=1, digits=0))
     spike_day = mo.ui.anywidget(wiggly.TangleSlider(amount=12, min_value=1, max_value=90, step=1, digits=0))
     spike_sensor = mo.ui.anywidget(wiggly.TangleChoice(choices=sensor_names))
     mo.vstack(
         [
+            mo.md(r"""
+    ### Plant two anomalies
+
+    A healthy fleet gives the later sections nothing to find, so plant two faults.
+
+    The first is a **drift**: from a start day on, one sensor's readings move away from its baseline. The offset is
+    counted in standard deviations, so 6 means six times that sensor's `noise`. Pick one of three shapes:
+
+    * **step**: the full offset arrives on the start day and stays, as after a knock or a wrong recalibration.
+    * **ramp**: the offset grows by the same amount every day and reaches its full size on the last day, as a sensor
+      that ages steadily.
+    * **fouling**: the offset builds up over a week, drops back to zero when the sensor is cleaned, and starts again,
+      as a sensor whose surface collects dirt between weekly cleanings.
+    """),
+            mo.hstack([drift_sensor, drift_shape], justify="start", gap=2),
             mo.md(
-                "### Plant two anomalies\n\n"
-                "A healthy fleet gives the later sections nothing to find, so plant two faults. First a slow drift: "
-                "drag the knots to draw how far one sensor moves away from its baseline, in standard deviations, day "
-                "by day. Days after the last one are ignored."
-            ),
-            drift_sensor,
-            drift_curve,
-            mo.md(
-                f"Then a one-day spike of {spike_size} standard deviations on day {spike_day} at the {spike_sensor} "
-                "sensor (drag the numbers, click the name)."
+                f"The drift starts on day {drift_start} and reaches {drift_size} standard deviations. The second fault "
+                f"is a one-day **spike** of {spike_size} standard deviations on day {spike_day} at the {spike_sensor} "
+                "sensor. Drag the numbers, click the name."
             ),
         ]
     )
-    return drift_curve, drift_sensor, spike_day, spike_sensor, spike_size
+    return drift_sensor, drift_shape, drift_size, drift_start, spike_day, spike_sensor, spike_size
+
+
+@app.cell(hide_code=True)
+def _(alt, drift_sensor, drift_shape, drift_size, drift_start, mo, n_days, pl):
+    _start, _size, _last = int(drift_start.value["amount"]), drift_size.value["amount"], n_days.value
+    _cleaning_every = 7
+    _since_start = pl.col("day") - _start
+    _growth = {
+        "step": pl.lit(1.0),
+        "ramp": (_since_start / max(_last - _start, 1)).clip(upper_bound=1.0),
+        "fouling": (_since_start % _cleaning_every) / (_cleaning_every - 1),
+    }
+    drift = pl.when(_since_start >= 0).then(_size * _growth[drift_shape.value]).otherwise(0.0)
+
+    _shape_story = {
+        "step": f"jumps by {_size:g} standard deviations on day {_start} and stays there",
+        "ramp": f"starts drifting on day {_start} and reaches {_size:g} standard deviations on day {_last}",
+        "fouling": (
+            f"starts fouling on day {_start}, reaches {_size:g} standard deviations after {_cleaning_every - 1} days "
+            "and drops back to zero at each weekly cleaning"
+        ),
+    }
+    _story = (
+        f"**{drift_sensor.value}** {_shape_story[drift_shape.value]}."
+        if _start <= _last
+        else f"**{drift_sensor.value}** would start drifting on day {_start}, after the last day ({_last}): no drift."
+    )
+    _preview = pl.select(day=pl.int_range(1, _last + 1)).with_columns(drift=drift)
+    mo.vstack(
+        [
+            mo.md(_story),
+            alt.Chart(_preview)
+            .mark_line(interpolate="step-after" if drift_shape.value == "step" else "linear")
+            .encode(
+                x=alt.X("day:Q", scale=alt.Scale(domain=[1, _last])),
+                y=alt.Y("drift:Q", title="offset (standard deviations)"),
+            )
+            .properties(width="container", height=120),
+        ]
+    )
+    return (drift,)
 
 
 @app.cell(hide_code=True)
@@ -170,13 +206,13 @@ def _(mo):
     reading per row, and because the parameters are column names, each row draws from its own sensor's `Normal`.
 
     `Poisson` draws the daily alarm counts and `Bernoulli` the self-test results, the same way. Then plain Polars adds
-    the drift and the spike.
+    the two faults: `drift` is the offset you shaped above, as an expression of `day`.
     """)
 
 
 @app.cell
 def _(
-    drift_curve,
+    drift,
     drift_sensor,
     fleet,
     n_days,
@@ -188,21 +224,13 @@ def _(
     spike_size,
 ):
     _seed = int(readings_seed.value or 0)
-    _knots = drift_curve.value["samples"] or drift_curve.value["points"]
-    drift = (
-        pl.LazyFrame({"day": pl.int_range(1, n_days.value + 1, eager=True)})
-        .with_columns(at=pl.col("day").cast(pl.Float64))
-        .join_asof(
-            pl.LazyFrame(_knots).select(at=pl.col("x"), drift=pl.col("y")).sort("at"),
-            on="at",
-            strategy="nearest",
-        )
-        .select("day", "drift")
-    )
-
     readings = (
         fleet.lazy()
-        .join(drift, how="cross", maintain_order="left_right")
+        .join(
+            pl.LazyFrame({"day": pl.int_range(1, n_days.value + 1, eager=True)}),
+            how="cross",
+            maintain_order="left_right",
+        )
         .with_columns(
             reading=ps.Normal(mu="baseline", sigma="noise").sample(seed=_seed),
             alarms=ps.Poisson(rate="alarm_rate").sample(seed=_seed + 1),
@@ -214,10 +242,9 @@ def _(
             )
             .then(pl.col("baseline") + spike_size.value["amount"] * pl.col("noise"))
             .when(pl.col("sensor") == drift_sensor.value)
-            .then(pl.col("reading") + pl.col("drift") * pl.col("noise"))
+            .then(pl.col("reading") + drift * pl.col("noise"))
             .otherwise("reading")
         )
-        .drop("drift")
         .collect()
     )
     readings
@@ -227,6 +254,7 @@ def _(
 @app.cell(hide_code=True)
 def _(
     drift_sensor,
+    drift_shape,
     fleet,
     mo,
     n_days,
@@ -244,7 +272,7 @@ def _(
     )
     mo.md(f"""
     {readings.height} readings ({fleet.height} sensors over {n_days.value} days), with {drift_sensor.value} drifting
-    and {_spike}.
+    ({drift_shape.value}) and {_spike}.
 
     ## 1. Every row its own distribution
 
