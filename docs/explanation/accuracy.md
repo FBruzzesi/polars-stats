@@ -196,12 +196,12 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   audited range is `dof` in `2e-8` to `2e8`.
 * **`InverseGamma(shape, scale)` reads `Gamma`'s incomplete gamma at `t = scale / x`** with the tails swapped, so
   every limit above holds there, the rounding of `t` included: `scale / x` always rounds, which is `2.3e-13` relative
-  on `pdf` and `log_sf` five standard deviations from the mean of `InverseGamma(1e6, 1e6)`, where `scipy`'s `logpdf`
-  and `logsf` are `1.9e-9` and `7.8e-7` off. `scipy`'s `gammaincinv` is `5.5e-10` relative off on the same
-  distribution's `isf(1e-7)`. `entropy` is the closed form below `shape = 30`, which holds `2.2e-13` absolute
-  there and so loses its relative digits where it crosses `0` (near `shape = 3` at `scale = 1`), and `Gamma`'s
-  series above, which holds `1e-14` absolute. The audited range is `shape` in `1e-8` to `1e8` and `scale` in `1e-8`
-  to `1e8`.
+  on `pdf` and `log_sf` five standard deviations from the mean of `InverseGamma(1e6, 1e6)`, where `scipy`'s `pdf`
+  and `logsf` are `6.4e-10` and `3.0e-7` off. `scipy`'s `gammaincinv` is `5.5e-10` relative off on the same
+  distribution's `isf(1e-7)`. `entropy` is the closed form below `shape = 30`: `1e-15` relative below `shape = 1`,
+  where it grows as `1 / shape`, and `2.6e-13` absolute from there to `30`, so it loses its relative digits where it
+  crosses `0` (near `shape = 3` at `scale = 1`). Above `30` it is `Gamma`'s series, which holds `1e-14` absolute. The
+  audited range is `shape` in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`.
 * **`StudentsT` reads the same log-space incomplete beta as `Beta`'s log tails**, at `x = dof / (dof + t^2)` with
   `y = t^2 / (dof + t^2)` formed beside it rather than as `1 - x`, and solves its own inverse. `statrs`' `StudentsT`
   switches to the normal from `dof = 1e8` and squares the standardised point, and `scipy` does the latter too:
