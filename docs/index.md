@@ -97,6 +97,7 @@ Pick the entry point that matches what you are doing:
 |---|---|
 | [Getting started](getting-started.md) | install and evaluate your first distribution, in a minute |
 | [Tutorial](tutorial.md) | learn by building a per-row anomaly detector, step by step |
+| [Exploration notebook](https://molab.marimo.io/github/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py) | try every method on a sensor fleet you can edit, in molab with nothing installed (sign in to run it) |
 | [How-to guides](how-to/index.md) | recipes: parameters from columns, lazy pipelines, sampling, nulls, porting `scipy` code |
 | [API reference](reference/index.md) | the catalogue, the method surface, the input and error contracts, generated docstrings |
 | [Explanation](explanation/index.md) | why the library exists, what it trades away, and how it is built |
