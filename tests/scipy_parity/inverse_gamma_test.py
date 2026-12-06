@@ -38,9 +38,10 @@ _CASES: list[Case[InverseGamma]] = [
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
 ]
 
-# At `shape = 1e3` scipy's `pdf` is `1.1e-11` off an mpmath oracle, and at `1e6` its `pdf`, `logpdf` and `logsf` are
-# `6.6e-7`, `1.9e-9` and `7.8e-7` off: `-(a + 1) log(x) - gammaln(a)` cancels terms of order `a log a`. Those three
-# are pinned against mpmath in `precision_test.py` instead, as are the inverses' tails at `1e6`.
+# At `shape = 1e3` scipy's `pdf` is `1.2e-11` absolute off an mpmath oracle at the mode, and at `1e6` its `pdf`,
+# `logpdf` and `logsf` are up to `1.9e-9`, `3.2e-10` and `3.9e-8` relative off on this grid: `-(a + 1) log(x) -
+# gammaln(a)` cancels terms of order `a log a`. Those three are pinned against mpmath in `precision_test.py` instead,
+# as are the inverses' tails at `1e6`.
 _SCIPY_CANCELS_AT_LARGE_SHAPE = frozenset({"pdf", "log_pdf", "log_sf"})
 _LARGE_SHAPE_CASES = [case for case in _CASES if case.name not in _SCIPY_CANCELS_AT_LARGE_SHAPE]
 

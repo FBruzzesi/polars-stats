@@ -1893,8 +1893,10 @@ def test_triangular_tails_stay_finite_across_a_width_near_the_float_ceiling(regi
         (10.0, 1.0, 1e100, -2317.6895055671212),
         (2.0, 1e-30, 1e300, -1520.3993085566301),
         (2.0, 1e-20, 1e300, -1474.3476066967492),
+        (50.0, 1e-30, 1e300, -38141.13180135353),
+        (50.0, 1e-20, 1e300, -36989.8392548565),
     ],
-    ids=["shape=2", "shape=10", "t=0", "t=subnormal"],
+    ids=["shape=2", "shape=10", "t=0", "t=subnormal", "stirling,t=0", "stirling,t=subnormal"],
 )
 def test_inverse_gamma_log_sf_survives_the_survival_mass_underflowing(
     regime: Regime, shape: float, scale: float, x: float, log_sf: float
@@ -1902,7 +1904,8 @@ def test_inverse_gamma_log_sf_survives_the_survival_mass_underflowing(
     """`log_sf` is the gamma's lower tail at `ln t`, finite where `t = 1e-300` and `sf` is `e ** -1382`. scipy's
     `logsf` is `log(sf)` there, `-inf`.
 
-    Where `scale / x` is subnormal or underflows to `0`, `ln t` is `ln(scale) - ln(x)`, which keeps the tail's digits.
+    Where `scale / x` is subnormal or underflows to `0`, `ln t` is `ln(scale) - ln(x)`, which keeps the tail's digits,
+    on both sides of the gamma's Stirling prefactor at `shape = 10`.
     """
     dist = _spelled(InverseGamma, regime, shape, scale)
     got = pl.DataFrame({"x": [x] * 4}).select(sf=dist.sf("x"), log_sf=dist.log_sf("x"), cdf=dist.cdf("x"))
@@ -1941,7 +1944,7 @@ _INVERSE_GAMMA_LARGE_SHAPE = [
 def test_inverse_gamma_density_and_log_sf_keep_their_digits_at_a_large_shape(
     regime: Regime, x: float, pdf: float, log_pdf: float, log_sf: float
 ) -> None:
-    """At `shape = 1e6` the density and `log_sf` hold `1e-12` relative, where scipy's are `6.6e-7` and `7.8e-7` off.
+    """At `shape = 1e6` the density and `log_sf` hold `1e-12` relative, where scipy's are `6.4e-10` and `3.0e-7` off.
 
     `1e-12`, not `1e-15`: the rounding of `t = scale / x` is amplified by `|t - shape| ~ 5e3` five standard deviations
     out, which is `2.3e-13` there, the same as a one-ulp change in `x` itself would make.
@@ -2032,7 +2035,7 @@ def test_inverse_gamma_density_keeps_its_digits_at_a_vanishing_shape(
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize(
     ("scale", "expected"),
-    [(1e-300, 2.3995077916726606e31), (1.0, math.inf)],
+    [(1e-300, 2.3995077916726604e31), (1.0, math.inf)],
     ids=["rescaled", "overflows"],
 )
 @pytest.mark.parametrize(("method", "q"), [("isf", 2.0**-11), ("ppf", 1.0 - 2.0**-11)])
