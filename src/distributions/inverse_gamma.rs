@@ -27,7 +27,7 @@ fn check_params(shape: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<
     SCALE.check_column(scale)
 }
 
-/// statrs' `rate` multiplies the variate's reciprocal, `pdf ~ x^(-shape - 1) e^(-rate / x)`, which is this `scale`.
+/// statrs calls this `scale` its `rate`: `pdf ~ x^(-shape - 1) e^(-rate / x)`.
 fn build_dist(shape: f64, scale: f64) -> PolarsResult<InverseGamma> {
     InverseGamma::new(shape, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
 }

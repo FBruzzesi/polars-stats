@@ -28,7 +28,8 @@ class InverseGamma(ContinuousDistribution):
 
     ``mean()`` is **``+inf``** for ``shape <= 1`` and ``variance()`` / ``std()`` for ``shape <= 2``, where the
     integral diverges, as in scipy. ``sample`` draws ``+inf`` where the gamma draw underflows to ``0``, which a
-    small ``shape`` makes common.
+    small ``shape`` makes common. That cutoff does not move with ``scale``, so under a ``scale`` below about ``1e-15``
+    some of those ``+inf`` draws stand for finite values.
 
     An invalid parameterisation (``shape <= 0``, ``scale <= 0`` or a non-finite parameter) is not checked at
     construction; it raises ``InvalidOperation`` (a ``ComputeError``) when any method is evaluated. Below the support
