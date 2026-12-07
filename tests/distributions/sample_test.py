@@ -542,13 +542,14 @@ def test_an_inverse_gamma_draw_is_the_reciprocal_of_a_gamma_draw() -> None:
     assert abs(third_moment - skewness) <= _CLT_SIGMAS * math.sqrt((110.0 - skewness**2) / _INVERSE_GAMMA_ROWS)
 
 
-def test_an_inverse_gamma_draw_is_infinite_where_the_gamma_draw_underflows() -> None:
-    """At `shape = 1e-3` the gamma draw falls below `1 / f64::MAX` with probability `sf(f64::MAX) = 0.492`, and the
-    share of `+inf` draws matches it, with none NaN.
+@pytest.mark.parametrize(("scale", "share"), [(1.0, 0.4920345608656249), (1e-300, 0.24660144040925228)])
+def test_an_inverse_gamma_draw_is_infinite_where_it_leaves_float64(scale: float, share: float) -> None:
+    """At `shape = 1e-3` the share of `+inf` draws is `sf(f64::MAX)`, the mass past `float64`, with none NaN.
+
+    Under `scale = 1e-300` that is `0.247`, where a gamma draw that has underflowed to `0` would make it `0.492`.
     """
-    dist = InverseGamma(shape=1e-3, scale=1.0)
+    dist = InverseGamma(shape=1e-3, scale=scale)
     drawn = _frame(_INVERSE_GAMMA_ROWS).select(z=dist.sample(seed=_SEED))["z"]
-    share = 0.49203456086562492
     infinite = drawn.is_infinite().mean()
     assert isinstance(infinite, float)
     assert drawn.is_nan().sum() == 0

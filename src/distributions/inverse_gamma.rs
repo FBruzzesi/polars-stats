@@ -1,12 +1,13 @@
 //! `InverseGamma(shape, scale)` is `scale / Y` for `Y` the standard gamma of the same shape, so every value-keyed
 //! method is `gamma.rs`'s incomplete gamma read at `t = scale / x` with the tails swapped: `P(X <= x)` is the gamma's
-//! upper tail `Q(shape, t)` and `P(X > x)` its lower tail `P(shape, t)`. statrs' `InverseGamma` evaluates the same
-//! tails through the `gamma_ur` / `gamma_lr` that `gamma.rs` replaced, and is kept only for the sampler.
+//! upper tail `Q(shape, t)` and `P(X > x)` its lower tail `P(shape, t)`. statrs' `InverseGamma` is not used: it
+//! evaluates the same tails through the `gamma_ur` / `gamma_lr` that `gamma.rs` replaced, and its sampler draws
+//! `+inf` wherever the gamma draw underflows, whatever `scale` is.
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
-use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::InverseGamma;
+use rand::RngExt;
+use rand_distr::StandardNormal;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::{self, IncompleteGamma};
@@ -25,11 +26,6 @@ const SCALE: ParamDomain = ParamDomain::positive("scale");
 fn check_params(shape: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
     SHAPE.check_column(shape)?;
     SCALE.check_column(scale)
-}
-
-/// statrs calls this `scale` its `rate`: `pdf ~ x^(-shape - 1) e^(-rate / x)`.
-fn build_dist(shape: f64, scale: f64) -> PolarsResult<InverseGamma> {
-    InverseGamma::new(shape, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
 
 #[derive(serde::Deserialize)]
@@ -330,11 +326,62 @@ fn inversegamma_std(inputs: &[Series]) -> PolarsResult<Series> {
     })
 }
 
-/// statrs draws `1 / Gamma(shape, rate = scale)`. At a small `shape` the gamma draw underflows to `0` and the draw
-/// is `+inf`.
+/// `scale / Y` for `Y` Marsaglia and Tsang's gamma draw. Below `shape = 1` that draw is `Y' U^(1 / shape)` for `Y'`
+/// a draw at `shape + 1`, and `U^(1 / shape)` alone underflows for half the draws at `shape = 1e-3`, so the factor is
+/// applied to `scale / Y'` as `e^(-ln(U) / shape)`: the draw is `+inf` only where `scale / Y` itself leaves `f64`.
+struct InverseGammaSampler {
+    scale: f64,
+    /// `a - 1/3` at the shape `a` the gamma draw is made at.
+    d: f64,
+    /// `1 / sqrt(9 d)`.
+    c: f64,
+    /// `1 / shape` below `shape = 1`, where the gamma draw is made at `shape + 1`.
+    inverse_shape: Option<f64>,
+}
+
+fn build_sampler(shape: f64, scale: f64) -> PolarsResult<InverseGammaSampler> {
+    let inverse_shape = (shape < 1.0).then(|| shape.recip());
+    let d = if inverse_shape.is_some() {
+        shape + 1.0
+    } else {
+        shape
+    } - 1.0 / 3.0;
+    Ok(InverseGammaSampler {
+        scale,
+        d,
+        c: (9.0 * d).sqrt().recip(),
+        inverse_shape,
+    })
+}
+
 #[inline]
-fn draw(dist: &InverseGamma, rng: &mut impl rand::Rng) -> f64 {
-    RandDistribution::sample(dist, rng)
+fn draw(sampler: &InverseGammaSampler, rng: &mut impl rand::Rng) -> f64 {
+    let InverseGammaSampler {
+        scale,
+        d,
+        c,
+        inverse_shape,
+    } = *sampler;
+    let gamma = loop {
+        let z: f64 = rng.sample(StandardNormal);
+        let cube_root = 1.0 + c * z;
+        if cube_root <= 0.0 {
+            continue;
+        }
+        let v = cube_root * cube_root * cube_root;
+        let u: f64 = rng.random();
+        let z_squared = z * z;
+        if u < 1.0 - 0.0331 * z_squared * z_squared
+            || u.ln() < 0.5 * z_squared + d * (1.0 - v + v.ln())
+        {
+            break d * v;
+        }
+    };
+    let reciprocal = scale / gamma;
+    match inverse_shape {
+        None => reciprocal,
+        Some(inverse_shape) => scale_exp(reciprocal, -rng.random::<f64>().ln() * inverse_shape),
+    }
 }
 
 #[polars_expr(output_type=Float64)]
@@ -345,7 +392,7 @@ fn inversegamma_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<
         coerce_f64,
         coerce_f64,
         check_params,
-        build_dist,
+        build_sampler,
         draw,
     )
 }
@@ -355,8 +402,8 @@ fn inversegamma_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<InverseGammaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build(build_dist)?;
-    sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
+    let sampler = kwargs.params.build(build_sampler)?;
+    sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&sampler, rng))
 }
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
@@ -364,8 +411,10 @@ fn inversegamma_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<InverseGammaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build(build_dist)?;
-    samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
+    let sampler = kwargs.params.build(build_sampler)?;
+    samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
+        draw(&sampler, rng)
+    })
 }
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
@@ -376,7 +425,7 @@ fn inversegamma_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResul
         coerce_f64,
         coerce_f64,
         check_params,
-        build_dist,
+        build_sampler,
         draw,
     )
 }
