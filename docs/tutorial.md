@@ -160,6 +160,12 @@ engine.
 
 ## Where to next
 
+* Explore interactively: the
+    [exploration notebook](https://molab.marimo.io/github/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py)
+    is a marimo notebook of the same ideas on a small fleet you can edit, with widgets for every method. It opens in
+    molab, marimo's hosted notebooks, with nothing to install: sign in to run it. To run it locally, download
+    [the file](https://github.com/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py) and run
+    `uvx marimo edit --sandbox explore.py`, which installs its dependencies in an isolated environment.
 * Solve a specific problem: the [How-to guides](how-to/index.md) cover deriving parameters from data, sampling,
     nulls, and porting `scipy.stats` code.
 * Look something up: the [API reference](reference/index.md) has the distribution catalogue and the full method

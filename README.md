@@ -9,6 +9,8 @@
 Polars expressions, with parameters that can be columns. The math runs in Rust on top of the
 [`statrs`](https://docs.rs/statrs) crate; the Python layer is a thin, typed surface of distribution classes.
 
+[![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py)
+
 * [Why](#why)
 * [Quick example](#quick-example)
 * [Performance](#performance)
@@ -162,6 +164,7 @@ The full docs live at [fbruzzesi.github.io/polars-stats](https://fbruzzesi.githu
 |---|---|
 | [Getting started](https://fbruzzesi.github.io/polars-stats/getting-started/) | install and evaluate your first distribution, in a minute |
 | [Tutorial](https://fbruzzesi.github.io/polars-stats/tutorial/) | learn by building a per-row anomaly detector, step by step |
+| [Exploration notebook](https://molab.marimo.io/github/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py) | try every method on a sensor fleet you can edit, in molab with nothing installed (sign in to run it) |
 | [How-to guides](https://fbruzzesi.github.io/polars-stats/how-to/) | recipes: parameters from columns, lazy pipelines, sampling, nulls, porting `scipy` code |
 | [API reference](https://fbruzzesi.github.io/polars-stats/reference/) | the catalogue, the method surface, the input and error contracts, generated docstrings |
 | [Explanation](https://fbruzzesi.github.io/polars-stats/explanation/) | why the library exists, what it trades away, and how it is built |

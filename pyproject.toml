@@ -142,6 +142,16 @@ ignore = [
   "UP",
   "SLF",
 ]
+"docs/notebooks/*" = [
+  "ANN001",  # marimo cells are untyped `def _(...)` functions
+  "ANN202",
+  "B018",    # a cell displays its last expression
+  "I002",    # the file must open with `import marimo`
+  "PLC0415", # imports live inside the first cell
+  "PLR0913", # a cell takes every name it reads as an argument
+  "PLR0917",
+  "S101",    # asserts are visible checks
+]
 
 [tool.ruff.lint.isort]
 required-imports = ["from __future__ import annotations"]
@@ -173,7 +183,8 @@ files = ["polars_stats", "tests"]
 # operator tooling (the accuracy audit and the benchmark harness) on top of `mpmath`, which ships no
 # stubs, so `disallow_any_unimported` reports every oracle as returning `Any`. pyright and pyrefly
 # already scope themselves to the same two packages below; this keeps mypy consistent with them.
-exclude = ["^tools/"]
+# marimo cells are untyped `def _(...)` functions; CI runs the notebooks as scripts instead.
+exclude = ["^tools/", "^docs/notebooks/"]
 
 [tool.pyright]
 pythonPlatform = "All"
@@ -188,6 +199,8 @@ reportUnusedFunction = "none"
 enableExperimentalFeatures = true
 typeCheckingMode = "strict"
 include = ["polars_stats", "tests"]
+# marimo cells are untyped; `ignore` also silences the editor, which checks open files whatever `include` says.
+ignore = ["docs/notebooks"]
 
 [tool.pyrefly]
 project-includes = ["polars_stats", "tests"]
