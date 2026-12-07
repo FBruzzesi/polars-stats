@@ -2647,7 +2647,8 @@ def build_registry() -> tuple[DistributionSpec, ...]:
             build=lambda p: Weibull(shape=p[0], scale=p[1]),
             param_names=("shape", "scale"),
             # Eight decades of `shape` either side of 1: at `1e8` the mass sits within `1e-7` of `scale`;
-            # at `1e-8` every moment has left `float64`. `(100.0, 1e-5)` overflows `scale^-shape`.
+            # at `1e-8` every moment has left `float64`. `(100.0, 1e-5)` overflows `scale^-shape`. The last two put
+            # `shape / scale` below the normal range while the density at `x << scale` is ordinary.
             params=(
                 (1.0, 1.0),
                 (0.5, 2.0),
@@ -2657,6 +2658,8 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 (2.0, 1e-8),
                 (2.0, 1e8),
                 (100.0, 1e-5),
+                (1e-35, 1e300),
+                (1e-30, 1e308),
             ),
             methods=(
                 AuditedMethod("pdf", weibull_pdf, CLOSED_FORM_RTOL, weibull_points),
