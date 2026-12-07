@@ -69,7 +69,7 @@ That cast is the plugin's. The closed-form moments are polars arithmetic on the 
 decides: a moment that is the parameter (`Normal(mu="mu").mean()`) keeps the column's dtype, and a `Decimal` or
 `Null`-typed `sigma` raises `InvalidOperationError` where polars has no kernel for it on the bare column (`pow`,
 `log`, `exp`: `Normal`'s `variance` and `entropy`, `LogNormal`'s `mean`, `variance`, `std` and `entropy`, `Pareto`'s
-`variance` and `entropy`, `Weibull`'s `entropy`).
+`entropy`, `Weibull`'s `entropy`).
 
 The integer parameters are the exception to the cast: the count `n` and `DiscreteUniform`'s bounds must already hold
 integers, of any integer dtype, because casting a float one would silently truncate. `n` widens to `UInt64` and the

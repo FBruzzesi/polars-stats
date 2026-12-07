@@ -167,7 +167,9 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
         * The validated parameter is read **unconditionally** (`Bernoulli.mean` is the validator's own output), or
           it is named in a `when(...)` **condition** (`_moment`'s `when(validator.is_not_null())` gate): **leave it
           in Python as a Polars expression.** A Rust binding for arithmetic Polars does natively is dead FFI
-          surface. In practice this is the moments: `mean`, `variance`, `std`, `median`, `entropy`.
+          surface. In practice this is the moments: `mean`, `variance`, `std`, `median`, `entropy`. The
+          exception is a moment that divides one parameter by another: polars divides a column by a scalar as a
+          reciprocal multiply, so it goes to Rust through `mod.rs::moment` (`gamma_mean`, `pareto_mean`).
         * The validated parameter is read **only inside a `when` / `then` / `otherwise` arm**, which is what every
           method that branches on the *evaluation value* looks like: **compute it in Rust**. From polars 1.44 an arm
           is masked to null on the rows it does not select, so the validator never sees an invalid parameter on those
@@ -241,7 +243,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
     * The closed-form moments, as `self._moment(<formula over the raw parameters>)`: one validator mention however
       many times the formula names a parameter. A moment whose formula *is* the validated quantity reads
       `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no closed
-      form is its own parameter-keyed plugin, `self._param_plugin("entropy")`, validating inside.
+      form, or one that divides one parameter by another, is its own parameter-keyed plugin,
+      `self._param_plugin("<moment>")`, validating inside.
 
     **Never override the public `pdf` / `cdf` / ... methods**, nor the base-owned `sample` / `samples` /
     `_value_plugin` / `_param_plugin` / `_validated` / `_moment`. Export the class from `polars_stats/__init__.py`.
