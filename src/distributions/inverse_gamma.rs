@@ -7,7 +7,7 @@
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::RngExt;
-use rand_distr::StandardNormal;
+use rand_distr::{Open01, StandardNormal};
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::{self, IncompleteGamma};
@@ -328,7 +328,8 @@ fn inversegamma_std(inputs: &[Series]) -> PolarsResult<Series> {
 
 /// `scale / Y` for `Y` Marsaglia and Tsang's gamma draw. Below `shape = 1` that draw is `Y' U^(1 / shape)` for `Y'`
 /// a draw at `shape + 1`, and `U^(1 / shape)` alone underflows for half the draws at `shape = 1e-3`, so the factor is
-/// applied to `scale / Y'` as `e^(-ln(U) / shape)`: the draw is `+inf` only where `scale / Y` itself leaves `f64`.
+/// applied to `scale / Y'` as `e^(-ln(U) / shape)`, in log space where `scale / Y'` has left the normal range: the
+/// draw is `+inf` only where `scale / Y` itself leaves `f64`.
 struct InverseGammaSampler {
     scale: f64,
     /// `a - 1/3` at the shape `a` the gamma draw is made at.
@@ -378,9 +379,15 @@ fn draw(sampler: &InverseGammaSampler, rng: &mut impl rand::Rng) -> f64 {
         }
     };
     let reciprocal = scale / gamma;
-    match inverse_shape {
-        None => reciprocal,
-        Some(inverse_shape) => scale_exp(reciprocal, -rng.random::<f64>().ln() * inverse_shape),
+    let Some(inverse_shape) = inverse_shape else {
+        return reciprocal;
+    };
+    let uniform: f64 = rng.sample(Open01);
+    let ln_boost = -uniform.ln() * inverse_shape;
+    if reciprocal.is_normal() {
+        scale_exp(reciprocal, ln_boost)
+    } else {
+        (scale.ln() - gamma.ln() + ln_boost).exp()
     }
 }
 

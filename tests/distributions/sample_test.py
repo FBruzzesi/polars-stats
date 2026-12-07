@@ -521,32 +521,39 @@ def test_a_triangular_draw_keeps_its_mean_variance_and_skewness() -> None:
 _INVERSE_GAMMA_ROWS = 200_000
 
 
-def test_an_inverse_gamma_draw_is_the_reciprocal_of_a_gamma_draw() -> None:
-    """At `shape = 2` the reciprocal of the draw keeps `Gamma(shape, rate = scale)`'s mean `shape / scale`, variance
-    `shape / scale**2` and skewness `2 / sqrt(shape)`, where the draw's own variance diverges.
+@pytest.mark.parametrize("shape", [2.0, 0.5], ids=lambda shape: f"shape={shape}")
+def test_an_inverse_gamma_draw_is_the_reciprocal_of_a_gamma_draw(shape: float) -> None:
+    """The reciprocal of the draw keeps `Gamma(shape, rate = scale)`'s mean `shape / scale`, variance
+    `shape / scale**2` and skewness `2 / sqrt(shape)`, where the draw's own variance diverges. `shape = 0.5` is the
+    boosted draw at `shape + 1`.
 
     A symmetric draw of the same mean and variance has skewness `0`, so the third moment is what pins the gamma stage.
-    On the standardised gamma `E z**4 = 3 + 6 / shape = 6` and `E z**6 = 120 / shape**2 + 130 / shape + 15 = 110`, from
-    the cumulants `kappa_n = (n - 1)! / shape ** (n / 2 - 1)`.
+    On the standardised gamma `E z**4 = 3 + 6 / shape` and `E z**6 = 120 / shape**2 + 130 / shape + 15`, from the
+    cumulants `kappa_n = (n - 1)! / shape ** (n / 2 - 1)`.
     """
-    shape, scale = 2.0, 0.5
+    scale = 0.5
     mu, sd, skewness = shape / scale, math.sqrt(shape) / scale, 2.0 / math.sqrt(shape)
+    fourth, sixth = 3.0 + 6.0 / shape, 120.0 / shape**2 + 130.0 / shape + 15.0
     drawn = 1.0 / _frame(_INVERSE_GAMMA_ROWS).select(z=InverseGamma(shape=shape, scale=scale).sample(seed=_SEED))["z"]
     mean, variance = drawn.mean(), drawn.var()
     assert isinstance(mean, float)
     assert isinstance(variance, float)
     assert abs(mean - mu) <= _CLT_SIGMAS * sd / math.sqrt(_INVERSE_GAMMA_ROWS)
-    assert variance == pytest.approx(sd**2, rel=_CLT_SIGMAS * math.sqrt(5.0 / _INVERSE_GAMMA_ROWS))
+    assert variance == pytest.approx(sd**2, rel=_CLT_SIGMAS * math.sqrt((fourth - 1.0) / _INVERSE_GAMMA_ROWS))
     third_moment = (((drawn - mu) / sd) ** 3).mean()
     assert isinstance(third_moment, float)
-    assert abs(third_moment - skewness) <= _CLT_SIGMAS * math.sqrt((110.0 - skewness**2) / _INVERSE_GAMMA_ROWS)
+    assert abs(third_moment - skewness) <= _CLT_SIGMAS * math.sqrt((sixth - skewness**2) / _INVERSE_GAMMA_ROWS)
 
 
-@pytest.mark.parametrize(("scale", "share"), [(1.0, 0.4920345608656249), (1e-300, 0.24660144040925228)])
+@pytest.mark.parametrize(
+    ("scale", "share"),
+    [(1.0, 0.4920345608656249), (1e-300, 0.24660144040925228), (5e-324, 0.23371651060501004)],
+)
 def test_an_inverse_gamma_draw_is_infinite_where_it_leaves_float64(scale: float, share: float) -> None:
     """At `shape = 1e-3` the share of `+inf` draws is `sf(f64::MAX)`, the mass past `float64`, with none NaN.
 
     Under `scale = 1e-300` that is `0.247`, where a gamma draw that has underflowed to `0` would make it `0.492`.
+    Under a subnormal `scale`, `scale / Y'` alone rounds to `0` before the `U^(-1 / shape)` factor lifts it.
     """
     dist = InverseGamma(shape=1e-3, scale=scale)
     drawn = _frame(_INVERSE_GAMMA_ROWS).select(z=dist.sample(seed=_SEED))["z"]
