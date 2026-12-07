@@ -1,8 +1,8 @@
 //! `InverseGamma(shape, scale)` is `scale / Y` for `Y` the standard gamma of the same shape, so every value-keyed
-//! method is `gamma.rs`'s incomplete gamma read at `t = scale / x` with the tails swapped: `P(X <= x)` is the gamma's
-//! upper tail `Q(shape, t)` and `P(X > x)` its lower tail `P(shape, t)`. statrs' `InverseGamma` is not used: it
-//! evaluates the same tails through the `gamma_ur` / `gamma_lr` that `gamma.rs` replaced, and its sampler draws
-//! `+inf` wherever the gamma draw underflows, whatever `scale` is.
+//! method is `gamma.rs`'s incomplete gamma at `t = scale / x` with the tails swapped: `P(X <= x)` is the gamma's
+//! upper tail `Q(shape, t)` and `P(X > x)` its lower tail `P(shape, t)`. Not statrs' `InverseGamma`: its tails run
+//! the `gamma_ur` / `gamma_lr` that `gamma.rs` replaced, and its sampler draws `+inf` wherever the gamma draw
+//! underflows, whatever `scale` is.
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
@@ -46,7 +46,6 @@ struct ScaledInverseGamma {
     standard: IncompleteGamma,
     shape: f64,
     scale: f64,
-    ln_scale: f64,
 }
 
 impl ScaledInverseGamma {
@@ -55,7 +54,6 @@ impl ScaledInverseGamma {
             standard: IncompleteGamma::new(shape),
             shape,
             scale,
-            ln_scale: scale.ln(),
         }
     }
 
@@ -66,7 +64,7 @@ impl ScaledInverseGamma {
         let u = if t.is_normal() {
             t.ln()
         } else {
-            self.ln_scale - x.ln()
+            self.scale.ln() - x.ln()
         };
         (t, u)
     }
@@ -80,7 +78,7 @@ impl ScaledInverseGamma {
 
     /// The `x` where `X`'s `tail` is `q`, for `q` in `[0, 1]`: `scale / t` at the `t` where the gamma's other tail
     /// is `q`. Past `q = 1/2` it solves the complement at `ln(1 - q)`, exact by Sterbenz, so the solve always
-    /// targets the smaller tail, and a target of `ln 0` is the support edge.
+    /// targets the smaller tail; a target of `ln 0` is the support edge.
     fn quantile(&self, tail: Tail, q: f64) -> f64 {
         let (standard_tail, ln_target) = if q <= 0.5 {
             (tail.complement(), q.ln())
@@ -127,8 +125,7 @@ fn ln_pdf_value(dist: &ScaledInverseGamma, x: f64) -> Option<f64> {
     })
 }
 
-/// `exp` of the log density: as `Gamma`'s, every factor over- or underflows on its own somewhere the density is
-/// ordinary.
+/// `exp` of the log density: every factor over- or underflows on its own somewhere the density is ordinary.
 fn pdf_value(dist: &ScaledInverseGamma, x: f64) -> Option<f64> {
     ln_pdf_value(dist, x).map(f64::exp)
 }
@@ -266,16 +263,15 @@ fn inversegamma_isf_scalar(inputs: &[Series], kwargs: InverseGammaParams) -> Pol
     kwargs.value_keyed(&inputs[0], ScaledInverseGamma::new, isf_value)
 }
 
-/// The validated `scale`, which the Python moments gate on.
+/// The validated `scale`, `_validated_params` on the Python side. The moments validate inside their own plugins.
 #[polars_expr(output_type=Float64)]
 fn inversegamma_scale(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
 }
 
-/// Differential entropy (nats), `shape + ln(scale) + ln Gamma(shape) - (1 + shape) psi(shape)`. Past `gamma.rs`'s
-/// series threshold that cancels terms of order `shape ln shape`, so there it is `ln(scale) + H(Y) - 2 psi(shape)`
-/// for `Y` the standard gamma, from `H(scale / Y) = H(Y) + ln(scale) - 2 E[ln Y]`, whose terms grow as
-/// `ln(shape) / 2` and `2 ln(shape)` and do not cancel.
+/// Differential entropy (nats), `shape + ln(scale) + ln Gamma(shape) - (1 + shape) psi(shape)`. From `gamma.rs`'s
+/// series threshold on, that cancels terms of order `shape ln shape`, so it is `ln(scale) + H(Y) - 2 psi(shape)` for
+/// `Y` the standard gamma, from `H(scale / Y) = H(Y) + ln(scale) - 2 E[ln Y]`: terms of order `ln shape`.
 fn entropy(shape: f64, scale: f64) -> f64 {
     if shape < gamma::ENTROPY_SERIES_FROM {
         return shape + scale.ln() + ln_gamma(shape) - (1.0 + shape) * digamma(shape);
