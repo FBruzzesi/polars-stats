@@ -33,9 +33,10 @@ in the report with its reason rather than dropping it. `--skip` replaces that de
 ## Use the log methods in the tails, where they are log methods
 
 `cdf` and `sf` return `0.0` once the true value drops below ~`1e-308`, which is a `float64` range
-limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `StudentsT`, `Beta`,
-`Binomial`, `Poisson`, `NegativeBinomial` and the closed-form distributions (`Uniform`, `Triangular`, `Exponential`,
-`Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`, `DiscreteUniform`), `log_cdf` and
+limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `InverseGamma`,
+`StudentsT`, `Beta`, `Binomial`, `Poisson`, `NegativeBinomial` and the closed-form distributions (`Uniform`,
+`Triangular`, `Exponential`, `Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`,
+`DiscreteUniform`), `log_cdf` and
 `log_sf` stay finite far past that and are the right methods for tail scoring. Likewise `isf(q)` rather than
 `ppf(1 - q)` on all of those but `Beta` and `Binomial`: forming the complement quantises the tail mass to `1.1e-16`
 absolute before any inverse runs.
@@ -114,14 +115,13 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   99% of random supports of width `< 20` drawn from `[2**62, 2**63)`, because the bounds themselves
   are not representable there. It never happens for a support wider than one float step, nor anywhere
   inside `±2**53`.
-* **A constant parameter and a column parameter can differ in the last bit**: `Uniform(-2.5, 7.5).variance()`
-  and `Uniform(pl.col("lo"), pl.col("hi")).variance()` evaluate the same closed form, but polars folds the
-  constant spelling over one row and the column spelling over `n`, and the two kernels do not round
-  identically. It reaches the methods evaluated as polars expressions rather than in Rust:
-  `Uniform.variance` / `.std`, `Geometric.std` / `.entropy`, `Gamma.variance` / `.std`, `NegativeBinomial.std`
-  and `Triangular.std`.
-  The difference is at or below `1e-15` relative, roughly 4x a double's ULP. Everything backed by `statrs`
-  runs the same Rust body either way and stays bit-identical.
+* **A constant parameter and a column parameter can differ in the last bit**: polars divides a column by a
+  scalar as a multiply by the scalar's reciprocal, which rounds twice, and by another column exactly, so a
+  closed form evaluated as a polars expression can round differently depending on which of its parameters
+  are columns. Every moment that divides by a parameter is therefore computed in Rust, where one body serves
+  every routing. What remains are `Geometric.std` / `.entropy` and `Triangular.std`, evaluated as polars
+  expressions, at or below `1e-15` relative, roughly 4x a double's ULP. Everything else runs the same Rust
+  body either way and stays bit-identical.
 
     `Geometric`'s two are narrower than the rest: both divide by `p`, and only a `pl.repeat(p, n=pl.len())`
     parameter moves the last bit, because polars keeps that spelling scalar-backed and divides by it with a
@@ -193,6 +193,14 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     meaningful below `shape ~ 1e4`. The audited range is `shape` in `1e-8` to `1e8` and `rate` in `1e-8` to `1e8`.
 * **`ChiSquared(dof)` runs `Gamma(dof / 2, 1 / 2)`'s code**, so every limit above holds at `shape = dof / 2`. The
   audited range is `dof` in `2e-8` to `2e8`.
+* **`InverseGamma(shape, scale)` reads `Gamma`'s incomplete gamma at `t = scale / x`** with the tails swapped, so
+  every limit above holds there, the rounding of `t` included: `scale / x` always rounds, which is `2.3e-13` relative
+  on `pdf` and `log_sf` five standard deviations from the mean of `InverseGamma(1e6, 1e6)`, where `scipy`'s `pdf`
+  and `logsf` are `6.4e-10` and `3.0e-7` off. `scipy`'s `gammaincinv` is `5.5e-10` relative off on the same
+  distribution's `isf(1e-7)`. `entropy` is the closed form below `shape = 30`: `1e-15` relative below `shape = 1`,
+  where it grows as `1 / shape`, and `2.6e-13` absolute from there to `30`, so it loses its relative digits where it
+  crosses `0` (near `shape = 3` at `scale = 1`). Above `30` it is `Gamma`'s series, which holds `1e-14` absolute. The
+  audited range is `shape` in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`.
 * **`StudentsT` reads the same log-space incomplete beta as `Beta`'s log tails**, at `x = dof / (dof + t^2)` with
   `y = t^2 / (dof + t^2)` formed beside it rather than as `1 - x`, and solves its own inverse. `statrs`' `StudentsT`
   switches to the normal from `dof = 1e8` and squares the standardised point, and `scipy` does the latter too:

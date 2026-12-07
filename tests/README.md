@@ -38,7 +38,7 @@ the family, the off-support points from `bounds`, and the non-finite invalid swe
 `polars_stats.__all__` against the rows, so a distribution exported without a row fails a test rather than being
 silently skipped.
 
-Five sparse per-distribution tables sit outside the row, because most distributions have no entry and a field that is
+Six sparse per-distribution tables sit outside the row, because most distributions have no entry and a field that is
 empty more often than not is a bespoke fact wearing a row's clothes. A table more than one module reads lives in
 `_registry.py` beside the rows; one only its own test file reads stays in that file.
 
@@ -49,8 +49,9 @@ empty more often than not is a bespoke fact wearing a row's clothes. A table mor
 | `UNDEFINED_MOMENTS` | `_registry.py` | the `(spec, moment)` pairs with no value, pinned to null on every valid row |
 | `UNIMPLEMENTED_MOMENTS` | `_registry.py` | the `(spec, moment)` pairs that raise `NotImplementedError`, skipped by the shared moment contracts |
 | `_DENSITY_AT_ENDPOINT` | `support_test.py` | the density *at* a finite support endpoint |
+| `_STD_IS_NOT_THE_ROOT` | `moments_test.py` | the specs whose direct-form `std` is not bit-exactly `variance().sqrt()` |
 
-None is invisible. Four are keyed by `DistributionName`, and each `DEGENERATE` entry names its distribution as one,
+None is invisible. Five are keyed by `DistributionName`, and each `DEGENERATE` entry names its distribution as one,
 so a mistyped name is a type error. `registry_test.py` also ties the four in `_registry.py` back to `ALL_SPECS`, and
 `_DENSITY_AT_ENDPOINT` is asserted present whenever the support has a finite endpoint.
 
@@ -64,7 +65,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `validation_test.py` | an invalid parameter raises and names its rule; a null one nulls that row only; a null or `NaN` evaluation point; a null row, in any input and in any chunk, leaves every other row unchanged; the numeric and integer dtype gates |
 | `support_test.py` | outside the support the answers are saturated constants, and a finite endpoint of a continuous support is already saturated |
 | `inverse_test.py` | `ppf(0)` / `ppf(1)` are the support bounds, and a discrete inverse is integer-valued |
-| `moments_test.py` | `std` is the square root of `variance`, the mean is inside the support, the variance is non-negative, or both are null where `UNDEFINED_MOMENTS` records them; a divergent `Pareto` moment is `+inf` on both routings, and a `StudentsT` one null, `+inf` or finite by `dof` |
+| `moments_test.py` | `std` is the square root of `variance`, the mean is inside the support, the variance is non-negative, or both are null where `UNDEFINED_MOMENTS` records them; a divergent `Pareto` or `InverseGamma` moment is `+inf` on both routings, and a `StudentsT` one null, `+inf` or finite by `dof` |
 | `construct_test.py` | the constructor refuses a wrong scalar *type* and defers every *value* to evaluation |
 | `naming_test.py` | output names follow polars' first-input rule; a `str` argument means `pl.col(name)` |
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |

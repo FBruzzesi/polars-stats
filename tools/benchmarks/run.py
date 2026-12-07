@@ -33,6 +33,7 @@ from scipy.stats import (
     gamma,
     geom,
     gumbel_r,
+    invgamma,
     laplace,
     lognorm,
     nbinom,
@@ -57,6 +58,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     LogNormal,
     NegativeBinomial,
@@ -166,6 +168,12 @@ def _chisquared(params: Params) -> tuple[Distribution, ScipyFrozen]:
     return ChiSquared(dof=params.plugin("dof")), chi2(params.scipy("dof"))
 
 
+def _inverse_gamma(params: Params) -> tuple[Distribution, ScipyFrozen]:
+    return InverseGamma(shape=params.plugin("shape"), scale=params.plugin("scale")), invgamma(
+        a=params.scipy("shape"), scale=params.scipy("scale")
+    )
+
+
 def _beta(params: Params) -> tuple[Distribution, ScipyFrozen]:
     return Beta(a=params.plugin("a"), b=params.plugin("b")), beta(a=params.scipy("a"), b=params.scipy("b"))
 
@@ -272,6 +280,11 @@ REGISTRY: dict[str, Comparison] = {
             build=_gamma,
         ),
         Comparison(name="chisquared", params={"dof": ParamSpec(3.0, 1.0, 10.0)}, build=_chisquared),
+        Comparison(
+            name="inversegamma",
+            params={"shape": ParamSpec(3.0, 2.5, 6.0), "scale": ParamSpec(1.5, 0.5, 2.0)},
+            build=_inverse_gamma,
+        ),
         Comparison(
             name="beta",
             params={"a": ParamSpec(2.0, 1.0, 4.0), "b": ParamSpec(3.0, 1.0, 4.0)},

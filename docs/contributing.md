@@ -167,7 +167,9 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
         * The validated parameter is read **unconditionally** (`Bernoulli.mean` is the validator's own output), or
           it is named in a `when(...)` **condition** (`_moment`'s `when(validator.is_not_null())` gate): **leave it
           in Python as a Polars expression.** A Rust binding for arithmetic Polars does natively is dead FFI
-          surface. In practice this is the moments: `mean`, `variance`, `std`, `median`, `entropy`.
+          surface. In practice this is the moments: `mean`, `variance`, `std`, `median`, `entropy`. The
+          exception is a moment that divides one parameter by another: polars divides a column by a scalar as a
+          reciprocal multiply, so it goes to Rust through `mod.rs::moment` (`gamma_mean`, `pareto_mean`).
         * The validated parameter is read **only inside a `when` / `then` / `otherwise` arm**, which is what every
           method that branches on the *evaluation value* looks like: **compute it in Rust**. From polars 1.44 an arm
           is masked to null on the rows it does not select, so the validator never sees an invalid parameter on those
@@ -241,7 +243,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
     * The closed-form moments, as `self._moment(<formula over the raw parameters>)`: one validator mention however
       many times the formula names a parameter. A moment whose formula *is* the validated quantity reads
       `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no closed
-      form is its own parameter-keyed plugin, `self._param_plugin("entropy")`, validating inside.
+      form, or one that divides one parameter by another, is its own parameter-keyed plugin,
+      `self._param_plugin("<moment>")`, validating inside.
 
     **Never override the public `pdf` / `cdf` / ... methods**, nor the base-owned `sample` / `samples` /
     `_value_plugin` / `_param_plugin` / `_validated` / `_moment`. Export the class from `polars_stats/__init__.py`.
@@ -261,18 +264,19 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       `sample_dtype`, the finite out-of-domain `invalid` table, and `integration_bounds` (continuous) or
       `support` (discrete). Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters
       of one distribution may share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which
-      is what types the row and the five sparse tables below. Every shared contract reads the row, and
+      is what types the row and the six sparse tables below. Every shared contract reads the row, and
       `tests/distributions/registry_test.py` fails if a distribution is exported without one, so this is the one
       place the old silent-skip cannot happen.
-    * Possibly a row in one of the five **sparse** tables, which a `DistSpec` field cannot hold because most
+    * Possibly a row in one of the six **sparse** tables, which a `DistSpec` field cannot hold because most
       distributions have no entry. `support_test.py::_DENSITY_AT_ENDPOINT` (the density *at* a finite support
       endpoint, whose value is the distribution's own rather than a saturated constant) is **required** when the
       support has a finite endpoint, and fails red when missing. `_registry.py::DEGENERATE` (parameterisations
       where the mass collapses onto one point), `_registry.py::ULP_TOLERANT_MOMENTS` (moments that are not
       bit-exact across the two parameter routings), `_registry.py::UNDEFINED_MOMENTS` (moments the
-      distribution does not have, pinned to null on every valid row) and `_registry.py::UNIMPLEMENTED_MOMENTS`
-      (moments that exist but raise `NotImplementedError`, which the shared moment contracts skip) are all opt-in; add to
-      `ULP_TOLERANT_MOMENTS` only from a failing bit-exactness assertion, never to quiet one.
+      distribution does not have, pinned to null on every valid row), `_registry.py::UNIMPLEMENTED_MOMENTS`
+      (moments that exist but raise `NotImplementedError`, which the shared moment contracts skip) and
+      `moments_test.py::_STD_IS_NOT_THE_ROOT` (a direct-form `std` that `variance().sqrt()` rounds differently) are
+      all opt-in; add to either tolerance table only from a failing bit-exactness assertion, never to quiet one.
     * Any **bespoke** facts, appended to the file that owns their subject in `tests/distributions/`: an algebraic
       reduction to another distribution goes in `identities_test.py`, a numerical-regime fact with no scipy oracle
       in `precision_test.py`. Everything a shared contract already states needs no new test at all; see

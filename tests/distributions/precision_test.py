@@ -33,6 +33,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     Pareto,
     Poisson,
@@ -1875,3 +1876,192 @@ def test_triangular_tails_stay_finite_across_a_width_near_the_float_ceiling(regi
     assert got["cdf"][0] == pytest.approx(64.0 / 289.0, rel=1e-15, abs=0.0)
     assert got["sf"][0] == pytest.approx(225.0 / 289.0, rel=1e-15, abs=0.0)
     assert got["log_sf"][0] == pytest.approx(math.log(225.0 / 289.0), rel=1e-15, abs=0.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# InverseGamma: the gamma's tails read at `t = scale / x`, in the tails past `float64` range and at a shape where
+# scipy's own `logpdf`, `logsf` and `gammaincinv` cancel. Every expected value is `mpmath` at 50 digits, with Kummer's
+# series for the gamma's lower tail where `mp.gammainc` fails at `shape = 1e6`.
+# --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("shape", "scale", "x", "log_sf"),
+    [
+        (2.0, 1.0, 1e300, -1382.2442029769874),
+        (10.0, 1.0, 1e100, -2317.6895055671212),
+        (2.0, 1e-30, 1e300, -1520.3993085566301),
+        (2.0, 1e-20, 1e300, -1474.3476066967492),
+        (50.0, 1e-30, 1e300, -38141.13180135353),
+        (50.0, 1e-20, 1e300, -36989.8392548565),
+    ],
+    ids=["shape=2", "shape=10", "t=0", "t=subnormal", "stirling,t=0", "stirling,t=subnormal"],
+)
+def test_inverse_gamma_log_sf_survives_the_survival_mass_underflowing(
+    regime: Regime, shape: float, scale: float, x: float, log_sf: float
+) -> None:
+    """`log_sf` is the gamma's lower tail at `ln t`, finite where `t = 1e-300` and `sf` is `e ** -1382`. scipy's
+    `logsf` is `log(sf)` there, `-inf`.
+
+    Where `scale / x` is subnormal or underflows to `0`, `ln t` is `ln(scale) - ln(x)`, which keeps the tail's digits,
+    on both sides of the gamma's Stirling prefactor at `shape = 10`.
+    """
+    dist = _spelled(InverseGamma, regime, shape, scale)
+    got = pl.DataFrame({"x": [x] * 4}).select(sf=dist.sf("x"), log_sf=dist.log_sf("x"), cdf=dist.cdf("x"))
+    assert got["sf"][0] == 0.0
+    assert got["log_sf"][0] == pytest.approx(log_sf, rel=1e-15, abs=0.0)
+    assert got["cdf"][0] == 1.0
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("shape", "x", "log_cdf"),
+    [(2.0, 1e-3, -993.09124522068476), (50.0, 1e-3, -806.03554811842437)],
+    ids=["shape=2", "shape=50"],
+)
+def test_inverse_gamma_log_cdf_survives_the_lower_mass_underflowing(
+    regime: Regime, shape: float, x: float, log_cdf: float
+) -> None:
+    """`log_cdf` is the gamma's upper tail at `t = 1e3`, finite where `cdf` is `e ** -993`."""
+    dist = _spelled(InverseGamma, regime, shape, 1.0)
+    got = pl.DataFrame({"x": [x] * 4}).select(cdf=dist.cdf("x"), log_cdf=dist.log_cdf("x"), sf=dist.sf("x"))
+    assert got["cdf"][0] == 0.0
+    assert got["log_cdf"][0] == pytest.approx(log_cdf, rel=1e-15, abs=0.0)
+    assert got["sf"][0] == 1.0
+
+
+# `(x, pdf, log_pdf, log_sf)` for `InverseGamma(1e6, 1e6)`, at the mode and five standard deviations either side.
+_INVERSE_GAMMA_LARGE_SHAPE = [
+    (0.995, 0.0013740737762013049, -6.5899753921538217, -2.6233261763088375e-7),
+    (1.0, 398.94224715624403, 5.988816662444131, -0.69288125439969593),
+    (1.005, 0.0016071323958015276, -6.4333038086872562, -14.9773065181665),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("x", "pdf", "log_pdf", "log_sf"), _INVERSE_GAMMA_LARGE_SHAPE, ids=lambda v: f"{v:.6g}")
+def test_inverse_gamma_density_and_log_sf_keep_their_digits_at_a_large_shape(
+    regime: Regime, x: float, pdf: float, log_pdf: float, log_sf: float
+) -> None:
+    """At `shape = 1e6` the density and `log_sf` hold `1e-12` relative, where scipy's are `6.4e-10` and `3.0e-7` off.
+
+    `1e-12`, not `1e-15`: the rounding of `t = scale / x` is amplified by `|t - shape| ~ 5e3` five standard deviations
+    out, which is `2.3e-13` there, the same as a one-ulp change in `x` itself would make.
+    """
+    dist = _spelled(InverseGamma, regime, 1e6, 1e6)
+    got = pl.DataFrame({"x": [x] * 4}).select(pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x"), log_sf=dist.log_sf("x"))
+    assert got["pdf"][0] == pytest.approx(pdf, rel=1e-12, abs=0.0)
+    assert got["log_pdf"][0] == pytest.approx(log_pdf, rel=1e-12, abs=0.0)
+    assert got["log_sf"][0] == pytest.approx(log_sf, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [("isf", 1.0052177463363291e-6), ("ppf", 9.9481896474941569e-7)],
+)
+def test_inverse_gamma_inverses_keep_their_digits_at_a_large_shape(
+    regime: Regime, method: Method, expected: float
+) -> None:
+    """At `shape = 1e6` both inverses hold `1e-15` relative at `q = 1e-7`, where scipy's `isf` is `5.5e-10` off."""
+    dist = _spelled(InverseGamma, regime, 1e6, 1.0)
+    got = pl.DataFrame({"q": [1e-7] * 4}).select(r=getattr(dist, method)("q"))["r"][0]
+    assert got == pytest.approx(expected, rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("x", "edge"),
+    [
+        (5e-324, {"pdf": 0.0, "log_pdf": -math.inf, "cdf": 0.0, "log_cdf": -math.inf, "sf": 1.0, "log_sf": 0.0}),
+        (math.inf, {"pdf": 0.0, "log_pdf": -math.inf, "cdf": 1.0, "log_cdf": 0.0, "sf": 0.0, "log_sf": -math.inf}),
+    ],
+    ids=["t=inf", "x=inf"],
+)
+def test_inverse_gamma_reads_the_support_edges_where_t_leaves_float64(
+    regime: Regime, x: float, edge: dict[Method, float]
+) -> None:
+    """Where `scale / x` overflows, `x` is below all of the mass; at `x = +inf`, `t = 0` is above all of it."""
+    dist = _spelled(InverseGamma, regime, 2.0, 1.0)
+    got = pl.DataFrame({"x": [x] * 4}).select(**{method: getattr(dist, method)("x") for method in edge})
+    assert {method: got[method][0] for method in edge} == edge
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("shape", "entropy"),
+    [
+        (5e-324, math.inf),
+        (1e-3, 1008.4843263891260),
+        (3.003469115340417, 5.669076300895097e-17),
+        (29.5, -3.6349526774222833),
+        (30.0, -3.6605431460832621),
+        (1e8, -26.212082576057209),
+    ],
+    ids=lambda v: f"{v:g}",
+)
+def test_inverse_gamma_entropy_keeps_its_digits_across_the_shape_range(
+    regime: Regime, shape: float, entropy: float
+) -> None:
+    """Either side of the switch to `Gamma`'s series at `shape = 30`, at its zero, and `+inf`, not `inf - inf`, where
+    `digamma(shape)` overflows.
+
+    `1e-13`: below the switch the closed form sums `ln Gamma(shape)` and `(1 + shape) digamma(shape)`, each about
+    thirty times the answer at `shape = 29.5`. Absolute where the entropy crosses `0`, which no relative bound holds.
+    """
+    got = pl.DataFrame({"_": [0] * 4}).select(r=_spelled(InverseGamma, regime, shape, 1.0).entropy())["r"][0]
+    assert got == pytest.approx(entropy, rel=1e-13, abs=1e-13)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("x", "pdf", "log_pdf"),
+    [(5e-301, 0.2706705664732254, -1.3068528194400546), (2e-300, 0.3032653298563167, -1.1931471805599454)],
+    ids=["x=5e-301", "x=2e-300"],
+)
+def test_inverse_gamma_density_keeps_its_digits_at_a_vanishing_shape(
+    regime: Regime, x: float, pdf: float, log_pdf: float
+) -> None:
+    """At `shape = scale = 1e-300` the Jacobian `shape / x` is read from the ratio: `ln(shape) - ln(x)` cancels two
+    terms near `-690` and is `6e-14` off.
+    """
+    dist = _spelled(InverseGamma, regime, 1e-300, 1e-300)
+    got = pl.DataFrame({"x": [x] * 4}).select(pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x"))
+    assert got["pdf"][0] == pytest.approx(pdf, rel=1e-15, abs=0.0)
+    assert got["log_pdf"][0] == pytest.approx(log_pdf, rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("scale", "expected"),
+    [(1e-300, 2.3995077916726604e31), (1.0, math.inf)],
+    ids=["rescaled", "overflows"],
+)
+@pytest.mark.parametrize(("method", "q"), [("isf", 2.0**-11), ("ppf", 1.0 - 2.0**-11)])
+def test_inverse_gamma_inverses_rescale_a_quantile_whose_exponential_alone_overflows(
+    regime: Regime, method: Method, q: float, scale: float, expected: float
+) -> None:
+    """At `shape = 0.01` the gamma's lower tail is `2 ** -11` at `ln t = -763`, so `scale / t` is `scale e ** 763`:
+    finite under `scale = 1e-300`, where `e ** 763` alone overflows, and `+inf` under `scale = 1`.
+
+    `1e-13`: `-ln t` is a `float64` near `763`, whose spacing `1.1e-13` is the relative error of its `exp`.
+    """
+    got = pl.DataFrame({"q": [q] * 4}).select(r=getattr(_spelled(InverseGamma, regime, 0.01, scale), method)("q"))
+    assert got["r"][0] == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("shape", "scale", "variance"),
+    [(1e140, 1e300, 9.9999999999999993e179), (2.0 + 2.0**-51, 1e-160, 2.2517998136852459e-305)],
+    ids=["square-overflows", "square-subnormal"],
+)
+def test_inverse_gamma_variance_survives_a_squared_spread_leaving_float64(
+    regime: Regime, shape: float, scale: float, variance: float
+) -> None:
+    """`(scale / (shape - 1)) ** 2` is `1e600` in the first row and a subnormal `1e-320` in the second, where the
+    variance itself is a normal `float64`.
+    """
+    got = pl.DataFrame({"_": [0] * 4}).select(r=_spelled(InverseGamma, regime, shape, scale).variance())["r"][0]
+    assert got == pytest.approx(variance, rel=1e-15, abs=0.0)

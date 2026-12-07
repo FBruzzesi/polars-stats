@@ -9,7 +9,7 @@ use statrs::distribution::Weibull;
 use statrs::function::gamma::ln_gamma;
 
 use crate::distributions::{
-    coerce_f64, expm1, exponential, on_unit_interval, param_keyed, polynomial, scale_exp,
+    coerce_f64, expm1, exponential, moment, on_unit_interval, polynomial, scale_exp,
     validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Sides,
 };
 use crate::rng::{
@@ -272,16 +272,6 @@ fn weibull_scale(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
 }
 
-fn moment(inputs: &[Series], formula: impl Fn(f64, f64) -> f64) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        |shape, scale| Ok(formula(shape, scale)),
-    )
-}
-
 /// Below this `a = 1 / shape` the two log-gammas of [`second_moment_terms`] cancel to fewer digits
 /// than the series keeps: at the crossover the difference has lost two of statrs' sixteen and the
 /// series truncation sits at `1e-17` relative.
@@ -344,7 +334,7 @@ fn second_moment_terms(a: f64) -> (f64, f64) {
 /// still ordinary. `Weibull(0.004, 1e-300).mean()` is `3.23e192`.
 #[polars_expr(output_type=Float64)]
 fn weibull_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, |shape, scale| {
+    moment(inputs, check_params, |shape, scale| {
         scale_exp(scale, ln_gamma(1.0 + 1.0 / shape))
     })
 }
@@ -362,7 +352,7 @@ fn standard_deviation(shape: f64, scale: f64) -> f64 {
 /// is `x` for every normal `f64`, so squaring is what makes `std` the exact root of `variance`.
 #[polars_expr(output_type=Float64)]
 fn weibull_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, |shape, scale| {
+    moment(inputs, check_params, |shape, scale| {
         let deviation = standard_deviation(shape, scale);
         deviation * deviation
     })
@@ -370,7 +360,7 @@ fn weibull_variance(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn weibull_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, standard_deviation)
+    moment(inputs, check_params, standard_deviation)
 }
 
 #[inline]

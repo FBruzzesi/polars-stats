@@ -15,7 +15,7 @@ use statrs::function::erf::erfc_inv;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
-    bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, polynomial, validated_pair,
+    bracketed_newton, coerce_f64, expm1, moment, on_unit_interval, polynomial,
     value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
@@ -536,7 +536,7 @@ impl IncompleteGamma {
     /// catches rounding. The bracket's ends are bounds that hold for every shape: `P <= t^a /
     /// Gamma(a + 1)` below, the median below the mean `a` for `P`, and Chernoff's
     /// `Q <= 2^a e^(-t / 2)` above.
-    fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
+    pub(super) fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
         let a = self.a;
         let (lo, hi, seed) = match tail {
             Tail::Lower => {
@@ -824,16 +824,10 @@ fn gamma_isf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Seri
     kwargs.value_keyed(&inputs[0], ScaledGamma::new, isf_value)
 }
 
-/// The validated `rate`, which the Python moments gate on.
-#[polars_expr(output_type=Float64)]
-fn gamma_rate(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
-}
-
 /// From this shape the entropy is its asymptotic series: statrs' `shape + ln_gamma(shape) +
 /// (1 - shape) digamma(shape)` cancels terms of order `shape ln shape` down to `ln(shape) / 2`, and
 /// is `2.3e-8` relative off at `shape = 1e8`. The truncated series holds `3e-16` relative here.
-const ENTROPY_SERIES_FROM: f64 = 30.0;
+pub(super) const ENTROPY_SERIES_FROM: f64 = 30.0;
 
 /// The coefficients `c_j` of `a^-j`, `j = 1..=8`, in `a + ln Gamma(a) + (1 - a) psi(a) - ln(2 pi e a) / 2`:
 /// `B_2k / (2k - 1)` and `-B_2k / (2k)` from the Stirling series of the two terms, the first less `1/2`.
@@ -863,13 +857,31 @@ pub(super) fn entropy(shape: f64, rate: f64) -> f64 {
 /// Differential entropy (nats): digamma has no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn gamma_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        |shape, rate| Ok(entropy(shape, rate)),
-    )
+    moment(inputs, check_params, entropy)
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, rate| shape / rate)
+}
+
+/// `sqrt(shape) / rate`, which [`gamma_variance`] squares: `rate^2` alone over- and underflows where the variance
+/// does not, and `sqrt(x * x)` is `x`, so `std` is the exact root of `variance`.
+fn standard_deviation(shape: f64, rate: f64) -> f64 {
+    shape.sqrt() / rate
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, rate| {
+        let deviation = standard_deviation(shape, rate);
+        deviation * deviation
+    })
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_std(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, standard_deviation)
 }
 
 #[inline]

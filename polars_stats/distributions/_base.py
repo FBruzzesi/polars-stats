@@ -300,14 +300,16 @@ class _UnivariateDistribution(ABC):
         """
 
     @property
-    @abstractmethod
     def _validated_params(self) -> pl.Expr:
-        """The validating plugin call the moments gate on.
+        """The validating plugin call that `_moment` gates on, defined by every distribution that calls `_moment`.
 
         A Rust plugin expr that raises on an invalid parameterisation and is null when any parameter
         is null; every validator returns non-null only when all its parameters are. Built with
-        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output).
+        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output). A distribution
+        whose moments are all their own plugins validates inside them and has none.
         """
+        msg = f"{type(self).__name__} validates its moments inside their own plugins and has no `_validated_params`"
+        raise NotImplementedError(msg)
 
     def __repr__(self) -> str:
         """One line shaped like the constructor call, e.g. `Normal(mu=0.0, sigma=col("s"))`.

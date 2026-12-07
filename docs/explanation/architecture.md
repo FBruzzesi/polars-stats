@@ -44,7 +44,8 @@ polars would form `1 - q` ahead of the Rust dtype gate.
 The moments follow the same split at the parameter level. A closed-form moment is a polars expression over the raw
 parameters, gated by `_moment` on the distribution's `_validated_params`: one validating plugin call (`normal_sigma`,
 `uniform_range`, ...) that raises on an invalid parameterisation and is null on a null one. A moment with no closed
-form (`Beta.entropy`, `Binomial.entropy`) calls its own parameter-keyed plugin through `_param_plugin`, which validates
+form (`Beta.entropy`, `Binomial.entropy`), or one that divides one parameter by another (`Gamma.mean`), calls its own
+parameter-keyed plugin through `_param_plugin`, which validates
 inside. Both run once, on length-1 literals, when the parameters are constant.
 
 ## Column-valued parameters

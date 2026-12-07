@@ -69,10 +69,16 @@ def test_validator_with_column_params_keeps_first_parameter_root_name(
     """`_validated_params` is the unaliased read.
 
     The distributions routed through `_moment` wrap it in a `pl.when(...).then(value)` gate that
-    would rename the output and make any assertion pass, so the validator is reached directly.
+    would rename the output and make any assertion pass, so the validator is reached directly. A
+    distribution whose moments are all their own plugins has none, and says so.
     """
+    dist = spec.build("name")
+    if "_validated_params" not in vars(spec.cls):
+        with pytest.raises(NotImplementedError, match="validates its moments inside their own plugins"):
+            _ = dist._validated_params
+        return
     root = spec.parameters[0].column
-    assert contract_frame.select(spec.build("name")._validated_params).columns == [root]
+    assert contract_frame.select(dist._validated_params).columns == [root]
 
 
 # The `str` argument half.

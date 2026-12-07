@@ -44,6 +44,16 @@ _UNIMPLEMENTED_PAIRS = [
 ]
 
 
+_STD_IS_NOT_THE_ROOT: frozenset[DistributionName] = frozenset({"negativebinomial", "triangular", "inversegamma"})
+"""The specs whose `std` is a direct form that `variance().sqrt()` rounds differently in the last bit, so the two
+compare to `ULP_REL_TOL`. Each direct form is kept because the variance's square over- or underflows first.
+
+`negativebinomial`'s is `sqrt(r (1 - p)) / p` against a `variance` over `p**2`. `triangular`'s is
+`width sqrt(1 - below above / width**2) / sqrt(18)`, whose `variance` squares the spans either side of the mode.
+`inversegamma`'s is `scale / (shape - 1) / sqrt(shape - 2)` against a `variance` that squares `scale / (shape - 1)`.
+"""
+
+
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_std_is_the_square_root_of_variance(spec: DistSpec, regime: Regime) -> None:
     """`std()` is `variance().sqrt()`, which the base class composes and a subclass may override.
@@ -55,7 +65,7 @@ def test_std_is_the_square_root_of_variance(spec: DistSpec, regime: Regime) -> N
     dist = spec.build(regime)
 
     got = frame.select(std=dist.std(), root=dist.variance().sqrt())
-    exact = compares_bit_exactly(spec.name, "std")
+    exact = compares_bit_exactly(spec.name, "std") and spec.name not in _STD_IS_NOT_THE_ROOT
     assert_series_equal(
         got["std"], got["root"], check_names=False, check_exact=exact, rel_tol=ULP_REL_TOL, abs_tol=ULP_ABS_TOL
     )
@@ -142,7 +152,7 @@ def test_an_undefined_moment_is_a_typed_null_not_a_null_column(
 
 
 # The other half of `UNDEFINED_MOMENTS`: a divergent moment is `+inf`. Both thresholds are closed,
-# as in `scipy.stats.pareto`: `shape = 1` has no mean, `shape = 2` no variance.
+# as in `scipy.stats.pareto` and `scipy.stats.invgamma`: `shape = 1` has no mean, `shape = 2` no variance.
 _DIVERGENT_MOMENTS_BY_SHAPE = [
     pytest.param(0.5, ("mean", "variance", "std"), id="shape=0.5"),
     pytest.param(1.0, ("mean", "variance", "std"), id="shape=1"),
@@ -154,15 +164,17 @@ _DIVERGENT_MOMENTS_BY_SHAPE = [
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 @pytest.mark.parametrize(("shape", "divergent"), _DIVERGENT_MOMENTS_BY_SHAPE)
-def test_a_divergent_pareto_moment_is_positive_infinity(
-    regime: Regime, shape: float, divergent: tuple[Moment, ...]
+@pytest.mark.parametrize("spec_name", ["pareto", "inversegamma"])
+def test_a_divergent_moment_is_positive_infinity(
+    spec_name: DistributionName, regime: Regime, shape: float, divergent: tuple[Moment, ...]
 ) -> None:
     """`+inf` where the integral diverges, finite elsewhere, on both routings.
 
     Null is reserved for a moment with no value at all (`Cauchy`) and a raise for an invalid
     parameterisation, which `shape = 0.5` is not; `median` and `entropy` stay finite on every row.
     """
-    dist = SPECS_BY_NAME["pareto"].build(regime, params=(1.5, shape))
+    spec = SPECS_BY_NAME[spec_name]
+    dist = spec.build(regime, params=tuple(shape if p.name == "shape" else 1.5 for p in spec.parameters))
     got = pl.DataFrame({"_": range(4)}).select(**{moment: getattr(dist, moment)() for moment in MOMENTS})
     for moment in MOMENTS:
         value = got[moment][0]

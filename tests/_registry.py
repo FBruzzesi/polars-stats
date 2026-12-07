@@ -28,6 +28,7 @@ from polars_stats import (
     Gamma,
     Geometric,
     Gumbel,
+    InverseGamma,
     Laplace,
     LogNormal,
     NegativeBinomial,
@@ -260,16 +261,23 @@ class DistSpec:
     support: Callable[[tuple[float, ...]], list[float]] | None = None
 
     def build(
-        self, regime: Regime, params: tuple[float, ...] | None = None, mask: pl.Expr | None = None
+        self,
+        regime: Regime | tuple[Regime, ...],
+        params: tuple[float, ...] | None = None,
+        mask: pl.Expr | None = None,
     ) -> _UnivariateDistribution:
-        """The distribution with every parameter spelled in `regime`.
+        """The distribution with every parameter spelled in `regime`, or each in its own when `regime` is a tuple.
 
         `params` defaults to `example`. The `name` regime ignores it and reads the contract frame
         instead, since a column name carries no value of its own.
         """
-        values = self.example if params is None else params
+        pairs = self.pairs(params)
+        regimes = regime if isinstance(regime, tuple) else (regime,) * len(pairs)
         return self.cls(
-            **{p.name: _spell(regime, p, v, mask, first=i == 0) for i, (p, v) in enumerate(self.pairs(values))}
+            **{
+                p.name: _spell(spelling, p, v, mask, first=i == 0)
+                for i, ((p, v), spelling) in enumerate(zip(pairs, regimes, strict=True))
+            }
         )
 
     def pairs(self, params: tuple[float, ...] | None = None) -> tuple[tuple[Param, float], ...]:
@@ -796,6 +804,32 @@ _CHISQUARED = DistSpec(
     integration_bounds=lambda p: (0.0, p[0] + 7.0 * sqrt(2.0 * p[0])),
 )
 
+_INVERSE_GAMMA = DistSpec(
+    name="inversegamma",
+    cls=InverseGamma,
+    continuous=True,
+    parameters=(Param("shape", "shape"), Param("scale", "scale")),
+    # `shape` starts at 3, where every moment the suite reads is finite; the divergent ones below it are the
+    # parity and moments suites'.
+    param_strategy=st.tuples(_finite(3.0, 30.0), _finite(0.1, 10.0)),
+    example=(4.0, 3.0),
+    # From the zero region below `0` out to ten standard deviations above the mean.
+    eval_range=lambda p: (-0.5 * p[1] / p[0], p[1] / (p[0] - 1.0) * (1.0 + 10.0 / sqrt(p[0] - 2.0))),
+    bounds=(0.0, inf),
+    on_support_point=1.0,
+    sample_dtype=pl.Float64(),
+    invalid=(
+        InvalidCase("shape=0", (0.0, 3.0), "shape must be"),
+        InvalidCase("shape=-1", (-1.0, 3.0), "shape must be"),
+        InvalidCase("scale=0", (4.0, 0.0), "scale must be"),
+        InvalidCase("scale=-1", (4.0, -1.0), "scale must be"),
+    ),
+    # Out to 45 standard deviations above the mean, which by Cantelli's inequality leaves under `1 / 2000` of the
+    # mass, half the tolerance, however heavy the tail.
+    integration_bounds=lambda p: (0.0, p[1] / (p[0] - 1.0) * (1.0 + 45.0 / sqrt(p[0] - 2.0))),
+)
+
+
 _BETA = DistSpec(
     name="beta",
     cls=Beta,
@@ -903,42 +937,29 @@ ALL_SPECS = [
     _WEIBULL,
     _GAMMA,
     _CHISQUARED,
+    _INVERSE_GAMMA,
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}
 CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 
-# These specs compute a moment in Polars, not in a Rust body, so with constant parameters their
-# operands are length-1 literals that polars may fold differently from the column kernel. Every IEEE
-# operation is exactly rounded, so the measured 1-ULP gap (Uniform's `variance` / `std`) is a
-# different operation *order*, not a different formula. Extend from a failing assertion, never by
-# widening the tolerance. There is no value-keyed counterpart: every value-keyed method runs in Rust,
-# so one body feeds both routings and they are bit-exact by construction.
+# A moment computed in Polars sees its constant parameters as length-1 literals that polars may divide by
+# differently from the column kernel. Extend from a failing assertion, never by widening the tolerance. There is no
+# value-keyed counterpart: every value-keyed method runs in Rust, so one body feeds both routings and they are
+# bit-exact by construction.
 ULP_TOLERANT_MOMENTS: dict[DistributionName, frozenset[Moment]] = {
-    "uniform": frozenset({"variance", "std"}),
     "geometric": frozenset({"std", "entropy"}),
-    "gamma": frozenset({"variance", "std"}),
-    "negativebinomial": frozenset({"std"}),
-    "triangular": frozenset({"std"}),
 }
 """The `(spec, moment)` pairs that compare to `ULP_REL_TOL` instead of bit-exactly.
 
-Keyed by moment, not by spec: `uniform`'s `mean` and `median` and `geometric`'s `mean` and `variance`
-are bit-exact, and keying the whole spec silently relaxed them too.
+Keyed by moment, not by spec: `geometric`'s `mean` and `variance` are bit-exact, and keying the whole spec
+silently relaxed them too.
 
-`geometric`'s two are here for a narrower reason than `uniform`'s: both divide by the parameter
-itself, and `col`'s `pl.repeat` keeps `p` in polars' scalar-backed representation, whose division
-kernel is a reciprocal multiply rather than an exactly-rounded divide. A materialised `p` column and
-a `pl.lit(pl.Series(...))` one both stay bit-exact against the fast path (0 divergences over 300
+`geometric`'s two divide by the parameter itself, and `col`'s `pl.repeat` keeps `p` in polars' scalar-backed
+representation, whose division kernel is a reciprocal multiply rather than an exactly-rounded divide. A materialised
+`p` column and a `pl.lit(pl.Series(...))` one both stay bit-exact against the fast path (0 divergences over 300
 random `p`); only the `pl.repeat` spelling moves the last bit.
-
-`gamma`'s two are the same mechanism on `sqrt(shape) / rate`, which `variance` squares: 73 of 300 random
-`(shape, rate)` move the last bit under `pl.repeat`, a materialised pair none.
-
-`negativebinomial`'s `std` is `sqrt(r (1 - p)) / p`, which `variance().sqrt()` rounds differently in the last bit;
-the direct form is kept because squaring `p` overflows first, as `geometric`'s. `triangular`'s is the same trade on
-`width sqrt(1 - below above / width**2) / sqrt(18)`, whose `variance` squares the spans either side of the mode.
 """
 
 

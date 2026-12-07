@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         "gamma",
         "geometric",
         "gumbel",
+        "inversegamma",
         "laplace",
         "lognormal",
         "negativebinomial",

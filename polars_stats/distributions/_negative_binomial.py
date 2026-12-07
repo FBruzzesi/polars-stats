@@ -44,24 +44,20 @@ class NegativeBinomial(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._r, self._p)
 
-    @property
-    def _validated_params(self) -> pl.Expr:
-        return self._validated("p", self._p)
-
     def mean(self) -> pl.Expr:
         """Expected value, ``r * (1 - p) / p``."""
-        return self._moment(self._r * (1 - self._p) / self._p)
+        return self._param_plugin("mean")
 
     def variance(self) -> pl.Expr:
         """Variance, ``r * (1 - p) / p**2``."""
-        return self._moment(self._r * (1 - self._p) / self._p**2)
+        return self._param_plugin("variance")
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``sqrt(r * (1 - p)) / p``.
 
         Not ``variance().sqrt()``: squaring ``p`` overflows about 150 decades earlier.
         """
-        return self._moment((self._r * (1 - self._p)).sqrt() / self._p)
+        return self._param_plugin("std")
 
     def entropy(self) -> pl.Expr:
         """Shannon entropy: not implemented.

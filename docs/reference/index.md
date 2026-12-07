@@ -20,6 +20,7 @@ For worked examples, see the [tutorial](../tutorial.md) and the [How-to guides](
 | `Exponential(rate)` | continuous | `rate > 0` | `expon(scale=1 / rate)` |
 | `Gamma(shape, rate)` | continuous | `shape > 0`, `rate > 0` | `gamma(a=shape, scale=1 / rate)` |
 | `Gumbel(loc, scale)` | continuous | `scale > 0` | `gumbel_r(loc=loc, scale=scale)` |
+| `InverseGamma(shape, scale)` | continuous | `shape > 0`, `scale > 0` | `invgamma(a=shape, scale=scale)`; the divergent moments are `+inf` in both |
 | `Laplace(loc, scale)` | continuous | `scale > 0` | `laplace(loc=loc, scale=scale)` |
 | `LogNormal(mu, sigma)` | continuous | `sigma > 0` | `lognorm(s=sigma, scale=exp(mu))` |
 | `Normal(mu, sigma)` | continuous | `sigma > 0` | `norm(loc=mu, scale=sigma)` |

@@ -8,7 +8,7 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Pareto;
 
 use crate::distributions::{
-    coerce_f64, exponential, on_unit_interval, scale_exp, validated_pair,
+    coerce_f64, exponential, moment, on_unit_interval, scale_exp, validated_pair,
     value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Sides,
 };
 use crate::rng::{
@@ -197,6 +197,44 @@ fn pareto_isf_scalar(inputs: &[Series], kwargs: ParetoParams) -> PolarsResult<Se
 #[polars_expr(output_type=Float64)]
 fn pareto_shape(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
+}
+
+/// `scale shape / (shape - 1)`, `+inf` for `shape <= 1`, where the integral diverges.
+#[polars_expr(output_type=Float64)]
+fn pareto_mean(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |scale, shape| {
+        if shape > 1.0 {
+            scale * (shape / (shape - 1.0))
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+/// `(scale / (shape - 1))^2 shape / (shape - 2)`, `+inf` for `shape <= 2`.
+#[polars_expr(output_type=Float64)]
+fn pareto_variance(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |scale, shape| {
+        if shape > 2.0 {
+            let spread = scale / (shape - 1.0);
+            spread * spread * (shape / (shape - 2.0))
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+/// `scale / (shape - 1) sqrt(shape / (shape - 2))`, `+inf` for `shape <= 2`, not the root of the variance: squaring
+/// and unsquaring the scale saturates about 300 decades earlier.
+#[polars_expr(output_type=Float64)]
+fn pareto_std(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |scale, shape| {
+        if shape > 2.0 {
+            scale / (shape - 1.0) * (shape / (shape - 2.0)).sqrt()
+        } else {
+            f64::INFINITY
+        }
+    })
 }
 
 #[inline]

@@ -39,27 +39,23 @@ class Gamma(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._shape, self._rate)
 
-    @property
-    def _validated_params(self) -> pl.Expr:
-        return self._validated("rate", self._rate)
-
     def mean(self) -> pl.Expr:
         """Expected value, ``shape / rate``."""
-        return self._moment(self._shape / self._rate)
+        return self._param_plugin("mean")
 
     def variance(self) -> pl.Expr:
         """Variance, ``shape / rate**2``.
 
         Squared from ``std()``: ``rate**2`` alone over- and underflows where the variance does not.
         """
-        return self.std() ** 2
+        return self._param_plugin("variance")
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``sqrt(shape) / rate``.
 
         Not ``variance().sqrt()``, which saturates about 300 decades earlier.
         """
-        return self._moment(self._shape.sqrt() / self._rate)
+        return self._param_plugin("std")
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``shape - log(rate) + log Gamma(shape) + (1 - shape) * digamma(shape)``.

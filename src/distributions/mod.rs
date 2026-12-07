@@ -27,6 +27,7 @@ pub mod exponential;
 pub mod gamma;
 pub mod geometric;
 pub mod gumbel;
+pub mod inverse_gamma;
 pub mod laplace;
 pub mod lognormal;
 pub mod negative_binomial;
@@ -303,6 +304,18 @@ where
         _ => Ok(None),
     })?;
     Ok(out.into_series())
+}
+
+/// A two-parameter moment: `formula(a, b)` per row through [`param_keyed`], so it validates, nulls and broadcasts
+/// as the validators do, and divides exactly where polars would multiply a column by a scalar's reciprocal.
+pub(crate) fn moment(
+    inputs: &[Series],
+    check_params: impl Fn(&Float64Chunked, &Float64Chunked) -> PolarsResult<()>,
+    formula: impl Fn(f64, f64) -> f64,
+) -> PolarsResult<Series> {
+    param_keyed(inputs, coerce_f64, coerce_f64, check_params, |a, b| {
+        Ok(formula(a, b))
+    })
 }
 
 /// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
