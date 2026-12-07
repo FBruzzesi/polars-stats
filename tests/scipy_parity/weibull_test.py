@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from typing import Literal
+
+import polars as pl
 import pytest
 from scipy.stats import weibull_min as scipy_weibull_min
 
@@ -61,3 +64,41 @@ def test_method_matches_scipy(case: Case[Weibull], shape: float, scale: float) -
         value_grid=_value_grid(shape, scale),
         quantiles=_QUANTILES,
     )
+
+
+# An extreme `scale` under a normal answer, read as `scale exp(t)`: at `shape ~ 1e-3`, `t ~ 1435` and `exp(t)` alone
+# overflows; at the larger shapes the answer sits near the bottom of the normal range, where a subnormal intermediate
+# would cost digits. Oracled by a 60-digit `mpmath` evaluation of `scale (-ln q)^(1 / shape)` and the moments' `Gamma`
+# forms: scipy returns `inf` or `0` at `shape ~ 1e-3`. At `t ~ 1435` the rounding of `t` reaches the answer scaled by
+# `t`, hence `1e-12`; elsewhere `|t| <= 60`, hence `1e-14`.
+_EXTREME_SCALE_CASES = [
+    (1e-3, 5e-324, "isf", 0.0150009, 8.0607141261817301e299, 1e-12),
+    (1e-3, 5e-324, "ppf", 0.9849991, 8.0607141261837277e299, 1e-12),
+    (0.00329469, 5e-324, "mean", None, 8.077418859328813e299, 1e-12),
+    (0.00369448, 5e-324, "std", None, 8.049572510372844e299, 1e-12),
+    (0.125, 1e-320, "isf", 3.5073891964646352e-65, 2.3538264633584512e-303, 1e-14),
+    (0.0625, 5e-324, "ppf", 1 - 2**-40, 6.02492846539555e-301, 1e-14),
+    (0.05, 1e-320, "mean", None, 2.4328749231230245e-302, 1e-14),
+    # The same `std` at `scale = 1` is `1.7e-14` off, so the scale's own share is bounded by `5e-14`.
+    (0.08, 1e-320, "std", None, 3.9383831393642794e-308, 5e-14),
+    # A large `scale` beside `t ~ -1390`, where `exp(t)` alone underflows to `0` though the answer is normal. `t` is
+    # `ln(-ln q) / shape`, so the rounding of `ln(-ln q)` reaches the answer scaled by `1 / shape`.
+    (1e-3, 1e300, "ppf", 0.22047873038769053, 2.1412636992206788e-304, 1e-12),
+    (1e-3, 1e300, "isf", 0.7795212696123095, 2.1412636992203727e-304, 1e-12),
+]
+
+
+@pytest.mark.parametrize(("shape", "scale", "method", "q", "expected", "rel"), _EXTREME_SCALE_CASES, ids=str)
+def test_quantiles_and_moments_hold_under_an_extreme_scale(
+    shape: float,
+    scale: float,
+    method: Literal["ppf", "isf", "mean", "std"],
+    q: float | None,
+    expected: float,
+    rel: float,
+) -> None:
+    """`ppf`, `isf`, `mean` and `std` stay finite and keep their digits wherever the answer is a normal `f64`."""
+    dist = Weibull(shape=shape, scale=scale)
+    expr = getattr(dist, method)() if q is None else getattr(dist, method)(pl.col("q"))
+    got = pl.DataFrame({"q": [q]}).select(r=expr)["r"].item()
+    assert got == pytest.approx(expected, rel=rel, abs=0.0)

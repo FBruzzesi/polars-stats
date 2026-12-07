@@ -829,12 +829,45 @@ pub(crate) fn polynomial(coefficients: &[f64], x: f64) -> f64 {
         .fold(0.0, |acc, coefficient| acc * x + coefficient)
 }
 
-/// `scale * exp(t)` as `(scale * exp(t / 2)) * exp(t / 2)`: `exp(t)` alone overflows past
-/// `t ~ 709.8`, where the answer under a small `scale` is still ordinary; the half exponent holds to
-/// `t ~ 1419`, past which `scale * exp(t)` has left `f64` for every normal `scale`.
+/// `scale * exp(t)` within 1.5 ulp of the exact value wherever it is a finite `f64`, a subnormal `scale`
+/// included. `exp(t)` alone leaves `f64` outside `t` in `[-745, 709.8]`, where the product under an extreme
+/// `scale` is still ordinary. `scale = m 2^e` and `t = n ln 2 + r` are split exactly, so only `m exp(r)`
+/// rounds, and `2^(e + n)` rounds again only where the result is subnormal. Past `|t| = 1500` the result is
+/// `0` or infinite for every finite `scale`, and there, as for a zero or non-finite input, it is the IEEE
+/// product. `n` is floored, not rounded, so `r` keeps one sign: the macOS `exp` costs three times as much
+/// on arguments of mixed sign.
 pub(crate) fn scale_exp(scale: f64, t: f64) -> f64 {
-    let half = (t / 2.0).exp();
-    (scale * half) * half
+    if !(scale.is_finite() && scale != 0.0 && t.abs() <= 1500.0) {
+        return scale * t.exp();
+    }
+    let (mantissa, exponent) = frexp(scale);
+    let n = (t * std::f64::consts::LOG2_E).floor();
+    let r = (t - n * LN2_HI) - n * LN2_LO;
+    let power = (exponent + n as i32).clamp(-1080, 1030);
+    let half_power = power / 2;
+    mantissa * r.exp() * power_of_two(half_power) * power_of_two(power - half_power)
+}
+
+/// fdlibm's split of `ln 2`: `LN2_HI` has 32 significant bits, so `n * LN2_HI` is exact for `|n| < 2^21`.
+const LN2_HI: f64 = 6.931_471_803_691_238e-1;
+const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+
+/// `x = m 2^e` with `|m|` in `[0.5, 1)`, exactly, for a finite nonzero `x`.
+fn frexp(x: f64) -> (f64, i32) {
+    let (x, lift) = if x.abs() < f64::MIN_POSITIVE {
+        (x * power_of_two(64), 64)
+    } else {
+        (x, 0)
+    };
+    let bits = x.to_bits();
+    let biased_exponent = ((bits >> 52) & 0x7ff) as i32;
+    let mantissa = f64::from_bits(bits & !(0x7ff << 52) | (1022 << 52));
+    (mantissa, biased_exponent - 1022 - lift)
+}
+
+/// `2^k` for `k` in `[-1022, 1023]`.
+fn power_of_two(k: i32) -> f64 {
+    f64::from_bits(((k + 1023) as u64) << 52)
 }
 
 /// Which tail of a regularized incomplete gamma or beta: `Lower` is `P(a, t)` or `I_x(a, b)`, `Upper` its

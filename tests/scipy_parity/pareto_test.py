@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from typing import Literal
+
+import polars as pl
 import pytest
 from scipy.stats import pareto as scipy_pareto
 
@@ -53,3 +56,26 @@ def test_method_matches_scipy(case: Case[Pareto], scale: float, shape: float) ->
         value_grid=_value_grid(scale),
         quantiles=_QUANTILES,
     )
+
+
+# A subnormal `scale` under a normal answer: at `shape = 1e-3`, `t ~ 1435` and `q^(-1 / shape)` alone
+# overflows; at `shape = 1` the answer sits near the bottom of the normal range, where a subnormal intermediate would
+# cost digits. Oracled by a 60-digit `mpmath` evaluation of `scale q^(-1 / shape)`: scipy returns `inf` at
+# `shape = 1e-3`. At `t ~ 1435` the rounding of `t` reaches the answer scaled by `t`, hence `1e-12`; elsewhere
+# `t <= 60`, hence `1e-14`.
+_SUBNORMAL_SCALE_CASES = [
+    (5e-324, 1e-3, "isf", 0.238115, 8.0729099592511492e299, 1e-12),
+    (5e-324, 1e-3, "ppf", 0.761885, 8.0729099592520902e299, 1e-12),
+    (1e-320, 1.0, "isf", 4.248354255291589e-18, 2.3538264633584518e-303, 1e-14),
+    (5e-324, 1.0, "isf", 8.75651076269652e-27, 5.6422661860476228e-298, 1e-14),
+]
+
+
+@pytest.mark.parametrize(("scale", "shape", "method", "q", "expected", "rel"), _SUBNORMAL_SCALE_CASES, ids=str)
+def test_inverses_hold_under_a_subnormal_scale(
+    scale: float, shape: float, method: Literal["ppf", "isf"], q: float, expected: float, rel: float
+) -> None:
+    """`ppf` and `isf` stay finite and keep their digits wherever `scale q^(-1 / shape)` is a normal `f64`."""
+    dist = Pareto(scale=scale, shape=shape)
+    got = pl.DataFrame({"q": [q]}).select(r=getattr(dist, method)(pl.col("q")))["r"].item()
+    assert got == pytest.approx(expected, rel=rel, abs=0.0)

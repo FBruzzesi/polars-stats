@@ -105,3 +105,26 @@ def test_inverses_match_scipy_in_both_tails(shape: float, method: Literal["ppf",
     got = frame.select(r=getattr(InverseGamma(shape=shape, scale=1.0), method)(pl.col("q")))["r"]
     expected = pl.Series(values=getattr(scipy_invgamma(a=shape), method)(_INVERSE_QUANTILES))
     assert_series_equal(got, expected, rel_tol=1e-12, abs_tol=0.0, check_names=False)
+
+
+# A subnormal `scale` under a normal answer: at `shape = 1e-3` the standard quantile `y` is `exp(-1435)`, so `1 / y`
+# alone overflows; at `shape = 0.05` the answer sits near the bottom of the normal range, where a subnormal
+# intermediate would cost digits. Oracled by a 60-digit `mpmath` evaluation of `scale / y`: scipy returns `inf` at
+# `shape = 1e-3`. At `ln y ~ -1435` the rounding of `ln y` reaches the answer scaled by `1435`, hence `1e-12`;
+# elsewhere `|ln y| <= 60`, hence `1e-14`.
+_SUBNORMAL_SCALE_CASES = [
+    (1e-3, 5e-324, "ppf", 0.7617473483, 8.06057969092763e299, 1e-12),
+    (1e-3, 5e-324, "isf", 0.2382526517, 8.0605796909266909e299, 1e-12),
+    (0.05, 1e-320, "ppf", 0.87, 9.002661958748502e-303, 1e-14),
+    (0.05, 1e-320, "isf", 0.13, 9.002661958748502e-303, 1e-14),
+]
+
+
+@pytest.mark.parametrize(("shape", "scale", "method", "q", "expected", "rel"), _SUBNORMAL_SCALE_CASES, ids=str)
+def test_inverses_hold_under_a_subnormal_scale(
+    shape: float, scale: float, method: Literal["ppf", "isf"], q: float, expected: float, rel: float
+) -> None:
+    """`ppf` and `isf` stay finite and keep their digits wherever `scale / y` is a normal `f64`."""
+    dist = InverseGamma(shape=shape, scale=scale)
+    got = pl.DataFrame({"q": [q]}).select(r=getattr(dist, method)(pl.col("q")))["r"].item()
+    assert got == pytest.approx(expected, rel=rel, abs=0.0)

@@ -122,3 +122,22 @@ def test_inverses_on_a_dof_column_match_scipy() -> None:
     frozen = scipy_t(dofs, loc=_LOC, scale=_SCALE)
     assert_series_equal(got["ppf"], pl.Series(values=frozen.ppf(qs)), rel_tol=1e-12, abs_tol=0.0, check_names=False)
     assert_series_equal(got["isf"], pl.Series(values=frozen.isf(qs)), rel_tol=1e-12, abs_tol=0.0, check_names=False)
+
+
+# A subnormal `scale` under a standard quantile `|t| ~ exp(1435)` that overflows on its own: `scale |t|` is still
+# normal. Oracled by a 60-digit `mpmath` solve of the regularized incomplete beta tail: scipy returns `1.05e-171`.
+# The rounding of `ln |t|` in the solve reaches the answer scaled by `1435`, hence `1e-12`.
+_SUBNORMAL_SCALE_CASES = [
+    (1e-3, 5e-324, "isf", 0.11856501791959614, 8.0605780587846663e299),
+    (1e-3, 5e-324, "ppf", 0.11856501791959614, -8.060578058784667e299),
+]
+
+
+@pytest.mark.parametrize(("dof", "scale", "method", "q", "expected"), _SUBNORMAL_SCALE_CASES, ids=str)
+def test_inverses_hold_under_a_subnormal_scale(
+    dof: float, scale: float, method: Literal["ppf", "isf"], q: float, expected: float
+) -> None:
+    """`ppf` and `isf` stay finite wherever `scale |t|` is, though `|t|` itself overflows."""
+    dist = StudentsT(dof=dof, loc=0.0, scale=scale)
+    got = pl.DataFrame({"q": [q]}).select(r=getattr(dist, method)(pl.col("q")))["r"].item()
+    assert got == pytest.approx(expected, rel=1e-12, abs=0.0)
