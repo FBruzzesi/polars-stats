@@ -43,10 +43,6 @@ class InverseGamma(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._shape, self._scale)
 
-    @property
-    def _validated_params(self) -> pl.Expr:
-        return self._validated("scale", self._scale)
-
     def mean(self) -> pl.Expr:
         """Expected value, ``scale / (shape - 1)`` for ``shape > 1``, else ``+inf``."""
         return self._param_plugin("mean")

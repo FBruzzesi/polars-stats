@@ -12,8 +12,8 @@ use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::{self, IncompleteGamma};
 use crate::distributions::{
-    coerce_f64, moment, on_unit_interval, scale_exp, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    coerce_f64, moment, on_unit_interval, scale_exp, value_keyed_derived_ternary, ParamDomain,
+    ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -261,12 +261,6 @@ fn inversegamma_ppf_scalar(inputs: &[Series], kwargs: InverseGammaParams) -> Pol
 #[polars_expr(output_type=Float64)]
 fn inversegamma_isf_scalar(inputs: &[Series], kwargs: InverseGammaParams) -> PolarsResult<Series> {
     kwargs.value_keyed(&inputs[0], ScaledInverseGamma::new, isf_value)
-}
-
-/// The validated `scale`, `_validated_params` on the Python side. The moments validate inside their own plugins.
-#[polars_expr(output_type=Float64)]
-fn inversegamma_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
 }
 
 /// Differential entropy (nats), `shape + ln(scale) + ln Gamma(shape) - (1 + shape) psi(shape)`. From `gamma.rs`'s

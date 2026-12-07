@@ -15,7 +15,7 @@ use statrs::function::erf::erfc_inv;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
-    bracketed_newton, coerce_f64, expm1, moment, on_unit_interval, polynomial, validated_pair,
+    bracketed_newton, coerce_f64, expm1, moment, on_unit_interval, polynomial,
     value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
@@ -822,12 +822,6 @@ fn gamma_ppf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Seri
 #[polars_expr(output_type=Float64)]
 fn gamma_isf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
     kwargs.value_keyed(&inputs[0], ScaledGamma::new, isf_value)
-}
-
-/// The validated `rate`, which the Python moments gate on.
-#[polars_expr(output_type=Float64)]
-fn gamma_rate(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
 }
 
 /// From this shape the entropy is its asymptotic series: statrs' `shape + ln_gamma(shape) +

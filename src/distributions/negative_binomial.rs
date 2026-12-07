@@ -15,7 +15,7 @@ use statrs::distribution::Gamma;
 use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, moment, validated_pair,
+    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, moment,
     value_keyed_derived_ternary, DiscreteTails, ParamDomain, ParamPair, Rule, ScalarParams, Tail,
     Tails,
 };
@@ -48,12 +48,6 @@ impl ScalarParams<2> for NegativeBinomialParams {
     fn args(&self) -> [f64; 2] {
         [self.r, self.p]
     }
-}
-
-/// The validated `p`, which the Python moments gate on.
-#[polars_expr(output_type=Float64)]
-fn negativebinomial_p(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
 }
 
 #[polars_expr(output_type=Float64)]

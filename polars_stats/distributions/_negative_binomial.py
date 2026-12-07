@@ -44,10 +44,6 @@ class NegativeBinomial(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._r, self._p)
 
-    @property
-    def _validated_params(self) -> pl.Expr:
-        return self._validated("p", self._p)
-
     def mean(self) -> pl.Expr:
         """Expected value, ``r * (1 - p) / p``."""
         return self._param_plugin("mean")
