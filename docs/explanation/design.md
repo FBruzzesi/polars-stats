@@ -111,13 +111,13 @@ raises the same `ComputeError` as the sampler and value-keyed methods rather tha
 column, before any row is built.
 
 For all-scalar parameters the same plugin is called on length-1 `pl.lit` inputs, so its elementwise closure runs once.
-The validated quantity (or, for `Beta.entropy`, `Binomial.entropy`, `Gamma.entropy`, `ChiSquared.entropy`,
-`InverseGamma.entropy`, `Poisson.entropy` and `Weibull`'s `mean` / `variance` / `std`, the moment itself) is returned
-behind a `pl.when(...)` validity gate. Nothing in the expression is longer than one row, so the moment is a *scalar*
-column that polars broadcasts wherever it meets a longer one; only the standalone height differs
-(`df.select(Normal(0.0, 1.0).variance())` is one row). This needs no new plugin and no kwargs, only the existing
-validators called on fewer rows. The two spellings can disagree in the last
-bit; see [Numerical accuracy](accuracy.md#structural).
+The validated quantity (or, for the `entropy` of `Beta`, `Binomial`, `ChiSquared`, `Gamma`, `InverseGamma` and
+`Poisson`, and the `mean` / `variance` / `std` of `Gamma`, `InverseGamma`, `NegativeBinomial`, `Pareto` and `Weibull`,
+the moment itself) is returned behind a `pl.when(...)` validity gate. Nothing in the expression is longer than one
+row, so the moment is a *scalar* column that polars broadcasts wherever it meets a longer one; only the standalone
+height differs (`df.select(Normal(0.0, 1.0).variance())` is one row). This needs no new plugin and no kwargs, only the
+existing validators called on fewer rows. The two spellings can disagree in the last bit; see
+[Numerical accuracy](accuracy.md#structural).
 
 It is the same "constant parameters take a fast path" idea as the sampler, applied to validation: nothing leaves Rust,
 and the raise contract is unchanged (pinned by `moment_test.py` and the `*_scalar` validation tests). For a constant,

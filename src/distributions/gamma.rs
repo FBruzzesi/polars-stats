@@ -15,7 +15,7 @@ use statrs::function::erf::erfc_inv;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
-    bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, polynomial, validated_pair,
+    bracketed_newton, coerce_f64, expm1, moment, on_unit_interval, polynomial, validated_pair,
     value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
@@ -863,13 +863,31 @@ pub(super) fn entropy(shape: f64, rate: f64) -> f64 {
 /// Differential entropy (nats): digamma has no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn gamma_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        |shape, rate| Ok(entropy(shape, rate)),
-    )
+    moment(inputs, check_params, entropy)
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, rate| shape / rate)
+}
+
+/// `sqrt(shape) / rate`, which [`gamma_variance`] squares: `rate^2` alone over- and underflows where the variance
+/// does not, and `sqrt(x * x)` is `x`, so `std` is the exact root of `variance`.
+fn standard_deviation(shape: f64, rate: f64) -> f64 {
+    shape.sqrt() / rate
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, rate| {
+        let deviation = standard_deviation(shape, rate);
+        deviation * deviation
+    })
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_std(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, standard_deviation)
 }
 
 #[inline]

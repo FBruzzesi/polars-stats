@@ -261,16 +261,23 @@ class DistSpec:
     support: Callable[[tuple[float, ...]], list[float]] | None = None
 
     def build(
-        self, regime: Regime, params: tuple[float, ...] | None = None, mask: pl.Expr | None = None
+        self,
+        regime: Regime | tuple[Regime, ...],
+        params: tuple[float, ...] | None = None,
+        mask: pl.Expr | None = None,
     ) -> _UnivariateDistribution:
-        """The distribution with every parameter spelled in `regime`.
+        """The distribution with every parameter spelled in `regime`, or each in its own when `regime` is a tuple.
 
         `params` defaults to `example`. The `name` regime ignores it and reads the contract frame
         instead, since a column name carries no value of its own.
         """
-        values = self.example if params is None else params
+        pairs = self.pairs(params)
+        regimes = regime if isinstance(regime, tuple) else (regime,) * len(pairs)
         return self.cls(
-            **{p.name: _spell(regime, p, v, mask, first=i == 0) for i, (p, v) in enumerate(self.pairs(values))}
+            **{
+                p.name: _spell(spelling, p, v, mask, first=i == 0)
+                for i, ((p, v), spelling) in enumerate(zip(pairs, regimes, strict=True))
+            }
         )
 
     def pairs(self, params: tuple[float, ...] | None = None) -> tuple[tuple[Param, float], ...]:
@@ -937,33 +944,25 @@ SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in A
 CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 
-# These specs compute a moment in Polars, not in a Rust body, so with constant parameters their
-# operands are length-1 literals that polars may fold differently from the column kernel. Every IEEE
-# operation is exactly rounded, so the measured 1-ULP gap (Uniform's `variance` / `std`) is a
-# different operation *order*, not a different formula. Extend from a failing assertion, never by
-# widening the tolerance. There is no value-keyed counterpart: every value-keyed method runs in Rust,
-# so one body feeds both routings and they are bit-exact by construction.
+# A moment computed in Polars sees its constant parameters as length-1 literals that polars may divide by
+# differently from the column kernel, and a `std` formed directly rounds differently from `variance().sqrt()`.
+# Extend from a failing assertion, never by widening the tolerance. There is no value-keyed counterpart: every
+# value-keyed method runs in Rust, so one body feeds both routings and they are bit-exact by construction.
 ULP_TOLERANT_MOMENTS: dict[DistributionName, frozenset[Moment]] = {
-    "uniform": frozenset({"variance", "std"}),
     "geometric": frozenset({"std", "entropy"}),
-    "gamma": frozenset({"variance", "std"}),
     "negativebinomial": frozenset({"std"}),
     "triangular": frozenset({"std"}),
     "inversegamma": frozenset({"std"}),
 }
 """The `(spec, moment)` pairs that compare to `ULP_REL_TOL` instead of bit-exactly.
 
-Keyed by moment, not by spec: `uniform`'s `mean` and `median` and `geometric`'s `mean` and `variance`
-are bit-exact, and keying the whole spec silently relaxed them too.
+Keyed by moment, not by spec: `geometric`'s `mean` and `variance` are bit-exact, and keying the whole spec
+silently relaxed them too.
 
-`geometric`'s two are here for a narrower reason than `uniform`'s: both divide by the parameter
-itself, and `col`'s `pl.repeat` keeps `p` in polars' scalar-backed representation, whose division
-kernel is a reciprocal multiply rather than an exactly-rounded divide. A materialised `p` column and
-a `pl.lit(pl.Series(...))` one both stay bit-exact against the fast path (0 divergences over 300
+`geometric`'s two divide by the parameter itself, and `col`'s `pl.repeat` keeps `p` in polars' scalar-backed
+representation, whose division kernel is a reciprocal multiply rather than an exactly-rounded divide. A materialised
+`p` column and a `pl.lit(pl.Series(...))` one both stay bit-exact against the fast path (0 divergences over 300
 random `p`); only the `pl.repeat` spelling moves the last bit.
-
-`gamma`'s two are the same mechanism on `sqrt(shape) / rate`, which `variance` squares: 73 of 300 random
-`(shape, rate)` move the last bit under `pl.repeat`, a materialised pair none.
 
 `negativebinomial`'s `std` is `sqrt(r (1 - p)) / p`, which `variance().sqrt()` rounds differently in the last bit;
 the direct form is kept because squaring `p` overflows first, as `geometric`'s. `triangular`'s is the same trade on

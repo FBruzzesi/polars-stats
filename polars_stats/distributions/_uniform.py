@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
     from polars_stats._typing import DistributionName, IntoExprColumn
 
+_ROOT_ONE_TWELFTH = math.sqrt(ONE_TWELFTH)
+"""`1 / sqrt(12)`, multiplied by for the reason `ONE_TWELFTH` is."""
+
 
 class Uniform(ContinuousDistribution):
     """Continuous uniform distribution over ``[min, max]``.
@@ -70,7 +73,7 @@ class Uniform(ContinuousDistribution):
 
         Not ``variance().sqrt()``: squaring and unsquaring the span saturates about 300 decades earlier.
         """
-        return self.range / math.sqrt(12)
+        return self.range * _ROOT_ONE_TWELFTH
 
     def median(self) -> pl.Expr:
         """Median, ``(min + max) / 2``."""

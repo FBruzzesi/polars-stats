@@ -15,7 +15,7 @@ use statrs::distribution::Gamma;
 use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, validated_pair,
+    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, moment, validated_pair,
     value_keyed_derived_ternary, DiscreteTails, ParamDomain, ParamPair, Rule, ScalarParams, Tail,
     Tails,
 };
@@ -54,6 +54,22 @@ impl ScalarParams<2> for NegativeBinomialParams {
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_p(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
+}
+
+#[polars_expr(output_type=Float64)]
+fn negativebinomial_mean(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |r, p| r * (1.0 - p) / p)
+}
+
+#[polars_expr(output_type=Float64)]
+fn negativebinomial_variance(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |r, p| r * (1.0 - p) / (p * p))
+}
+
+/// `sqrt(r (1 - p)) / p`, not the root of the variance: `p^2` underflows about 150 decades earlier.
+#[polars_expr(output_type=Float64)]
+fn negativebinomial_std(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |r, p| (r * (1.0 - p)).sqrt() / p)
 }
 
 /// `r`, `p` and `q = 1 - p`, each logarithm read off the smaller of `p` and `q`: `ln q` is `ln_1p(-p)` below

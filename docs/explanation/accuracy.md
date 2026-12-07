@@ -115,14 +115,13 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   99% of random supports of width `< 20` drawn from `[2**62, 2**63)`, because the bounds themselves
   are not representable there. It never happens for a support wider than one float step, nor anywhere
   inside `±2**53`.
-* **A constant parameter and a column parameter can differ in the last bit**: `Uniform(-2.5, 7.5).variance()`
-  and `Uniform(pl.col("lo"), pl.col("hi")).variance()` evaluate the same closed form, but polars folds the
-  constant spelling over one row and the column spelling over `n`, and the two kernels do not round
-  identically. It reaches the methods evaluated as polars expressions rather than in Rust:
-  `Uniform.variance` / `.std`, `Geometric.std` / `.entropy`, `Gamma.variance` / `.std`, `NegativeBinomial.std`
-  and `Triangular.std`.
-  The difference is at or below `1e-15` relative, roughly 4x a double's ULP. Everything backed by `statrs`
-  runs the same Rust body either way and stays bit-identical.
+* **A constant parameter and a column parameter can differ in the last bit**: polars divides a column by a
+  scalar as a multiply by the scalar's reciprocal, which rounds twice, and by another column exactly, so a
+  closed form evaluated as a polars expression can round differently depending on which of its parameters
+  are columns. Every moment that divides by a parameter is therefore computed in Rust, where one body serves
+  every routing. What remains are `Geometric.std` / `.entropy` and `Triangular.std`, evaluated as polars
+  expressions, at or below `1e-15` relative, roughly 4x a double's ULP. Everything else runs the same Rust
+  body either way and stays bit-identical.
 
     `Geometric`'s two are narrower than the rest: both divide by `p`, and only a `pl.repeat(p, n=pl.len())`
     parameter moves the last bit, because polars keeps that spelling scalar-backed and divides by it with a

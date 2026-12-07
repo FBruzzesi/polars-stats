@@ -11,8 +11,8 @@ use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::{self, IncompleteGamma};
 use crate::distributions::{
-    coerce_f64, on_unit_interval, param_keyed, scale_exp, validated_pair,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    coerce_f64, moment, on_unit_interval, scale_exp, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -289,13 +289,45 @@ fn entropy(shape: f64, scale: f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        |shape, scale| Ok(entropy(shape, scale)),
-    )
+    moment(inputs, check_params, entropy)
+}
+
+/// `scale / (shape - 1)`, `+inf` for `shape <= 1`, where the integral diverges.
+#[polars_expr(output_type=Float64)]
+fn inversegamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, scale| {
+        if shape > 1.0 {
+            scale / (shape - 1.0)
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+/// `spread (spread / (shape - 2))` with `spread = scale / (shape - 1)`, `+inf` for `shape <= 2`: `spread^2` alone
+/// over- and underflows where the variance does not.
+#[polars_expr(output_type=Float64)]
+fn inversegamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, scale| {
+        if shape > 2.0 {
+            let spread = scale / (shape - 1.0);
+            spread * (spread / (shape - 2.0))
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+/// `scale / ((shape - 1) sqrt(shape - 2))`, `+inf` for `shape <= 2`.
+#[polars_expr(output_type=Float64)]
+fn inversegamma_std(inputs: &[Series]) -> PolarsResult<Series> {
+    moment(inputs, check_params, |shape, scale| {
+        if shape > 2.0 {
+            scale / (shape - 1.0) / (shape - 2.0).sqrt()
+        } else {
+            f64::INFINITY
+        }
+    })
 }
 
 /// statrs draws `1 / Gamma(shape, rate = scale)`. At a small `shape` the gamma draw underflows to `0` and the draw

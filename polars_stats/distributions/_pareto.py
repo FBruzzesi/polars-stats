@@ -1,18 +1,13 @@
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, ClassVar
-
-import polars as pl
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    import polars as pl
 
-_MEAN_DIVERGES_AT = 1
-_VARIANCE_DIVERGES_AT = 2
-"""Largest `shape` at which the mean, respectively the variance, integral still diverges."""
+    from polars_stats._typing import DistributionName, IntoExprColumn
 
 
 class Pareto(ContinuousDistribution):
@@ -55,21 +50,18 @@ class Pareto(ContinuousDistribution):
 
     def mean(self) -> pl.Expr:
         """Expected value, ``shape * scale / (shape - 1)`` for ``shape > 1``, else ``+inf``."""
-        finite = self._scale * (self._shape / (self._shape - 1))
-        return self._moment(pl.when(self._shape > _MEAN_DIVERGES_AT).then(finite).otherwise(math.inf))
+        return self._param_plugin("mean")
 
     def variance(self) -> pl.Expr:
         """Variance, ``scale**2 * shape / ((shape - 1)**2 * (shape - 2))`` for ``shape > 2``, else ``+inf``."""
-        finite = (self._scale / (self._shape - 1)) ** 2 * (self._shape / (self._shape - 2))
-        return self._moment(pl.when(self._shape > _VARIANCE_DIVERGES_AT).then(finite).otherwise(math.inf))
+        return self._param_plugin("variance")
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``scale / (shape - 1) * sqrt(shape / (shape - 2))`` for ``shape > 2``, else ``+inf``.
 
         Not ``variance().sqrt()``: squaring and unsquaring the scale saturates about 300 decades earlier.
         """
-        finite = self._scale / (self._shape - 1) * (self._shape / (self._shape - 2)).sqrt()
-        return self._moment(pl.when(self._shape > _VARIANCE_DIVERGES_AT).then(finite).otherwise(math.inf))
+        return self._param_plugin("std")
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``log(scale / shape) + 1 / shape + 1``.
