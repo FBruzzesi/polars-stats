@@ -58,12 +58,12 @@ def test_method_matches_scipy(case: Case[Pareto], scale: float, shape: float) ->
     )
 
 
-# `scale exp(t)` where the product formed in halves, `(scale exp(t / 2)) exp(t / 2)`, fails under a subnormal `scale`:
-# past `t ~ 1419.6`, where `exp(t / 2)` overflows though the answer is finite, and where `scale exp(t / 2)` is subnormal
-# and the answer is not, so the second factor scales up a truncated product. Oracled by a 60-digit `mpmath` evaluation
-# of `scale q^(-1 / shape)`; scipy forms the same product. Where `t ~ 1454`, `t` is itself rounded upstream and `exp`
-# scales that rounding by `t`, hence `1e-12`; elsewhere `t` is at most `60`, hence `1e-14`.
-_SCALE_EXP_CASES = [
+# A subnormal `scale` under a normal answer: at `shape = 1e-3`, `t ~ 1435` and `q^(-1 / shape)` alone
+# overflows; at `shape = 1` the answer sits near the bottom of the normal range, where a subnormal intermediate would
+# cost digits. Oracled by a 60-digit `mpmath` evaluation of `scale q^(-1 / shape)`: scipy returns `inf` at
+# `shape = 1e-3`. At `t ~ 1435` the rounding of `t` reaches the answer scaled by `t`, hence `1e-12`; elsewhere
+# `t <= 60`, hence `1e-14`.
+_SUBNORMAL_SCALE_CASES = [
     (5e-324, 1e-3, "isf", 0.238115, 8.0729099592511492e299, 1e-12),
     (5e-324, 1e-3, "ppf", 0.761885, 8.0729099592520902e299, 1e-12),
     (1e-320, 1.0, "isf", 4.248354255291589e-18, 2.3538264633584518e-303, 1e-14),
@@ -71,7 +71,7 @@ _SCALE_EXP_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("scale", "shape", "method", "q", "expected", "rel"), _SCALE_EXP_CASES, ids=str)
+@pytest.mark.parametrize(("scale", "shape", "method", "q", "expected", "rel"), _SUBNORMAL_SCALE_CASES, ids=str)
 def test_inverses_hold_under_a_subnormal_scale(
     scale: float, shape: float, method: Literal["ppf", "isf"], q: float, expected: float, rel: float
 ) -> None:

@@ -66,13 +66,12 @@ def test_method_matches_scipy(case: Case[Weibull], shape: float, scale: float) -
     )
 
 
-# `scale exp(t)` where the product formed in halves, `(scale exp(t / 2)) exp(t / 2)`, fails under a subnormal `scale`:
-# past `t ~ 1419.6`, where `exp(t / 2)` overflows though the answer is finite, and where `scale exp(t / 2)` is subnormal
-# and the answer is not, so the second factor scales up a truncated product. Oracled by a 60-digit `mpmath` evaluation
-# of `scale (-ln q)^(1 / shape)` and the moments' `Gamma` forms; scipy forms the same product. Where `t ~ 1454`, `t` is
-# itself rounded upstream and `exp` scales that rounding by `t`, hence `1e-12`; elsewhere `t` is at most `60`, hence
-# `1e-14`.
-_SCALE_EXP_CASES = [
+# An extreme `scale` under a normal answer, read as `scale exp(t)`: at `shape ~ 1e-3`, `t ~ 1435` and `exp(t)` alone
+# overflows; at the larger shapes the answer sits near the bottom of the normal range, where a subnormal intermediate
+# would cost digits. Oracled by a 60-digit `mpmath` evaluation of `scale (-ln q)^(1 / shape)` and the moments' `Gamma`
+# forms: scipy returns `inf` or `0` at `shape ~ 1e-3`. At `t ~ 1435` the rounding of `t` reaches the answer scaled by
+# `t`, hence `1e-12`; elsewhere `|t| <= 60`, hence `1e-14`.
+_EXTREME_SCALE_CASES = [
     (1e-3, 5e-324, "isf", 0.0150009, 8.0607141261817301e299, 1e-12),
     (1e-3, 5e-324, "ppf", 0.9849991, 8.0607141261837277e299, 1e-12),
     (0.00329469, 5e-324, "mean", None, 8.077418859328813e299, 1e-12),
@@ -83,14 +82,14 @@ _SCALE_EXP_CASES = [
     # The same `std` at `scale = 1` is `1.7e-14` off, so the scale's own share is bounded by `5e-14`.
     (0.08, 1e-320, "std", None, 3.9383831393642794e-308, 5e-14),
     # A large `scale` beside `t ~ -1390`, where `exp(t)` alone underflows to `0` though the answer is normal. `t` is
-    # `ln(E) / shape`, so the rounding of `ln(E)` reaches the answer scaled by `1 / shape`.
+    # `ln(-ln q) / shape`, so the rounding of `ln(-ln q)` reaches the answer scaled by `1 / shape`.
     (1e-3, 1e300, "ppf", 0.22047873038769053, 2.1412636992206788e-304, 1e-12),
     (1e-3, 1e300, "isf", 0.7795212696123095, 2.1412636992203727e-304, 1e-12),
 ]
 
 
-@pytest.mark.parametrize(("shape", "scale", "method", "q", "expected", "rel"), _SCALE_EXP_CASES, ids=str)
-def test_scale_times_exponent_holds_under_an_extreme_scale(
+@pytest.mark.parametrize(("shape", "scale", "method", "q", "expected", "rel"), _EXTREME_SCALE_CASES, ids=str)
+def test_quantiles_and_moments_hold_under_an_extreme_scale(
     shape: float,
     scale: float,
     method: Literal["ppf", "isf", "mean", "std"],

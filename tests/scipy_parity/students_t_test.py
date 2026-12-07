@@ -124,17 +124,16 @@ def test_inverses_on_a_dof_column_match_scipy() -> None:
     assert_series_equal(got["isf"], pl.Series(values=frozen.isf(qs)), rel_tol=1e-12, abs_tol=0.0, check_names=False)
 
 
-# `scale |t|` past `|t| ~ 1.8e308`, read as `scale exp(ln |t|)`: under a subnormal `scale` the answer stays finite
-# to `ln |t| ~ 1454.2`, past the `1419.6` where `exp(ln |t| / 2)` overflows. Oracled by a 60-digit `mpmath` solve of
-# the regularized incomplete beta tail; scipy forms the same product. `ln |t|` is itself rounded by the solve and
-# `exp` scales that rounding by `ln |t|`, hence `1e-12`.
-_SCALE_EXP_CASES = [
+# A subnormal `scale` under a standard quantile `|t| ~ exp(1435)` that overflows on its own: `scale |t|` is still
+# normal. Oracled by a 60-digit `mpmath` solve of the regularized incomplete beta tail: scipy returns `1.05e-171`.
+# The rounding of `ln |t|` in the solve reaches the answer scaled by `1435`, hence `1e-12`.
+_SUBNORMAL_SCALE_CASES = [
     (1e-3, 5e-324, "isf", 0.11856501791959614, 8.0605780587846663e299),
     (1e-3, 5e-324, "ppf", 0.11856501791959614, -8.060578058784667e299),
 ]
 
 
-@pytest.mark.parametrize(("dof", "scale", "method", "q", "expected"), _SCALE_EXP_CASES, ids=str)
+@pytest.mark.parametrize(("dof", "scale", "method", "q", "expected"), _SUBNORMAL_SCALE_CASES, ids=str)
 def test_inverses_hold_under_a_subnormal_scale(
     dof: float, scale: float, method: Literal["ppf", "isf"], q: float, expected: float
 ) -> None:
