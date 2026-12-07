@@ -44,6 +44,16 @@ _UNIMPLEMENTED_PAIRS = [
 ]
 
 
+_STD_IS_NOT_THE_ROOT: frozenset[DistributionName] = frozenset({"negativebinomial", "triangular", "inversegamma"})
+"""The specs whose `std` is a direct form that `variance().sqrt()` rounds differently in the last bit, so the two
+compare to `ULP_REL_TOL`. Each direct form is kept because the variance's square over- or underflows first.
+
+`negativebinomial`'s is `sqrt(r (1 - p)) / p` against a `variance` over `p**2`. `triangular`'s is
+`width sqrt(1 - below above / width**2) / sqrt(18)`, whose `variance` squares the spans either side of the mode.
+`inversegamma`'s is `scale / (shape - 1) / sqrt(shape - 2)` against a `variance` that squares `scale / (shape - 1)`.
+"""
+
+
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_std_is_the_square_root_of_variance(spec: DistSpec, regime: Regime) -> None:
     """`std()` is `variance().sqrt()`, which the base class composes and a subclass may override.
@@ -55,7 +65,7 @@ def test_std_is_the_square_root_of_variance(spec: DistSpec, regime: Regime) -> N
     dist = spec.build(regime)
 
     got = frame.select(std=dist.std(), root=dist.variance().sqrt())
-    exact = compares_bit_exactly(spec.name, "std")
+    exact = compares_bit_exactly(spec.name, "std") and spec.name not in _STD_IS_NOT_THE_ROOT
     assert_series_equal(
         got["std"], got["root"], check_names=False, check_exact=exact, rel_tol=ULP_REL_TOL, abs_tol=ULP_ABS_TOL
     )

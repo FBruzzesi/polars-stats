@@ -945,14 +945,11 @@ CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 
 # A moment computed in Polars sees its constant parameters as length-1 literals that polars may divide by
-# differently from the column kernel, and a `std` formed directly rounds differently from `variance().sqrt()`.
-# Extend from a failing assertion, never by widening the tolerance. There is no value-keyed counterpart: every
-# value-keyed method runs in Rust, so one body feeds both routings and they are bit-exact by construction.
+# differently from the column kernel. Extend from a failing assertion, never by widening the tolerance. There is no
+# value-keyed counterpart: every value-keyed method runs in Rust, so one body feeds both routings and they are
+# bit-exact by construction.
 ULP_TOLERANT_MOMENTS: dict[DistributionName, frozenset[Moment]] = {
     "geometric": frozenset({"std", "entropy"}),
-    "negativebinomial": frozenset({"std"}),
-    "triangular": frozenset({"std"}),
-    "inversegamma": frozenset({"std"}),
 }
 """The `(spec, moment)` pairs that compare to `ULP_REL_TOL` instead of bit-exactly.
 
@@ -963,11 +960,6 @@ silently relaxed them too.
 representation, whose division kernel is a reciprocal multiply rather than an exactly-rounded divide. A materialised
 `p` column and a `pl.lit(pl.Series(...))` one both stay bit-exact against the fast path (0 divergences over 300
 random `p`); only the `pl.repeat` spelling moves the last bit.
-
-`negativebinomial`'s `std` is `sqrt(r (1 - p)) / p`, which `variance().sqrt()` rounds differently in the last bit;
-the direct form is kept because squaring `p` overflows first, as `geometric`'s. `triangular`'s is the same trade on
-`width sqrt(1 - below above / width**2) / sqrt(18)`, whose `variance` squares the spans either side of the mode.
-`inversegamma`'s is `scale / (shape - 1) / sqrt(shape - 2)` against a `variance` that squares `scale / (shape - 1)`.
 """
 
 

@@ -38,7 +38,7 @@ the family, the off-support points from `bounds`, and the non-finite invalid swe
 `polars_stats.__all__` against the rows, so a distribution exported without a row fails a test rather than being
 silently skipped.
 
-Five sparse per-distribution tables sit outside the row, because most distributions have no entry and a field that is
+Six sparse per-distribution tables sit outside the row, because most distributions have no entry and a field that is
 empty more often than not is a bespoke fact wearing a row's clothes. A table more than one module reads lives in
 `_registry.py` beside the rows; one only its own test file reads stays in that file.
 
@@ -49,8 +49,9 @@ empty more often than not is a bespoke fact wearing a row's clothes. A table mor
 | `UNDEFINED_MOMENTS` | `_registry.py` | the `(spec, moment)` pairs with no value, pinned to null on every valid row |
 | `UNIMPLEMENTED_MOMENTS` | `_registry.py` | the `(spec, moment)` pairs that raise `NotImplementedError`, skipped by the shared moment contracts |
 | `_DENSITY_AT_ENDPOINT` | `support_test.py` | the density *at* a finite support endpoint |
+| `_STD_IS_NOT_THE_ROOT` | `moments_test.py` | the specs whose direct-form `std` is not bit-exactly `variance().sqrt()` |
 
-None is invisible. Four are keyed by `DistributionName`, and each `DEGENERATE` entry names its distribution as one,
+None is invisible. Five are keyed by `DistributionName`, and each `DEGENERATE` entry names its distribution as one,
 so a mistyped name is a type error. `registry_test.py` also ties the four in `_registry.py` back to `ALL_SPECS`, and
 `_DENSITY_AT_ENDPOINT` is asserted present whenever the support has a finite endpoint.
 
