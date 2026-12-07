@@ -105,3 +105,26 @@ def test_inverses_match_scipy_in_both_tails(shape: float, method: Literal["ppf",
     got = frame.select(r=getattr(InverseGamma(shape=shape, scale=1.0), method)(pl.col("q")))["r"]
     expected = pl.Series(values=getattr(scipy_invgamma(a=shape), method)(_INVERSE_QUANTILES))
     assert_series_equal(got, expected, rel_tol=1e-12, abs_tol=0.0, check_names=False)
+
+
+# `scale exp(t)` where the product formed in halves, `(scale exp(t / 2)) exp(t / 2)`, fails under a subnormal `scale`:
+# past `t ~ 1419.6`, where `exp(t / 2)` overflows though the answer is finite, and where `scale exp(t / 2)` is subnormal
+# and the answer is not, so the second factor scales up a truncated product. Oracled by a 60-digit `mpmath` evaluation
+# of `scale / y`, `y` the standard gamma quantile; scipy forms the same product. Where `t ~ 1454`, `t` is itself rounded
+# upstream and `exp` scales that rounding by `t`, hence `1e-12`; elsewhere `t` is at most `60`, hence `1e-14`.
+_SCALE_EXP_CASES = [
+    (1e-3, 5e-324, "ppf", 0.7617473483, 8.06057969092763e299, 1e-12),
+    (1e-3, 5e-324, "isf", 0.2382526517, 8.0605796909266909e299, 1e-12),
+    (0.05, 1e-320, "ppf", 0.87, 9.002661958748502e-303, 1e-14),
+    (0.05, 1e-320, "isf", 0.13, 9.002661958748502e-303, 1e-14),
+]
+
+
+@pytest.mark.parametrize(("shape", "scale", "method", "q", "expected", "rel"), _SCALE_EXP_CASES, ids=str)
+def test_inverses_hold_under_a_subnormal_scale(
+    shape: float, scale: float, method: Literal["ppf", "isf"], q: float, expected: float, rel: float
+) -> None:
+    """`ppf` and `isf` stay finite and keep their digits wherever `scale / y` is a normal `f64`."""
+    dist = InverseGamma(shape=shape, scale=scale)
+    got = pl.DataFrame({"q": [q]}).select(r=getattr(dist, method)(pl.col("q")))["r"].item()
+    assert got == pytest.approx(expected, rel=rel, abs=0.0)
