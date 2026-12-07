@@ -102,3 +102,22 @@ def test_quantiles_and_moments_hold_under_an_extreme_scale(
     expr = getattr(dist, method)() if q is None else getattr(dist, method)(pl.col("q"))
     got = pl.DataFrame({"q": [q]}).select(r=expr)["r"].item()
     assert got == pytest.approx(expected, rel=rel, abs=0.0)
+
+
+# A tiny `shape` under a huge `scale`, at `x << scale`: `shape / scale` is subnormal or zero while the density is not,
+# since `(x / scale) ** (shape - 1)` lifts it back. Oracled by an 80-digit `mpmath` evaluation. scipy agrees on the
+# first two rows and returns `inf` at `x = 5e-324`. The second answer is subnormal, where `rel=1e-12` underflows to an
+# exact match.
+_SUBNORMAL_RATIO_PDF_CASES = [
+    (1e-35, 1e300, 1e270, 3.678794411714423e-306),
+    (1e-30, 1e308, 1e290, 3.68e-321),
+    (1e-35, 1e300, 5e-324, 7.445962783853414e287),
+    (1e-30, 1e308, 5e-324, 7.445962783853415e292),
+]
+
+
+@pytest.mark.parametrize(("shape", "scale", "x", "expected"), _SUBNORMAL_RATIO_PDF_CASES, ids=str)
+def test_pdf_holds_where_shape_over_scale_is_subnormal(shape: float, scale: float, x: float, expected: float) -> None:
+    """`pdf` keeps its digits wherever the density is an `f64`, whatever `shape / scale` is."""
+    got = pl.DataFrame({"x": [x]}).select(r=Weibull(shape=shape, scale=scale).pdf(pl.col("x")))["r"].item()
+    assert got == pytest.approx(expected, rel=1e-12, abs=0.0)
