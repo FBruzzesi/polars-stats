@@ -33,7 +33,7 @@ in the report with its reason rather than dropping it. `--skip` replaces that de
 ## Use the log methods in the tails, where they are log methods
 
 `cdf` and `sf` return `0.0` once the true value drops below ~`1e-308`, which is a `float64` range
-limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `InverseGamma`,
+limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`, `ChiSquared`, `InverseGamma`, `Chi`,
 `StudentsT`, `Beta`, `Binomial`, `Poisson`, `NegativeBinomial` and the closed-form distributions (`Uniform`,
 `Triangular`, `Exponential`, `Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`,
 `DiscreteUniform`), `log_cdf` and
@@ -201,6 +201,15 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   where it grows as `1 / shape`, and `2.6e-13` absolute from there to `30`, so it loses its relative digits where it
   crosses `0` (near `shape = 3` at `scale = 1`). Above `30` it is `Gamma`'s series, which holds `1e-14` absolute. The
   audited range is `shape` in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`.
+* **`Chi(dof)` reads `Gamma`'s incomplete gamma at `t = x^2 / 2`**, so every limit above holds at `shape = dof / 2`,
+  the rounding of `t` included: `x^2` always rounds, which is `1.1e-13` absolute on `log_pdf` six standard deviations
+  from the mean of `Chi(1e6)`, where `scipy`'s `logpdf` is `1.2e-9` off. From `dof = 30` `variance` is an asymptotic
+  series in `1 / dof` and `mean` is `sqrt(dof - variance)`; below it both recur down from `dof + 2` with no
+  cancellation, and the two hold `8e-16` relative from `dof = 1e-300` to `1e300`. `scipy`'s `var` is `dof - mean^2`,
+  `6.1e-12` absolute off at `dof = 100` and `1.1e-5` relative at `dof = 1e10`. `entropy` is its direct form below
+  `dof = 30`, `1.2e-13` relative worst near `dof = 24`, and an asymptotic series from it, `2e-16`; it crosses `0` near
+  `dof = 0.4546`, where it loses its relative digits. The audited range is `dof` in `1e-300` to `2e8` for the
+  value-keyed methods, to `1e300` for the moments.
 * **`StudentsT` reads the same log-space incomplete beta as `Beta`'s log tails**, at `x = dof / (dof + t^2)` with
   `y = t^2 / (dof + t^2)` formed beside it rather than as `1 - x`, and solves its own inverse. `statrs`' `StudentsT`
   switches to the normal from `dof = 1e8` and squares the standardised point, and `scipy` does the latter too:

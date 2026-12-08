@@ -47,11 +47,11 @@ The table below is the rule, which every distribution follows. Method by method:
 | `sample` / `samples` | **always** | Not derivable in Python. Usually `statrs`' own `Distribution::sample`. |
 | parameter validation | **always** | One validation-only round-trip per distribution, since a bare `pl.Expr` cannot raise per row. |
 | `pdf` / `pmf`, `cdf` | **always** | Native `Continuous::pdf` / `Discrete::pmf`, `*CDF::cdf` where `statrs` has them; a hand-written Rust body where the closed form is elementary. Branching on the value puts the validator inside an arm, so these cannot stay in Polars. |
-| `ppf` | **always** | `*CDF::inverse_cdf`, a closed form for some families and a binary search for others. Which one sets the parity tolerance. Elementary inverses are hand-written Rust bodies, for the same arm-masking reason, and so are `Gamma`'s (which `InverseGamma` reads at `scale / x`) and `StudentsT`'s, a bracketed Newton iteration on their log tails. |
+| `ppf` | **always** | `*CDF::inverse_cdf`, a closed form for some families and a binary search for others. Which one sets the parity tolerance. Elementary inverses are hand-written Rust bodies, for the same arm-masking reason, and so are `Gamma`'s (which `InverseGamma` reads at `scale / x` and `Chi` at `x^2 / 2`) and `StudentsT`'s, a bracketed Newton iteration on their log tails. |
 | `log_pdf` / `log_pmf` | **always** | Bind the native `ln_pdf` / `ln_pmf` whenever `statrs` has one, otherwise hand-write the body; `pdf(x).log()` would underflow. |
 | `sf` | **always** | Bind native `*CDF::sf` when present: better upper-tail accuracy than `1 - cdf`. |
 | `log_cdf` / `log_sf` | **always** | `statrs` exposes neither, so there is nothing to bind and nothing safe to inherit; each is a hand-written Rust body. See [Contributing > Numerical stability](../contributing.md#numerical-stability). |
-| `mean`, `variance`, `entropy` | Polars if closed-form | `n * p`, `loc`, `1 / rate`, `log(4 * pi * scale)`. Rust only where there is no closed form: a support sum, a gamma function (`Weibull`'s `mean`, `variance`, `std`), or log-gamma plus digamma (`Beta`, `Gamma`, `ChiSquared`, `InverseGamma`, and `StudentsT`'s standard entropy, to which Polars adds `log(scale)`), or a division of one parameter by another (`Gamma`, `InverseGamma`, `NegativeBinomial` and `Pareto`'s `mean`, `variance`, `std`, through `mod.rs::moment`), which polars rounds differently when one is a scalar ([Accuracy](accuracy.md#structural)). `NegativeBinomial` has neither a closed form nor an affordable sum (`O(sd)` terms per row), so its `entropy` raises `NotImplementedError`. |
+| `mean`, `variance`, `entropy` | Polars if closed-form | `n * p`, `loc`, `1 / rate`, `log(4 * pi * scale)`. Rust only where there is no closed form: a support sum, a gamma function (`Weibull`'s `mean`, `variance`, `std`, `Chi`'s `mean` and `variance`), or log-gamma plus digamma (`Beta`, `Chi`, `Gamma`, `ChiSquared`, `InverseGamma`, and `StudentsT`'s standard entropy, to which Polars adds `log(scale)`), or a division of one parameter by another (`Gamma`, `InverseGamma`, `NegativeBinomial` and `Pareto`'s `mean`, `variance`, `std`, through `mod.rs::moment`), which polars rounds differently when one is a scalar ([Accuracy](accuracy.md#structural)). `NegativeBinomial` has neither a closed form nor an affordable sum (`O(sd)` terms per row), so its `entropy` raises `NotImplementedError`. |
 | `median` | override the default | The base default is `ppf(0.5)`. Bind native `Median::median` only where it agrees with scipy; Binomial's does not. |
 | `std` | override the default | The base default `variance().sqrt()` saturates long before the answer does. Polars where the formula is closed-form, Rust where it needs a special function (`Weibull`) or divides one parameter by another (`Gamma`, `InverseGamma`, `NegativeBinomial`, `Pareto`). |
 | `isf` | **always** | Solved against `q` itself: `ppf(1 - q)` saturates long before the answer does and, formed in polars, meets the quantile column ahead of the Rust dtype gate. It is value-keyed, so it carries the same arm-masking constraint as `ppf`. |
@@ -112,12 +112,13 @@ column, before any row is built.
 
 For all-scalar parameters the same plugin is called on length-1 `pl.lit` inputs, so its elementwise closure runs once.
 The validated quantity is returned behind a `pl.when(...)` validity gate, except for the `entropy` of `Beta`,
-`Binomial`, `ChiSquared`, `Gamma`, `InverseGamma` and `Poisson`, and the `mean` / `variance` / `std` of `Gamma`,
-`InverseGamma`, `NegativeBinomial`, `Pareto` and `Weibull`, where the moment is its own plugin's output, validated
-inside. Nothing in the expression is longer than one row, so the moment is a *scalar* column that polars broadcasts
-wherever it meets a longer one; only the standalone height differs (`df.select(Normal(0.0, 1.0).variance())` is one
-row). This needs no new plugin and no kwargs, only the existing validators called on fewer rows. The two spellings
-can disagree in the last bit; see [Numerical accuracy](accuracy.md#structural).
+`Binomial`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `Poisson`, the `mean` / `variance` / `std` of `Gamma`,
+`InverseGamma`, `NegativeBinomial`, `Pareto` and `Weibull`, and the `mean` / `variance` of `Chi` (whose `std` is the
+root of its `variance`), where the moment is its own plugin's output, validated inside. Nothing in the expression is
+longer than one row, so the moment is a *scalar* column that polars broadcasts wherever it meets a longer one; only the
+standalone height differs (`df.select(Normal(0.0, 1.0).variance())` is one row). This needs no new plugin and no
+kwargs, only the existing validators called on fewer rows. The two spellings can disagree in the last bit; see
+[Numerical accuracy](accuracy.md#structural).
 
 It is the same "constant parameters take a fast path" idea as the sampler, applied to validation: nothing leaves Rust,
 and the raise contract is unchanged (pinned by `moment_test.py` and the `*_scalar` validation tests). For a constant,
