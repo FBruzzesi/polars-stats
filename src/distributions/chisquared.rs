@@ -1,18 +1,16 @@
 //! `ChiSquared(dof)` is `Gamma(dof / 2, 1 / 2)` and runs `gamma.rs`'s bodies at that shape and rate, so every
 //! value-keyed method and `entropy` agree with it to the last bit.
 
-use polars::prelude::arity::unary_elementwise;
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::ChiSquared;
 
-use crate::distributions::gamma::{
-    self, cdf_value, isf_value, ln_cdf_value, ln_pdf_value, ln_sf_value, pdf_value, ppf_value,
-    sf_value, ScaledGamma,
-};
+use crate::distributions::gamma::{self, ln_pdf_value, pdf_value, ScaledGamma};
 use crate::distributions::{
-    coerce_f64, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams, SingleParam,
+    positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
+    single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
+    SingleParam,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
@@ -61,32 +59,32 @@ fn chisquared_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, cdf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, ln_cdf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, sf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, ln_sf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, ppf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_binary(inputs, &DOF, as_gamma, isf_value)
+    value_keyed_derived_binary(inputs, &DOF, as_gamma, positive_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -101,43 +99,38 @@ fn chisquared_ln_pdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> Pola
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_cdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, cdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_cdf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_sf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, sf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_sf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, ln_sf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_ppf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, ppf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn chisquared_isf_scalar(inputs: &[Series], kwargs: ChiSquaredParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], as_gamma, isf_value)
+    kwargs.value_keyed(&inputs[0], as_gamma, positive_isf)
 }
 
 /// Differential entropy (nats): digamma has no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn chisquared_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    let dof = coerce_f64(&inputs[0])?;
-    DOF.check_column(&dof)?;
-    let out: Float64Chunked = unary_elementwise(&dof, |row| {
-        row.map(|dof| gamma::entropy(dof / 2.0, GAMMA_RATE))
-    });
-    Ok(out.into_series())
+    single_param_moment(inputs, &DOF, |dof| gamma::entropy(dof / 2.0, GAMMA_RATE))
 }
 
 /// statrs draws through its `Gamma(dof / 2, 1 / 2)`, so a seed gives `Gamma`'s draws.

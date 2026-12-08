@@ -318,6 +318,19 @@ pub(crate) fn moment(
     })
 }
 
+/// A one-parameter moment: `formula(param)` per row after the domain pass, null where `param` is. `unary_elementwise`,
+/// not `apply_values`, which runs the formula on null slots too.
+pub(crate) fn single_param_moment(
+    inputs: &[Series],
+    domain: &ParamDomain,
+    formula: impl Fn(f64) -> f64,
+) -> PolarsResult<Series> {
+    let param = coerce_f64(&inputs[0])?;
+    domain.check_column(&param)?;
+    let out: Float64Chunked = unary_elementwise(&param, |row| row.map(&formula));
+    Ok(out.into_series())
+}
+
 /// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
@@ -821,6 +834,18 @@ impl<Arm: Fn(f64) -> f64> Sides<Arm> {
     }
 }
 
+/// `ln(a / b)` for positive `a` and `b`: from the quotient where it is normal, and from `ln a - ln b` only where it is
+/// not, since that difference is `|ln a| eps` off where the two cancel, `6e-14` relative at `a = 1e-300`.
+#[inline]
+pub(crate) fn ln_quotient(a: f64, b: f64) -> f64 {
+    let quotient = a / b;
+    if quotient.is_normal() {
+        quotient.ln()
+    } else {
+        a.ln() - b.ln()
+    }
+}
+
 /// `c_0 + c_1 x + c_2 x^2 + ...` by Horner's rule.
 pub(crate) fn polynomial(coefficients: &[f64], x: f64) -> f64 {
     coefficients
@@ -883,6 +908,14 @@ impl Tail {
         match self {
             Self::Lower => Self::Upper,
             Self::Upper => Self::Lower,
+        }
+    }
+
+    /// This tail where its point has overflowed, with its log: all of the mass for the lower tail, none for the upper.
+    const fn past_overflow(self) -> (f64, f64) {
+        match self {
+            Self::Lower => (1.0, 0.0),
+            Self::Upper => (0.0, f64::NEG_INFINITY),
         }
     }
 }
@@ -1091,6 +1124,66 @@ fn discrete_ppf<D: DiscreteTails>(dist: &D, q: f64) -> Option<f64> {
 }
 
 fn discrete_isf<D: DiscreteTails>(dist: &D, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| dist.quantile(D::CDF.complement(), q), q)
+}
+
+/// A continuous distribution on `x > 0` whose `P(X <= x)` is one tail of a regularized incomplete function read at a
+/// transformed point `t`.
+trait PositiveTails {
+    /// The tail that is `P(X <= x)`; its complement is `P(X > x)`.
+    const CDF: Tail;
+
+    /// Both tails at `x > 0`, or `None` where `t` overflows, which leaves the lower tail `1` and the upper `0`.
+    fn tails_at(&self, x: f64) -> Option<Tails>;
+
+    /// The `x` where `tail` is `q`, for `q` in `[0, 1]`.
+    fn quantile(&self, tail: Tail, q: f64) -> f64;
+}
+
+fn positive_cdf<D: PositiveTails>(dist: &D, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        0.0
+    } else {
+        dist.tails_at(x)
+            .map_or(D::CDF.past_overflow().0, |tails| tails.probability(D::CDF))
+    })
+}
+
+fn positive_ln_cdf<D: PositiveTails>(dist: &D, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        dist.tails_at(x).map_or(D::CDF.past_overflow().1, |tails| {
+            tails.ln_probability(D::CDF)
+        })
+    })
+}
+
+fn positive_sf<D: PositiveTails>(dist: &D, x: f64) -> Option<f64> {
+    let tail = D::CDF.complement();
+    Some(if x <= 0.0 {
+        1.0
+    } else {
+        dist.tails_at(x)
+            .map_or(tail.past_overflow().0, |tails| tails.probability(tail))
+    })
+}
+
+fn positive_ln_sf<D: PositiveTails>(dist: &D, x: f64) -> Option<f64> {
+    let tail = D::CDF.complement();
+    Some(if x <= 0.0 {
+        0.0
+    } else {
+        dist.tails_at(x)
+            .map_or(tail.past_overflow().1, |tails| tails.ln_probability(tail))
+    })
+}
+
+fn positive_ppf<D: PositiveTails>(dist: &D, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| dist.quantile(D::CDF, q), q)
+}
+
+fn positive_isf<D: PositiveTails>(dist: &D, q: f64) -> Option<f64> {
     on_unit_interval(&|q| dist.quantile(D::CDF.complement(), q), q)
 }
 

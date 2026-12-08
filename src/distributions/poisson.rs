@@ -6,7 +6,6 @@
 
 use std::f64::consts::LN_2;
 
-use polars::prelude::arity::unary_elementwise;
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
@@ -14,8 +13,8 @@ use rand_distr::Poisson as PoissonSampler;
 
 use crate::distributions::gamma::{IncompleteGamma, LN_2PI_E};
 use crate::distributions::{
-    coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, polynomial, validated_param,
+    discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
+    discrete_ppf, discrete_quantile, discrete_sf, polynomial, single_param_moment, validated_param,
     value_keyed_derived_binary, DiscreteTails, ParamDomain, ScalarParams, SingleParam, Tail, Tails,
 };
 use crate::rng::{
@@ -249,10 +248,7 @@ fn entropy(rate: f64) -> f64 {
 /// move to.
 #[polars_expr(output_type=Float64)]
 fn poisson_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    let rate = coerce_f64(&inputs[0])?;
-    RATE.check_column(&rate)?;
-    let out: Float64Chunked = unary_elementwise(&rate, |rate| rate.map(entropy));
-    Ok(out.into_series())
+    single_param_moment(inputs, &RATE, entropy)
 }
 
 /// `rand_distr::Poisson` rather than statrs', whose rejection test cancels at a large `rate` (see the
