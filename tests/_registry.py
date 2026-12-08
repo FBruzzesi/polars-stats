@@ -22,6 +22,7 @@ from polars_stats import (
     Beta,
     Binomial,
     Cauchy,
+    Chi,
     ChiSquared,
     DiscreteUniform,
     Exponential,
@@ -830,6 +831,30 @@ _INVERSE_GAMMA = DistSpec(
 )
 
 
+_CHI = DistSpec(
+    name="chi",
+    cls=Chi,
+    continuous=True,
+    parameters=(Param("dof", "dof"),),
+    # `dof >= 2`: below it the density's cusp at `0` (`x ** (dof - 1)`) breaks the trapezoid mass check, and below
+    # `dof = 1` the density diverges there.
+    param_strategy=st.tuples(_finite(2.0, 20.0)),
+    example=(3.0,),
+    # The mean is below `sqrt(dof)` and the variance at most `1 / 2`: from the zero region below `0` out to seven
+    # standard deviations above the mean.
+    eval_range=lambda p: (-0.5, sqrt(p[0]) + 5.0),
+    bounds=(0.0, inf),
+    on_support_point=1.0,
+    sample_dtype=pl.Float64(),
+    invalid=(
+        InvalidCase("dof=0", (0.0,), "dof must be"),
+        InvalidCase("dof=-1", (-1.0,), "dof must be"),
+    ),
+    # Out to eleven standard deviations above the mean, where `sf` is below `1e-19` across `param_strategy`.
+    integration_bounds=lambda p: (0.0, sqrt(p[0]) + 8.0),
+)
+
+
 _BETA = DistSpec(
     name="beta",
     cls=Beta,
@@ -938,6 +963,7 @@ ALL_SPECS = [
     _GAMMA,
     _CHISQUARED,
     _INVERSE_GAMMA,
+    _CHI,
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}

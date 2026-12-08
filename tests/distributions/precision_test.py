@@ -28,6 +28,7 @@ from polars_stats import (
     Beta,
     Binomial,
     Cauchy,
+    Chi,
     DiscreteUniform,
     Exponential,
     Gamma,
@@ -2065,3 +2066,114 @@ def test_inverse_gamma_variance_survives_a_squared_spread_leaving_float64(
     """
     got = pl.DataFrame({"_": [0] * 4}).select(r=_spelled(InverseGamma, regime, shape, scale).variance())["r"][0]
     assert got == pytest.approx(variance, rel=1e-15, abs=0.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# Chi: the moments past where scipy's `dof - mean ** 2` cancels and across their own series switches at `dof = 30`,
+# the density at the origin, and the tails where `x ** 2` leaves `float64`. Every expected value is `mpmath` at 60
+# digits.
+# --------------------------------------------------------------------------------------------------
+
+_CHI_SERIES_FROM = 30.0
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("dof", "mean", "variance", "entropy"),
+    [
+        (1e-300, 1.2533141373155002e-300, 1e-300, -9.999999999999999e299),
+        (0.5, 0.477988797486125, 0.2715267094777682, 0.13458555107403844),
+        (3.0, 1.5957691216057308, 0.45352091052967464, 0.9961541981062056),
+        (math.nextafter(30.0, 0.0), 5.43178005408458, 0.495765444048916, 1.0666209983772001),
+        (30.0, 5.43178005408458, 0.495765444048916, 1.0666209983772001),
+        (31.0, 5.52305132043052, 0.49590411189069256, 1.0668122619801594),
+        (40.0, 6.2851542079433615, 0.49683658237185246, 1.0680927481976148),
+        (100.0, 9.975031639551052, 0.4987437899554739, 1.0706815213842495),
+        (1e3, 31.61487189698008, 0.4998749375391523, 1.0721981095025448),
+        (1e6, 999.9997500000312, 0.4999998749999375, 1.0723647762578667),
+        (1e10, 99999.9999975, 0.4999999999875, 1.0723649429080335),
+        (1e300, 1e150, 0.5, 1.0723649429247002),
+    ],
+    ids=[
+        "dof=1e-300",
+        "dof=0.5",
+        "dof=3",
+        "below-switch",
+        "at-switch",
+        "dof=31",
+        "dof=40",
+        "dof=100",
+        "dof=1e3",
+        "dof=1e6",
+        "dof=1e10",
+        "dof=1e300",
+    ],
+)
+def test_chi_moments_hold_where_dof_minus_the_squared_mean_cancels(
+    regime: Regime, dof: float, mean: float, variance: float, entropy: float
+) -> None:
+    """`mean`, `variance` and `std` hold `2e-15` relative at every `dof`, and `entropy` `1e-15` on its series from
+    `dof = 30` and `1e-13` below it, where its direct form cancels.
+
+    scipy's `var` is `dof - mean ** 2`, `6.1e-12` absolute off at `dof = 100` and `1.1e-5` relative at `1e10`.
+    """
+    dist = _spelled(Chi, regime, dof)
+    got = pl.DataFrame({"_": [0] * 4}).select(
+        mean=dist.mean(), variance=dist.variance(), std=dist.std(), entropy=dist.entropy()
+    )
+    assert got["mean"][0] == pytest.approx(mean, rel=2e-15, abs=0.0)
+    assert got["variance"][0] == pytest.approx(variance, rel=2e-15, abs=0.0)
+    assert got["std"][0] == pytest.approx(math.sqrt(variance), rel=2e-15, abs=0.0)
+    entropy_tolerance = 1e-15 if dof >= _CHI_SERIES_FROM else 1e-13
+    assert got["entropy"][0] == pytest.approx(entropy, rel=entropy_tolerance, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("dof", "pdf"),
+    [(0.5, math.inf), (1.0, math.sqrt(2.0 / math.pi)), (1.5, 0.0)],
+    ids=["diverges", "half-normal", "vanishes"],
+)
+def test_chi_density_at_the_origin_turns_on_dof_one(regime: Regime, dof: float, pdf: float) -> None:
+    """`x ** (dof - 1)` at `x = 0`: `+inf` below `dof = 1`, the half-normal's `sqrt(2 / pi)` at it, `0` above it."""
+    dist = _spelled(Chi, regime, dof)
+    got = pl.DataFrame({"x": [0.0] * 4}).select(pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x"))
+    assert got["pdf"][0] == pdf
+    assert got["log_pdf"][0] == (math.log(pdf) if pdf > 0 else -math.inf)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("dof", "x", "log_pdf", "log_cdf"),
+    [
+        (3.0, 1e-160, -737.0530211107393, -1106.5652482784549),
+        (3.0, 1e-170, -783.1047229706203, -1175.6428010682762),
+        (0.5, 1e-310, 356.132527274799, -356.97570437279524),
+        (1e-3, 1e-200, 453.1486881299037, -0.4605751899233279),
+    ],
+    ids=["square-subnormal", "square-zero", "ratio-overflows", "small-dof"],
+)
+def test_chi_log_methods_survive_the_square_underflowing(
+    regime: Regime, dof: float, x: float, log_pdf: float, log_cdf: float
+) -> None:
+    """`x ** 2 / 2` is subnormal in the first row and `0` in the others, so `ln t` is read as `2 ln x - ln 2`. In the
+    third `dof / x` overflows too, so `ln(dof / x)` is `ln dof - ln x`.
+    """
+    dist = _spelled(Chi, regime, dof)
+    got = pl.DataFrame({"x": [x] * 4}).select(log_pdf=dist.log_pdf("x"), log_cdf=dist.log_cdf("x"))
+    assert got["log_pdf"][0] == pytest.approx(log_pdf, rel=1e-15, abs=0.0)
+    assert got["log_cdf"][0] == pytest.approx(log_cdf, rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_chi_density_holds_at_a_large_dof(regime: Regime) -> None:
+    """At `dof = 1e6` scipy's `logpdf` subtracts `ln Gamma(dof / 2)` from terms of order `dof ln dof` and is
+    `1.2e-9` absolute off. Here `log_pdf` holds `2e-13` absolute: `x ** 2 / 2` rounds, and the log density's slope in
+    `t`, `(a - t) / t` at `a = dof / 2`, carries that rounding out to `1.1e-13` six standard deviations from the mean.
+    """
+    xs = [997.815, 1000.0, 1002.19, 1004.16]
+    expected = [-5.347885654488923, -0.5723651095913668, -5.367157302624046, -17.85819400468496]
+    dist = _spelled(Chi, regime, 1e6)
+    got = pl.DataFrame({"x": xs}).select(log_pdf=dist.log_pdf("x"), pdf=dist.pdf("x"))
+    assert got["log_pdf"].to_list() == pytest.approx(expected, rel=0.0, abs=2e-13)
+    assert got["pdf"].to_list() == pytest.approx([math.exp(v) for v in expected], rel=2e-13, abs=0.0)
