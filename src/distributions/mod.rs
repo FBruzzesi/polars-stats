@@ -856,17 +856,26 @@ pub(crate) fn polynomial(coefficients: &[f64], x: f64) -> f64 {
 }
 
 /// `scale * exp(t)` within 1.5 ulp of the exact value wherever it is a finite `f64`, a subnormal `scale`
-/// included. `exp(t)` alone leaves `f64` outside `t` in `[-745, 709.8]`, where the product under an extreme
-/// `scale` is still ordinary. `scale = m 2^e` and `t = n ln 2 + r` are split exactly, so only `m exp(r)`
-/// rounds, and `2^(e + n)` rounds again only where the result is subnormal. Past `|t| = 1500` the result is
-/// `0` or infinite for every finite `scale`, and there, as for a zero or non-finite input, it is the IEEE
-/// product. `n` is floored, not rounded, so `r` keeps one sign: the macOS `exp` costs three times as much
-/// on arguments of mixed sign.
+/// included: [`ldexp_exp`] on `scale`'s exact split `m 2^e`. For a zero or non-finite `scale` it is the
+/// IEEE product.
 pub(crate) fn scale_exp(scale: f64, t: f64) -> f64 {
-    if !(scale.is_finite() && scale != 0.0 && t.abs() <= 1500.0) {
+    if !(scale.is_finite() && scale != 0.0) {
         return scale * t.exp();
     }
     let (mantissa, exponent) = frexp(scale);
+    ldexp_exp(mantissa, exponent, t)
+}
+
+/// `mantissa 2^exponent exp(t)` for `|mantissa|` in `[0.5, 4)` and `|exponent| <= 2200`, within 1.5 ulp of
+/// the exact value wherever it is a finite `f64`, though `2^exponent` and `exp(t)` may each leave `f64`.
+/// `t = n ln 2 + r` is split exactly, so only `mantissa exp(r)` rounds, and `2^(exponent + n)` rounds again
+/// only where the result is subnormal. Past `|t| = 3000` the result is `0` or infinite, and there it is
+/// `mantissa exp(t)`. `n` is floored, not rounded, so `r` keeps one sign: the macOS `exp` costs three times
+/// as much on arguments of mixed sign.
+pub(crate) fn ldexp_exp(mantissa: f64, exponent: i32, t: f64) -> f64 {
+    if t.abs() > 3000.0 {
+        return mantissa * t.exp();
+    }
     let n = (t * std::f64::consts::LOG2_E).floor();
     let r = (t - n * LN2_HI) - n * LN2_LO;
     let power = (exponent + n as i32).clamp(-1080, 1030);
@@ -879,7 +888,7 @@ const LN2_HI: f64 = 6.931_471_803_691_238e-1;
 const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
 
 /// `x = m 2^e` with `|m|` in `[0.5, 1)`, exactly, for a finite nonzero `x`.
-fn frexp(x: f64) -> (f64, i32) {
+pub(crate) fn frexp(x: f64) -> (f64, i32) {
     let (x, lift) = if x.abs() < f64::MIN_POSITIVE {
         (x * power_of_two(64), 64)
     } else {

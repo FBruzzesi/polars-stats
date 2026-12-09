@@ -167,7 +167,8 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
     `variance` is the square of `std` rather than a second spelling of the same product. That range
     costs a few ulps of the log-gamma times `|t|`, so the two moments ease to `2e-13` where `t`
     reaches the hundreds (`shape = 0.01`) rather than saturating there. The audited range is `shape`
-    in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`; past `shape ~ 6.7e153` the series argument
+    in `1e-8` to `1e8` and `scale` in `1e-8` to `1e8`, plus a `shape` of `1e-35` and `1e-30` under a
+    `scale` of `1e300` and `1e308`; past `shape ~ 6.7e153` the series argument
     `1 / shape ** 2` underflows and `variance` and `std` collapse to `0`, as they do in `scipy`.
 * **`Gamma` evaluates its own regularized incomplete gamma**: every value-keyed method is `P(shape, rate x)`, its
   complement or an inverse, computed in log space: the power series below the mean, Legendre's continued fraction

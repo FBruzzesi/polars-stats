@@ -303,6 +303,8 @@ not. Ask what the domain of the composed quantity is, not what the domain of its
 range but costs one to two orders of magnitude everywhere else, because `exp(log(rate))` does not round-trip to
 `rate`, so it needs a threshold and `when/then/otherwise` evaluates both sides. `(rate * exp(t / 2)) * exp(t / 2)` is
 the same product with no branch and no threshold constant. Rearrange so the single unavoidable rounding happens last.
+The halves form rounds twice where `rate * exp(t / 2)` is subnormal and the answer is not, which needs
+`exp(t / 2) > 1`; where that loss matters, split both factors into mantissa and exponent, as `ldexp_exp` does.
 
 **The test suite cannot catch this for you**: three structural blind spots, each of which has produced a real defect:
 

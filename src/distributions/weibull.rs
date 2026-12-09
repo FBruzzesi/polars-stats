@@ -9,8 +9,9 @@ use statrs::distribution::Weibull;
 use statrs::function::gamma::ln_gamma;
 
 use crate::distributions::{
-    coerce_f64, expm1, exponential, moment, on_unit_interval, polynomial, scale_exp,
-    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Sides,
+    coerce_f64, expm1, exponential, frexp, ldexp_exp, moment, on_unit_interval, polynomial,
+    scale_exp, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
+    Sides,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -89,11 +90,14 @@ fn ln_pdf_at_origin(shape: f64, scale: f64) -> f64 {
 }
 
 /// `(shape / scale) (x / scale)^(shape - 1) exp(-t)` on the support, `t` the power, `0` below, as
-/// `(shape * half / scale) * half` with `half = exp(((shape - 1) ln(x / scale) - t) / 2)`: the
-/// power's log folded into the exponent keeps a subnormal `t` from costing digits, the half
-/// exponent stays normal down to `exp(-1420)`, and `shape / scale` alone overflows where the
-/// density is ordinary. An infinite power saturates the density to `0` ahead of the formula.
+/// [`ldexp_exp`] at `(shape - 1) ln(x / scale) - t`. `shape / scale` and the exponential may each leave
+/// `f64` where the density does not, so `shape / scale` reaches `ldexp_exp` as a mantissa ratio and an
+/// exponent difference, and of that factor only the ratio rounds. An infinite power gives `0`.
 fn derive_pdf(shape: f64, scale: f64) -> Sides<impl Fn(f64) -> f64> {
+    let (shape_mantissa, shape_exponent) = frexp(shape);
+    let (scale_mantissa, scale_exponent) = frexp(scale);
+    let ratio_mantissa = shape_mantissa / scale_mantissa;
+    let ratio_exponent = shape_exponent - scale_exponent;
     Sides {
         floor: 0.0,
         below_support: 0.0,
@@ -106,8 +110,7 @@ fn derive_pdf(shape: f64, scale: f64) -> Sides<impl Fn(f64) -> f64> {
             if t.is_infinite() {
                 return 0.0;
             }
-            let half = (((shape - 1.0) * ln_ratio - t) / 2.0).exp();
-            (shape * half / scale) * half
+            ldexp_exp(ratio_mantissa, ratio_exponent, (shape - 1.0) * ln_ratio - t)
         },
     }
 }
