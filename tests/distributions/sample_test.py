@@ -22,7 +22,6 @@ from polars.testing import assert_series_equal, assert_series_not_equal
 from polars_stats import (
     Bernoulli,
     Chi,
-    ChiSquared,
     DiscreteUniform,
     Geometric,
     Gumbel,
@@ -600,27 +599,6 @@ def test_a_chi_draw_keeps_its_mean_variance_and_kurtosis(dof: float) -> None:
     fourth_moment = (((drawn - mu) / sd) ** 4).mean()
     assert isinstance(fourth_moment, float)
     assert abs(fourth_moment - fourth) <= _CLT_SIGMAS * math.sqrt((eighth - fourth**2) / _CHI_ROWS)
-
-
-@pytest.mark.parametrize(
-    ("dof", "rel_tol"),
-    [(3.0, 1e-15), (2.0, 1e-15), (math.nextafter(2.0, 0.0), 1e-14), (0.5, 1e-14)],
-    ids=["dof=3", "dof=2", "below-2", "dof=0.5"],
-)
-def test_a_chi_draw_squared_is_the_chi_squared_draw(dof: float, rel_tol: float) -> None:
-    """A seed draws the square roots of the same seed's `ChiSquared(dof)` draws, on both sides of the boost below
-    `dof = 2`: the random stream is read call for call, and only the roundings differ.
-
-    Below the boost statrs forms `U ** (2 / dof)` with `powf` and this sampler `exp(ln(U) / dof)`, each relatively
-    off by about `|ln(U ** (2 / dof))|` ulps: `3.7e-15` worst over `200_000` draws at `dof = 0.5` and `2.1e-15` an ulp
-    below `2`, against `5.8e-16` at `dof = 2` and `3`.
-    """
-    got = _frame(10_000).select(
-        chi=Chi(dof=dof).sample(seed=_SEED) ** 2, chisquared=ChiSquared(dof=dof).sample(seed=_SEED)
-    )
-    assert_series_equal(
-        got["chi"], got["chisquared"], check_names=False, check_exact=False, rel_tol=rel_tol, abs_tol=0.0
-    )
 
 
 _CHI_ZERO_SHARE = 0.47464344903406563

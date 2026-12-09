@@ -454,7 +454,7 @@ def test_unit_shape_inverse_gamma_tails_are_the_exact_exponential() -> None:
 
 # --------------------------------------------------------------------------------------------------
 # Chi(dof) is `sqrt(Y)` for `Y ~ ChiSquared(dof)`: its tails at `x` are the chi-squared's at `x**2`, its inverses are
-# the roots of the chi-squared's, `Chi(2)` is the Rayleigh and `Chi(1)` the half-normal.
+# the roots of the chi-squared's, and so are its seeded draws. `Chi(2)` is the Rayleigh and `Chi(1)` the half-normal.
 # --------------------------------------------------------------------------------------------------
 
 # Across the gamma's Stirling (`dof = 20`) and Temme (`dof = 200`) switches.
@@ -523,6 +523,25 @@ def test_one_degree_chi_is_the_half_normal() -> None:
     erfc = [math.erfc(x / math.sqrt(2.0)) for x in xs]
     assert_series_equal(got["cdf"], pl.Series("cdf", erf), rel_tol=1e-14, abs_tol=0.0)
     assert_series_equal(got["sf"], pl.Series("sf", erfc), rel_tol=1e-14, abs_tol=0.0)
+
+
+@pytest.mark.parametrize(
+    ("dof", "rel_tol"),
+    [(3.0, 1e-15), (2.0, 1e-15), (math.nextafter(2.0, 0.0), 1e-14), (0.5, 1e-14)],
+    ids=["dof=3", "dof=2", "below-2", "dof=0.5"],
+)
+def test_chi_seeded_samples_are_the_roots_of_the_chi_squared_samples(dof: float, rel_tol: float) -> None:
+    """A seed draws the square roots of the same seed's `ChiSquared(dof)` draws, on both sides of the boost below
+    `dof = 2`: the random stream is read call for call, and only the roundings differ.
+
+    Below the boost statrs forms `U ** (2 / dof)` with `powf` and this sampler `exp(ln(U) / dof)`, each relatively
+    off by about `|ln(U ** (2 / dof))|` ulps: `3.7e-15` worst over `200_000` draws at `dof = 0.5` and `2.1e-15` an ulp
+    below `2`, against `5.8e-16` at `dof = 2` and `3`.
+    """
+    got = pl.DataFrame({"i": range(10_000)}).select(
+        chi=Chi(dof=dof).sample(seed=42) ** 2, chisquared=ChiSquared(dof=dof).sample(seed=42)
+    )
+    assert_series_equal(got["chi"], got["chisquared"], rel_tol=rel_tol, abs_tol=0.0, check_names=False)
 
 
 # --------------------------------------------------------------------------------------------------
