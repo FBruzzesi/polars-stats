@@ -207,7 +207,7 @@ below `1.1e-16` the complement is exactly `1.0`, so `Beta.isf` returns the upper
   series in `1 / dof` and `mean` is `sqrt(dof - variance)`; below it both recur down from `dof + 2` with no
   cancellation, and the two hold `8e-16` relative from `dof = 1e-300` to `1e300`. `scipy`'s `var` is `dof - mean^2`,
   `6.1e-12` absolute off at `dof = 100` and `1.1e-5` relative at `dof = 1e10`. `entropy` is its direct form below
-  `dof = 30`, `1.2e-13` relative worst near `dof = 24`, and an asymptotic series from it, `2e-16`; it crosses `0` near
+  `dof = 30`, `1.7e-13` relative worst near `dof = 28`, and an asymptotic series from it, `2e-16`; it crosses `0` near
   `dof = 0.4546`, where it loses its relative digits. The audited range is `dof` in `1e-300` to `2e8` for the
   value-keyed methods, to `1e300` for the moments.
 * **`StudentsT` reads the same log-space incomplete beta as `Beta`'s log tails**, at `x = dof / (dof + t^2)` with
