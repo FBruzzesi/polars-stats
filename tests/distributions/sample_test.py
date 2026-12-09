@@ -21,6 +21,7 @@ from polars.testing import assert_series_equal, assert_series_not_equal
 
 from polars_stats import (
     Bernoulli,
+    Chi,
     DiscreteUniform,
     Geometric,
     Gumbel,
@@ -561,3 +562,57 @@ def test_an_inverse_gamma_draw_is_infinite_where_it_leaves_float64(scale: float,
     assert isinstance(infinite, float)
     assert drawn.is_nan().sum() == 0
     assert abs(infinite - share) <= _CLT_SIGMAS * math.sqrt(share * (1 - share) / _INVERSE_GAMMA_ROWS)
+
+
+_CHI_ROWS = 200_000
+
+
+def _chi_raw_moment(dof: float, order: int) -> float:
+    """`E X ** order = 2 ** (order / 2) Gamma((dof + order) / 2) / Gamma(dof / 2)`."""
+    return math.exp(order * math.log(2.0) / 2.0 + math.lgamma((dof + order) / 2.0) - math.lgamma(dof / 2.0))
+
+
+def _chi_central_moment(dof: float, order: int) -> float:
+    """`E (X - mean) ** order`, expanded over the raw moments."""
+    mu = _chi_raw_moment(dof, 1)
+    return sum(math.comb(order, n) * _chi_raw_moment(dof, n) * (-mu) ** (order - n) for n in range(order + 1))
+
+
+@pytest.mark.parametrize("dof", [3.0, 0.5], ids=lambda dof: f"dof={dof}")
+def test_a_chi_draw_keeps_its_mean_variance_and_kurtosis(dof: float) -> None:
+    """The draw keeps the mean, the variance and the kurtosis `E z ** 4` of the standardised chi. `dof = 0.5` is the
+    boosted draw, a gamma draw at `dof / 2 + 1` scaled by `U ** (1 / dof)`.
+
+    The fourth moment is what pins the shape beyond the first two. Its allowance is the standard error of
+    `mean(z ** 4)`, `sqrt((E z ** 8 - (E z ** 4) ** 2) / n)`, and the variance's is `sqrt((E z ** 4 - 1) / n)` relative.
+    """
+    mu = _chi_raw_moment(dof, 1)
+    variance = _chi_central_moment(dof, 2)
+    sd = math.sqrt(variance)
+    fourth, eighth = _chi_central_moment(dof, 4) / variance**2, _chi_central_moment(dof, 8) / variance**4
+    drawn = _frame(_CHI_ROWS).select(z=Chi(dof=dof).sample(seed=_SEED))["z"]
+    mean, sample_variance = drawn.mean(), drawn.var()
+    assert isinstance(mean, float)
+    assert isinstance(sample_variance, float)
+    assert abs(mean - mu) <= _CLT_SIGMAS * sd / math.sqrt(_CHI_ROWS)
+    assert sample_variance == pytest.approx(variance, rel=_CLT_SIGMAS * math.sqrt((fourth - 1.0) / _CHI_ROWS))
+    fourth_moment = (((drawn - mu) / sd) ** 4).mean()
+    assert isinstance(fourth_moment, float)
+    assert abs(fourth_moment - fourth) <= _CLT_SIGMAS * math.sqrt((eighth - fourth**2) / _CHI_ROWS)
+
+
+_CHI_ZERO_SHARE = 0.47464344903406563
+"""`cdf(2 ** -1075)` at `dof = 1e-3`, the mass that rounds to `0`: `t ** a / Gamma(a + 1)` at `t = 2 ** -2151` and
+`a = 5e-4`, whose series' next term is `a t / (a + 1)`."""
+
+
+def test_a_chi_draw_is_zero_only_where_it_rounds_to_zero() -> None:
+    """At `dof = 1e-3` the share of exactly-`0` draws is the mass below half the smallest subnormal, `0.475`, with none
+    NaN. The root of statrs' boosted `ChiSquared` draw is `0` wherever `U ** (2 / dof)` underflows, `0.689`.
+    """
+    drawn = _frame(_CHI_ROWS).select(z=Chi(dof=1e-3).sample(seed=_SEED))["z"]
+    zero = (drawn == 0.0).mean()
+    assert isinstance(zero, float)
+    assert drawn.is_nan().sum() == 0
+    allowance = _CLT_SIGMAS * math.sqrt(_CHI_ZERO_SHARE * (1 - _CHI_ZERO_SHARE) / _CHI_ROWS)
+    assert abs(zero - _CHI_ZERO_SHARE) <= allowance

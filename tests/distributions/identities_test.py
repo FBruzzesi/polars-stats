@@ -23,6 +23,7 @@ from polars_stats import (
     Beta,
     Binomial,
     Cauchy,
+    Chi,
     ChiSquared,
     Exponential,
     Gamma,
@@ -449,6 +450,98 @@ def test_unit_shape_inverse_gamma_tails_are_the_exact_exponential() -> None:
     assert_series_equal(got["cdf"], pl.Series("cdf", [math.exp(-t) for t in ts]), rel_tol=1e-13, abs_tol=0.0)
     assert_series_equal(got["log_cdf"], pl.Series("log_cdf", [-t for t in ts]), rel_tol=1e-13, abs_tol=0.0)
     assert_series_equal(got["sf"], pl.Series("sf", [-math.expm1(-t) for t in ts]), rel_tol=1e-13, abs_tol=0.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# Chi(dof) is `sqrt(Y)` for `Y ~ ChiSquared(dof)`: its tails at `x` are the chi-squared's at `x**2`, its inverses are
+# the roots of the chi-squared's, and so are its seeded draws. `Chi(2)` is the Rayleigh and `Chi(1)` the half-normal.
+# --------------------------------------------------------------------------------------------------
+
+# Across the gamma's Stirling (`dof = 20`) and Temme (`dof = 200`) switches.
+_CHI_DOFS = [0.6, 1.0, 3.0, 45.0, 500.0]
+# Dyadic, so every square is exact in `float64`.
+_CHI_EXACT_SQUARES = [0.0, 2.0**-300, 0.0625, 0.5, 1.25, 3.0, 7.5, 22.0, 2.0**300]
+
+
+@pytest.mark.parametrize("dof", _CHI_DOFS, ids=lambda dof: f"dof={dof}")
+@pytest.mark.parametrize("method", ["cdf", "log_cdf", "sf", "log_sf"])
+def test_chi_tails_are_the_chi_squared_tails_at_x_squared(dof: float, method: Method) -> None:
+    """Bit for bit: both run `IncompleteGamma::tails` at `t = x**2 / 2`, and every `x` here has an exact square."""
+    frame = pl.DataFrame({"x": _CHI_EXACT_SQUARES, "y": [x * x for x in _CHI_EXACT_SQUARES]})
+    got = frame.select(
+        chi=getattr(Chi(dof=dof), method)(pl.col("x")), chisquared=getattr(ChiSquared(dof=dof), method)(pl.col("y"))
+    )
+    assert_series_equal(got["chi"], got["chisquared"], rel_tol=0.0, abs_tol=0.0, check_names=False)
+
+
+@pytest.mark.parametrize("dof", _CHI_DOFS, ids=lambda dof: f"dof={dof}")
+@pytest.mark.parametrize("method", ["ppf", "isf"])
+def test_chi_inverses_are_the_roots_of_the_chi_squared_inverses(dof: float, method: Method) -> None:
+    """To a few ulps: `(sqrt(2) exp(u / 2)) ** 2` against `(exp(u / 2) / (1 / 2)) exp(u / 2)` at the same `u`."""
+    frame = pl.DataFrame({"q": [0.0, 1e-300, 1e-6, 0.3, 0.5, 0.99, 1.0]})
+    got = frame.select(
+        chi=getattr(Chi(dof=dof), method)(pl.col("q")) ** 2,
+        chisquared=getattr(ChiSquared(dof=dof), method)(pl.col("q")),
+    )
+    assert_series_equal(got["chi"], got["chisquared"], rel_tol=1e-15, abs_tol=0.0, check_names=False)
+
+
+def test_two_degree_chi_is_the_rayleigh() -> None:
+    """`Chi(2)` has `sf = exp(-x**2 / 2)` and density `x exp(-x**2 / 2)`, so `log_sf` is `-x**2 / 2` itself:
+    exact oracles at a dyadic `x`, out past where `sf` underflows, through `x = 2 ** 512` and `1.25 * 2 ** 512`,
+    where `x ** 2` overflows but `x ** 2 / 2` does not, to `1.5 * 2 ** 512`, where it does.
+
+    `1e-13`, not `1e-15`: the gamma's lower tail is `exp` of a log near `ln t = -417` at `x = 2 ** -300`, whose
+    rounding is `1.6e-14` there, bit for bit what `ChiSquared(2).cdf` returns at `x ** 2`.
+    """
+    xs = [*_CHI_EXACT_SQUARES[1:-1], 40.0, 2.0**100, 2.0**512, 1.25 * 2.0**512, 1.5 * 2.0**512]
+    halves = [x * (x / 2.0) for x in xs]
+    rayleigh = Chi(dof=2.0)
+    got = pl.DataFrame({"x": xs}).select(
+        cdf=rayleigh.cdf(pl.col("x")),
+        sf=rayleigh.sf(pl.col("x")),
+        log_sf=rayleigh.log_sf(pl.col("x")),
+        log_pdf=rayleigh.log_pdf(pl.col("x")),
+    )
+    assert_series_equal(got["cdf"], pl.Series("cdf", [-math.expm1(-h) for h in halves]), rel_tol=1e-13, abs_tol=0.0)
+    assert_series_equal(got["sf"], pl.Series("sf", [math.exp(-h) for h in halves]), rel_tol=1e-13, abs_tol=0.0)
+    assert_series_equal(got["log_sf"], pl.Series("log_sf", [-h for h in halves]), rel_tol=1e-13, abs_tol=0.0)
+    log_density = [math.log(x) - h for x, h in zip(xs, halves, strict=True)]
+    assert_series_equal(got["log_pdf"], pl.Series("log_pdf", log_density), rel_tol=1e-13, abs_tol=0.0)
+
+
+def test_one_degree_chi_is_the_half_normal() -> None:
+    """`Chi(1)` has `cdf = erf(x / sqrt(2))`, `sf = erfc(x / sqrt(2))` and density `sqrt(2 / pi) exp(-x**2 / 2)`."""
+    xs = [1e-8, 0.0625, 0.5, 1.25, 3.0, 6.0]
+    half_normal = Chi(dof=1.0)
+    got = pl.DataFrame({"x": xs}).select(
+        pdf=half_normal.pdf(pl.col("x")), cdf=half_normal.cdf(pl.col("x")), sf=half_normal.sf(pl.col("x"))
+    )
+    density = [math.sqrt(2.0 / math.pi) * math.exp(-x * x / 2.0) for x in xs]
+    assert_series_equal(got["pdf"], pl.Series("pdf", density), rel_tol=1e-14, abs_tol=0.0)
+    erf = [math.erf(x / math.sqrt(2.0)) for x in xs]
+    erfc = [math.erfc(x / math.sqrt(2.0)) for x in xs]
+    assert_series_equal(got["cdf"], pl.Series("cdf", erf), rel_tol=1e-14, abs_tol=0.0)
+    assert_series_equal(got["sf"], pl.Series("sf", erfc), rel_tol=1e-14, abs_tol=0.0)
+
+
+@pytest.mark.parametrize(
+    ("dof", "rel_tol"),
+    [(3.0, 1e-15), (2.0, 1e-15), (math.nextafter(2.0, 0.0), 1e-14), (0.5, 1e-14)],
+    ids=["dof=3", "dof=2", "below-2", "dof=0.5"],
+)
+def test_chi_seeded_samples_are_the_roots_of_the_chi_squared_samples(dof: float, rel_tol: float) -> None:
+    """A seed draws the square roots of the same seed's `ChiSquared(dof)` draws, on both sides of the boost below
+    `dof = 2`: the random stream is read call for call, and only the roundings differ.
+
+    Below the boost statrs forms `U ** (2 / dof)` with `powf` and this sampler `exp(ln(U) / dof)`, each relatively
+    off by about `|ln(U ** (2 / dof))|` ulps: `3.7e-15` worst over `200_000` draws at `dof = 0.5` and `2.1e-15` an ulp
+    below `2`, against `5.8e-16` at `dof = 2` and `3`.
+    """
+    got = pl.DataFrame({"i": range(10_000)}).select(
+        chi=Chi(dof=dof).sample(seed=42) ** 2, chisquared=ChiSquared(dof=dof).sample(seed=42)
+    )
+    assert_series_equal(got["chi"], got["chisquared"], rel_tol=rel_tol, abs_tol=0.0, check_names=False)
 
 
 # --------------------------------------------------------------------------------------------------

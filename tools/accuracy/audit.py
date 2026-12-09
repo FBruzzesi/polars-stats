@@ -63,6 +63,7 @@ from polars_stats import (
     Beta,
     Binomial,
     Cauchy,
+    Chi,
     ChiSquared,
     ContinuousDistribution,
     DiscreteDistribution,
@@ -1145,6 +1146,115 @@ def inverse_gamma_entropy(params: Params, _x: float) -> mp.mpf:
     return shape + mp.log(scale) + mp.loggamma(shape) - (1 + shape) * mp.digamma(shape)
 
 
+# Chi oracles: `sqrt(2 T)` for `T ~ Gamma(dof / 2, 1)`, so every value-keyed oracle is the gamma's at the exact
+# `t = x^2 / 2`. The moments are differences of `ln Gamma` at `dof / 2`, of size `dof ln dof`, read to `1 / dof` of
+# `dof`, so the working precision grows with `dof`.
+
+
+def chi_tail_digits(dof: float) -> int:
+    """50 digits past the `-log10(dof)` a tiny `dof` needs.
+
+    The larger tail is then about `1 - dof ln(1 / t) / 2`, so at `dof = 1e-300` its log is `~1e-298`, which Kummer's
+    prefactor sums `0.2%` off at 50 digits, and the inverses' secant does not converge there.
+    """
+    return 50 + max(0, math.ceil(-math.log10(dof)))
+
+
+def chi_ln_tail(params: Params, x: float, tail: GammaTail) -> mp.mpf:
+    """`ln P(dof / 2, x^2 / 2)` or `ln Q(dof / 2, x^2 / 2)`, with the support edges' limits."""
+    if x <= 0:
+        return mp.ninf if tail == "P" else mp.mpf(0)
+    if math.isinf(x):
+        return mp.mpf(0) if tail == "P" else mp.ninf
+    with mp.workdps(chi_tail_digits(params[0])):
+        value = mp.mpf(x)
+        return gamma_ln_standard_tail(mp.mpf(params[0]) / 2, value * value / 2, tail)
+
+
+def chi_log_cdf(params: Params, x: float) -> mp.mpf:
+    """`ln P(dof / 2, x^2 / 2)`."""
+    return chi_ln_tail(params, x, "P")
+
+
+def chi_log_sf(params: Params, x: float) -> mp.mpf:
+    """`ln Q(dof / 2, x^2 / 2)`."""
+    return chi_ln_tail(params, x, "Q")
+
+
+def chi_cdf(params: Params, x: float) -> mp.mpf:
+    """`P(dof / 2, x^2 / 2)`, `0` at and below the origin."""
+    return exp_neg(-chi_log_cdf(params, x))
+
+
+def chi_sf(params: Params, x: float) -> mp.mpf:
+    """`Q(dof / 2, x^2 / 2)`, `1` at and below the origin."""
+    return exp_neg(-chi_log_sf(params, x))
+
+
+def chi_log_pdf(params: Params, x: float) -> mp.mpf:
+    """`(1 - dof / 2) ln 2 - ln Gamma(dof / 2) + (dof - 1) ln x - x^2 / 2`, by `dof` at the origin.
+
+    There it is `+inf` below `dof = 1`, `ln sqrt(2 / pi)` at it and `-inf` above it.
+    """
+    dof = mp.mpf(params[0])
+    if x < 0 or math.isinf(x):
+        return mp.ninf
+    if x == 0:
+        if dof < 1:
+            return mp.inf
+        return mp.log(2 / mp.pi) / 2 if dof == 1 else mp.ninf
+    value = mp.mpf(x)
+    return (1 - dof / 2) * mp.log(2) - mp.loggamma(dof / 2) + (dof - 1) * mp.log(value) - value * value / 2
+
+
+def chi_pdf(params: Params, x: float) -> mp.mpf:
+    """`exp` of [`chi_log_pdf`], `+inf` where the density diverges at the origin."""
+    log_density = chi_log_pdf(params, x)
+    return mp.inf if log_density == mp.inf else exp_neg(-log_density)
+
+
+def chi_quantile(gamma_quantile: SeededOracle, params: Params, q: float, seed: float) -> mp.mpf:
+    """`sqrt(2 t)` at `gamma_quantile(q)` on `Gamma(dof / 2, 1)`, seeded at `seed^2 / 2`."""
+    with mp.workdps(chi_tail_digits(params[0])):
+        t = gamma_quantile((params[0] / 2, 1.0), q, seed * seed / 2)
+        return cast("mp.mpf", mp.sqrt(2 * t))
+
+
+def chi_ppf(params: Params, q: float, seed: float) -> mp.mpf:
+    """`sqrt(2 P^-1(dof / 2, q))`."""
+    return chi_quantile(gamma_ppf, params, q, seed)
+
+
+def chi_isf(params: Params, q: float, seed: float) -> mp.mpf:
+    """`sqrt(2 Q^-1(dof / 2, q))`."""
+    return chi_quantile(gamma_isf, params, q, seed)
+
+
+def chi_moment_digits(dof: float) -> int:
+    """50 digits past the `2 log10(dof)` that `dof - mean^2` and `ln Gamma(dof / 2)` cancel between them."""
+    return 50 + 2 * max(0, math.ceil(math.log10(dof)))
+
+
+def chi_mean(params: Params, _x: float) -> mp.mpf:
+    """`sqrt(2) Gamma((dof + 1) / 2) / Gamma(dof / 2)`."""
+    with mp.workdps(chi_moment_digits(params[0])):
+        dof = mp.mpf(params[0])
+        return cast("mp.mpf", mp.sqrt(2) * mp.exp(mp.loggamma((dof + 1) / 2) - mp.loggamma(dof / 2)))
+
+
+def chi_variance(params: Params, x: float) -> mp.mpf:
+    """`dof - mean^2`."""
+    with mp.workdps(chi_moment_digits(params[0])):
+        return mp.mpf(params[0]) - chi_mean(params, x) ** 2
+
+
+def chi_entropy(params: Params, _x: float) -> mp.mpf:
+    """`ln Gamma(dof / 2) + (dof - ln 2 - (dof - 1) psi(dof / 2)) / 2`."""
+    with mp.workdps(chi_moment_digits(params[0])):
+        dof = mp.mpf(params[0])
+        return mp.loggamma(dof / 2) + (dof - mp.log(2) - (dof - 1) * mp.digamma(dof / 2)) / 2
+
+
 # Bernoulli oracles.
 
 
@@ -2126,6 +2236,10 @@ def at_median_seeded(oracle: SeededOracle) -> SeededOracle:
     return wrapped
 
 
+CHI_TAILS_UP_TO = 2e8
+"""The largest `dof` whose tails the Kummer oracle reaches: past it, at the `1e300` that only the moments read, it
+does not converge."""
+
 # Probe generators, one per support shape.
 
 SIGMA_GRID = (0.0, 0.5, 1.0, 2.0, 5.0, 8.3, 15.0, 26.0, 37.5, 40.0, 60.0, 120.0, 300.0)
@@ -2305,6 +2419,29 @@ def inverse_gamma_points(params: Params, rng: random.Random, count: int) -> list
     shape, scale = params
     points: list[Point] = [(-scale, "danger"), (-0.0, "danger"), (0.0, "danger"), (math.nextafter(0.0, 1.0), "danger")]
     points.extend((scale / t, origin) for t, origin in gamma_points((shape, 1.0), rng, count) if t > 0)
+    return [(x, origin) for x, origin in points if math.isfinite(x)]
+
+
+def chi_points(params: Params, rng: random.Random, count: int) -> list[Point]:
+    """`sqrt(2 t)` at every [`gamma_points`] `t` of `Gamma(dof / 2, 1)`, and `x` log-uniform from `1e-300` to `1e300`.
+
+    Plus both sides of the origin and the `x` where `x^2 / 2` turns subnormal, underflows to `0` or overflows, with
+    `1.5e154` between `x^2` overflowing and `x^2 / 2` doing so.
+    """
+    dof = params[0]
+    points: list[Point] = [
+        (-1.0, "danger"),
+        (-0.0, "danger"),
+        (0.0, "danger"),
+        (math.nextafter(0.0, 1.0), "danger"),
+        (1e-160, "danger"),
+        (1e-170, "danger"),
+        (1e154, "danger"),
+        (1.5e154, "danger"),
+        (1e155, "danger"),
+    ]
+    points.extend((math.sqrt(2.0 * t), origin) for t, origin in gamma_points((dof / 2, 1.0), rng, count) if t > 0)
+    points.extend((10.0 ** rng.uniform(-300.0, 300.0), "random") for _ in range(count))
     return [(x, origin) for x, origin in points if math.isfinite(x)]
 
 
@@ -3233,6 +3370,64 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 AuditedMethod("std", sqrt_of(inverse_gamma_variance), CLOSED_FORM_RTOL),
                 AuditedMethod("median", at_median_seeded(inverse_gamma_ppf), CLOSED_FORM_RTOL, seeded_oracle=True),
                 AuditedMethod("entropy", inverse_gamma_entropy, SPECIAL_RTOL),
+            ),
+        ),
+        DistributionSpec(
+            name="Chi",
+            build=lambda p: Chi(dof=p[0]),
+            param_names=("dof",),
+            # The ChiSquared sweep's `dof`, read at `t = x^2 / 2`; `1` puts the density at the origin on its switch,
+            # `30` the moments on their series switch, and `1e-300` and `1e300` the moments at both ends.
+            params=(
+                (1e-300,),
+                (2e-8,),
+                (2e-3,),
+                (0.5,),
+                (1.0,),
+                (2.0,),
+                (3.0,),
+                (20.0,),
+                (math.nextafter(30.0, 0.0),),
+                (30.0,),
+                (200.0,),
+                (2e4,),
+                (2e8,),
+                (1e300,),
+            ),
+            methods=(
+                AuditedMethod("pdf", chi_pdf, SPECIAL_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod("log_pdf", chi_log_pdf, LOG_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod("cdf", chi_cdf, SPECIAL_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod("log_cdf", chi_log_cdf, LOG_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod("sf", chi_sf, SPECIAL_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod("log_sf", chi_log_sf, LOG_RTOL, chi_points, max_first_param=CHI_TAILS_UP_TO),
+                AuditedMethod(
+                    "ppf",
+                    chi_ppf,
+                    CLOSED_FORM_RTOL,
+                    quantile_points,
+                    seeded_oracle=True,
+                    max_first_param=CHI_TAILS_UP_TO,
+                ),
+                AuditedMethod(
+                    "isf",
+                    chi_isf,
+                    CLOSED_FORM_RTOL,
+                    survival_points,
+                    seeded_oracle=True,
+                    max_first_param=CHI_TAILS_UP_TO,
+                ),
+                AuditedMethod("mean", chi_mean, CLOSED_FORM_RTOL),
+                AuditedMethod("variance", chi_variance, CLOSED_FORM_RTOL),
+                AuditedMethod("std", sqrt_of(chi_variance), CLOSED_FORM_RTOL),
+                AuditedMethod(
+                    "median",
+                    at_median_seeded(chi_ppf),
+                    CLOSED_FORM_RTOL,
+                    seeded_oracle=True,
+                    max_first_param=CHI_TAILS_UP_TO,
+                ),
+                AuditedMethod("entropy", chi_entropy, SPECIAL_RTOL),
             ),
         ),
     )

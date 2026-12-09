@@ -7,7 +7,6 @@
 use std::borrow::Cow;
 use std::f64::consts::{LN_2, SQRT_2};
 
-use polars::prelude::arity::unary_elementwise;
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
@@ -19,7 +18,8 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple, ScalarParams, Tail, Tails,
+    single_param_moment, validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple,
+    ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -614,10 +614,7 @@ fn standard_entropy(dof: f64) -> f64 {
 /// The entropy of the standard distribution, which depends on `dof` alone.
 #[polars_expr(output_type=Float64)]
 fn studentst_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    let dof = coerce_f64(&inputs[0])?;
-    DOF.check_column(&dof)?;
-    let out: Float64Chunked = unary_elementwise(&dof, |row| row.map(standard_entropy));
-    Ok(out.into_series())
+    single_param_moment(inputs, &DOF, standard_entropy)
 }
 
 /// statrs' draw: `Gamma(dof / 2, 1 / 2)`, then a normal of scale `scale sqrt(dof / g)` (Devroye). At a tiny `dof`

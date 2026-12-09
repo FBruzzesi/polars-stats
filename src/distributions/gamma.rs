@@ -15,8 +15,9 @@ use statrs::function::erf::erfc_inv;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
-    bracketed_newton, coerce_f64, expm1, moment, on_unit_interval, polynomial,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    bracketed_newton, coerce_f64, expm1, moment, polynomial, positive_cdf, positive_isf,
+    positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, PositiveTails, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -536,7 +537,7 @@ impl IncompleteGamma {
     /// catches rounding. The bracket's ends are bounds that hold for every shape: `P <= t^a /
     /// Gamma(a + 1)` below, the median below the mean `a` for `P`, and Chernoff's
     /// `Q <= 2^a e^(-t / 2)` above.
-    pub(super) fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
+    fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
         let a = self.a;
         let (lo, hi, seed) = match tail {
             Tail::Lower => {
@@ -601,6 +602,25 @@ impl IncompleteGamma {
             power_bound
         }
     }
+
+    /// The `u = ln t` where `tail` is `q`, for `q` in `[0, 1]`, and `u = -inf` or `+inf` at the support edges. Past
+    /// `q = 1/2` it solves the complement at `ln(1 - q)`, exact by Sterbenz, so the solve always targets the smaller
+    /// tail.
+    pub(super) fn ln_quantile_at(&self, tail: Tail, q: f64) -> f64 {
+        let (tail, ln_target) = if q <= 0.5 {
+            (tail, q.ln())
+        } else {
+            (tail.complement(), (-q).ln_1p())
+        };
+        if ln_target == f64::NEG_INFINITY {
+            return if tail == Tail::Lower {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            };
+        }
+        self.ln_quantile(tail, ln_target)
+    }
 }
 
 /// `Gamma(shape, rate)`: the standard gamma's incomplete gamma, read at `t = rate x`.
@@ -631,34 +651,6 @@ impl ScaledGamma {
         (t, u)
     }
 
-    /// Both tails at `x > 0`, or `None` where `rate x` overflows, which is the whole upper tail as far
-    /// as `f64` can say.
-    fn tails_at(&self, x: f64) -> Option<Tails> {
-        let (t, u) = self.standard_point(x);
-        t.is_finite().then(|| self.standard.tails(t, u))
-    }
-
-    /// The `x` where `tail` is `q`, for `q` in `[0, 1]`. Past `q = 1/2` it solves the complement at
-    /// `ln(1 - q)`, exact by Sterbenz, so the solve always targets the smaller tail, and a target of
-    /// `ln 0` is the support edge. The point is `exp(u) / rate` as `(exp(u / 2) / rate) exp(u / 2)`:
-    /// `exp(u)` alone is subnormal or infinite where the quantile under a small or large `rate` is not.
-    fn quantile(&self, tail: Tail, q: f64) -> f64 {
-        let (tail, ln_target) = if q <= 0.5 {
-            (tail, q.ln())
-        } else {
-            (tail.complement(), (-q).ln_1p())
-        };
-        if ln_target == f64::NEG_INFINITY {
-            return if tail == Tail::Lower {
-                0.0
-            } else {
-                f64::INFINITY
-            };
-        }
-        let half = (self.standard.ln_quantile(tail, ln_target) / 2.0).exp();
-        (half / self.rate) * half
-    }
-
     /// The density at `x = 0`: infinite below `shape = 1`, `rate` at it, `0` above it.
     fn pdf_at_origin(&self) -> f64 {
         let shape = self.standard.a;
@@ -669,6 +661,22 @@ impl ScaledGamma {
         } else {
             0.0
         }
+    }
+}
+
+impl PositiveTails for ScaledGamma {
+    const CDF: Tail = Tail::Lower;
+
+    fn tails_at(&self, x: f64) -> Option<Tails> {
+        let (t, u) = self.standard_point(x);
+        t.is_finite().then(|| self.standard.tails(t, u))
+    }
+
+    /// `exp(u) / rate` as `(exp(u / 2) / rate) exp(u / 2)`: `exp(u)` alone is subnormal or infinite where the
+    /// quantile under a small or large `rate` is not.
+    fn quantile(&self, tail: Tail, q: f64) -> f64 {
+        let half = (self.standard.ln_quantile_at(tail, q) / 2.0).exp();
+        (half / self.rate) * half
     }
 }
 
@@ -696,54 +704,6 @@ pub(super) fn pdf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
     ln_pdf_value(gamma, x).map(f64::exp)
 }
 
-pub(super) fn cdf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
-    Some(if x <= 0.0 {
-        0.0
-    } else {
-        gamma
-            .tails_at(x)
-            .map_or(1.0, |tails| tails.probability(Tail::Lower))
-    })
-}
-
-pub(super) fn ln_cdf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
-    Some(if x <= 0.0 {
-        f64::NEG_INFINITY
-    } else {
-        gamma
-            .tails_at(x)
-            .map_or(0.0, |tails| tails.ln_probability(Tail::Lower))
-    })
-}
-
-pub(super) fn sf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
-    Some(if x <= 0.0 {
-        1.0
-    } else {
-        gamma
-            .tails_at(x)
-            .map_or(0.0, |tails| tails.probability(Tail::Upper))
-    })
-}
-
-pub(super) fn ln_sf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
-    Some(if x <= 0.0 {
-        0.0
-    } else {
-        gamma
-            .tails_at(x)
-            .map_or(f64::NEG_INFINITY, |tails| tails.ln_probability(Tail::Upper))
-    })
-}
-
-pub(super) fn ppf_value(gamma: &ScaledGamma, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| gamma.quantile(Tail::Lower, q), q)
-}
-
-pub(super) fn isf_value(gamma: &ScaledGamma, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| gamma.quantile(Tail::Upper, q), q)
-}
-
 #[polars_expr(output_type=Float64)]
 fn gamma_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, pdf_value)
@@ -756,32 +716,32 @@ fn gamma_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, ln_cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, sf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, ln_sf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, ppf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, isf_value)
+    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -796,32 +756,32 @@ fn gamma_ln_pdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<S
 
 #[polars_expr(output_type=Float64)]
 fn gamma_cdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_cdf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_sf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_sf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ln_sf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ppf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, ppf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_isf_scalar(inputs: &[Series], kwargs: GammaParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ScaledGamma::new, isf_value)
+    kwargs.value_keyed(&inputs[0], ScaledGamma::new, positive_isf)
 }
 
 /// From this shape the entropy is its asymptotic series: statrs' `shape + ln_gamma(shape) +

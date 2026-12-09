@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         "beta",
         "binomial",
         "cauchy",
+        "chi",
         "chisquared",
         "discreteuniform",
         "exponential",

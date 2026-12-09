@@ -28,6 +28,7 @@ from scipy.stats import (
     beta,
     binom,
     cauchy,
+    chi,
     chi2,
     expon,
     gamma,
@@ -52,6 +53,7 @@ from polars_stats import (
     Beta,
     Binomial,
     Cauchy,
+    Chi,
     ChiSquared,
     DiscreteUniform,
     Exponential,
@@ -166,6 +168,10 @@ def _gamma(params: Params) -> tuple[Distribution, ScipyFrozen]:
 
 def _chisquared(params: Params) -> tuple[Distribution, ScipyFrozen]:
     return ChiSquared(dof=params.plugin("dof")), chi2(params.scipy("dof"))
+
+
+def _chi(params: Params) -> tuple[Distribution, ScipyFrozen]:
+    return Chi(dof=params.plugin("dof")), chi(params.scipy("dof"))
 
 
 def _inverse_gamma(params: Params) -> tuple[Distribution, ScipyFrozen]:
@@ -285,6 +291,7 @@ REGISTRY: dict[str, Comparison] = {
             params={"shape": ParamSpec(3.0, 2.5, 6.0), "scale": ParamSpec(1.5, 0.5, 2.0)},
             build=_inverse_gamma,
         ),
+        Comparison(name="chi", params={"dof": ParamSpec(4.5, 1.0, 10.0)}, build=_chi),
         Comparison(
             name="beta",
             params={"a": ParamSpec(2.0, 1.0, 4.0), "b": ParamSpec(3.0, 1.0, 4.0)},
