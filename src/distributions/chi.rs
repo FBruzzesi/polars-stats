@@ -200,7 +200,7 @@ fn chi_isf_scalar(inputs: &[Series], kwargs: ChiParams) -> PolarsResult<Series> 
 
 /// From this `dof` `variance` and `entropy` are asymptotic series in `1 / dof`: their direct forms cancel terms of
 /// order `dof` and `dof ln dof` down to a limit of order `1`.
-const SERIES_FROM: f64 = 30.0;
+const MOMENT_SERIES_FROM: f64 = 30.0;
 
 /// The coefficients `c_j` of `dof^-j` in `dof - 2 (Gamma((dof + 1) / 2) / Gamma(dof / 2))^2`, from the Stirling
 /// series of `ln Gamma(z + 1/2) - ln Gamma(z)`, whose `z^(1 - 2m)` coefficient is `(2^(1 - 2m) - 2) B_2m / (2m (2m -
@@ -223,11 +223,11 @@ const VARIANCE_SERIES: [f64; 14] = [
 ];
 
 /// `(mean, variance)`, the mean `m_k = sqrt(2) Gamma((k + 1) / 2) / Gamma(k / 2)` at `k = dof` and the variance
-/// `k - m_k^2`. From [`SERIES_FROM`] the variance is its series and the mean `sqrt(k - variance)`; below it both
-/// recur from `k + 2` through `m_k = m_(k + 2) k / (k + 1)` and `v_k = k (1 + k v_(k + 2)) / (k + 1)^2`, whose terms
-/// are all positive, where `k - m_k^2` cancels and `Gamma` over- and underflows.
+/// `k - m_k^2`. From [`MOMENT_SERIES_FROM`] the variance is its series and the mean `sqrt(k - variance)`. Below it
+/// both recur down from `k + 2`, `m_k = m_(k + 2) k / (k + 1)` and `v_k = k (1 + k v_(k + 2)) / (k + 1)^2`: every
+/// term is positive, so nothing cancels as `k - m_k^2` does, and no `Gamma` is evaluated to over- or underflow.
 fn mean_and_variance(dof: f64) -> (f64, f64) {
-    if dof >= SERIES_FROM {
+    if dof >= MOMENT_SERIES_FROM {
         let variance = polynomial(&VARIANCE_SERIES, dof.recip());
         return ((dof - variance).sqrt(), variance);
     }
@@ -259,7 +259,7 @@ const ENTROPY_SERIES: [f64; 13] = [
 
 /// Differential entropy (nats), `ln Gamma(dof / 2) + (dof - ln 2 - (dof - 1) psi(dof / 2)) / 2`.
 fn entropy(dof: f64) -> f64 {
-    if dof < SERIES_FROM {
+    if dof < MOMENT_SERIES_FROM {
         let half_dof = 0.5 * dof;
         return ln_gamma(half_dof) + 0.5 * (dof - LN_2 - (dof - 1.0) * digamma(half_dof));
     }

@@ -22,7 +22,7 @@ class Chi(ContinuousDistribution):
             ``IntoExprColumn`` (``pl.Expr``, ``pl.Series`` or column name ``str``) carrying one ``dof`` per row.
 
     A seeded ``sample`` draws the square roots of the same seed's ``ChiSquared(dof).sample`` wherever those are normal
-    ``float64`` values: to an ulp or two from ``dof = 2``, and further apart as ``dof`` shrinks below it, where
+    ``float64`` values: within an ulp or two for ``dof >= 2``, and further apart as ``dof`` shrinks below ``2``, where
     ``ChiSquared``'s draw underflows to ``0`` long before this one does.
 
     An invalid ``dof`` (``dof <= 0`` or a non-finite value) is not checked at construction; it raises

@@ -2074,7 +2074,7 @@ def test_inverse_gamma_variance_survives_a_squared_spread_leaving_float64(
 # digits.
 # --------------------------------------------------------------------------------------------------
 
-_CHI_SERIES_FROM = 30.0
+_CHI_SERIES_FROM = 30.0  # keep in sync with `MOMENT_SERIES_FROM` in `src/distributions/chi.rs`
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
