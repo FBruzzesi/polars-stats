@@ -61,13 +61,7 @@ impl ScaledInverseGamma {
     /// `(t, ln t)` for `x > 0`; `ln t` is `ln scale - ln x` where `t` has left the normal range, so an underflowed
     /// ratio keeps its logarithm. `x = +inf` is `t = 0` with `ln t = -inf`, where both tails read their edge.
     fn standard_point(&self, x: f64) -> (f64, f64) {
-        let t = self.scale / x;
-        let u = if t.is_normal() {
-            t.ln()
-        } else {
-            self.scale.ln() - x.ln()
-        };
-        (t, u)
+        (self.scale / x, ln_quotient(self.scale, x))
     }
 }
 

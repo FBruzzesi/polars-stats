@@ -537,7 +537,7 @@ impl IncompleteGamma {
     /// catches rounding. The bracket's ends are bounds that hold for every shape: `P <= t^a /
     /// Gamma(a + 1)` below, the median below the mean `a` for `P`, and Chernoff's
     /// `Q <= 2^a e^(-t / 2)` above.
-    pub(super) fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
+    fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
         let a = self.a;
         let (lo, hi, seed) = match tail {
             Tail::Lower => {

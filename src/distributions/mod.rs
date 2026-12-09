@@ -912,7 +912,7 @@ impl Tail {
         }
     }
 
-    /// This tail where its point has overflowed, with its log: all of the mass for the lower tail, none for the upper.
+    /// `(P, ln P)` for this tail once its point has overflowed: all of the mass for the lower tail, none for the upper.
     const fn past_overflow(self) -> (f64, f64) {
         match self {
             Self::Lower => (1.0, 0.0),
