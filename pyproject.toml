@@ -62,7 +62,7 @@ dev = [
     "scipy>=1.15.3",
 ]
 # The hand-run tooling under `tools/` (`make audit`, `make benchmark`).
-# Deliberately not in `testing` as these are only run by hand.
+# Deliberately not in `testing` as these are only run by hand.
 tools = [
     "cyclopts>=4.16.1",
     "great-tables>=1.2.0",
@@ -112,10 +112,10 @@ xfail_strict = true
 [tool.coverage.run]
 plugins = ["covdefaults"]
 # Measure `polars_stats` as an installed package, not as the `./polars_stats` directory.
-# In CI the package is imported from the built wheel in site-packages while the source tree sits in the checkout root;
-# a directory-based source spec (`--cov=polars_stats`) would measure the never-executed checkout copy and report 0%.
-# `source_pkgs` forces measurement of the imported location; `[coverage.paths]` below remaps it back onto the source
-# tree so the report reads as `polars_stats/...`.
+# In CI the package is imported from the built wheel in site-packages while the source tree sits in the checkout root;
+# a directory-based source spec (`--cov=polars_stats`) would measure the never-executed checkout copy and report 0%.
+# `source_pkgs` forces measurement of the imported location; `[coverage.paths]` below remaps it back onto the source
+# tree so the report reads as `polars_stats/...`.
 source_pkgs = ["polars_stats"]
 source = ["tests"]
 

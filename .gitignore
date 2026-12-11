@@ -9,11 +9,11 @@ target/
 *.dll
 *.pyd
 
-# Virtual envs
+# Virtual envs
 venv
 .venv
 
-# Testing
+# Testing
 .hypothesis/
 .benchmarks/
 benchmark.json
@@ -23,7 +23,7 @@ tools/benchmarks/results/
 .coverage.*
 coverage.xml
 
-# Various tools caches
+# Various tools caches
 .cache/
 .mypy_cache/
 .pytest_cache/
@@ -47,7 +47,7 @@ tasks/
 plans/
 statrs-issues/
 
-# Numerical precision summary
+# Numerical precision summary
 audit-findings.md
 
 # Local clone of the upstream crate, for cross-project work. Never committed.
