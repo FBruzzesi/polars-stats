@@ -1,8 +1,19 @@
 <!-- rumdl-disable MD033 MD041 -->
 
-<img src="https://raw.githubusercontent.com/FBruzzesi/polars-stats/main/docs/assets/logo.svg" width=120 height=120 align="right">
+<p align="center">
+  <img src="https://raw.githubusercontent.com/FBruzzesi/polars-stats/main/docs/assets/logo.svg" alt="polars-stats logo" width="120" height="120">
+</p>
 
-# polars-stats
+<h1 align="center">polars-stats</h1>
+
+<p align="center">
+  <a href="https://pypi.org/project/polars-stats/"><img src="https://img.shields.io/pypi/v/polars-stats" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/polars-stats/"><img src="https://img.shields.io/pypi/pyversions/polars-stats" alt="Supported Python versions"></a>
+  <a href="https://pypistats.org/packages/polars-stats"><img src="https://img.shields.io/pypi/dm/polars-stats" alt="Monthly downloads"></a>
+  <a href="https://github.com/FBruzzesi/polars-stats/blob/main/LICENSE"><img src="https://img.shields.io/pypi/l/polars-stats" alt="License"></a>
+  <a href="https://fbruzzesi.github.io/polars-stats/"><img src="https://github.com/FBruzzesi/polars-stats/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
+  <a href="https://github.com/FBruzzesi/polars-stats/actions/workflows/security.yml"><img src="https://github.com/FBruzzesi/polars-stats/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks"></a>
+</p>
 
 `polars-stats` is a [Polars](https://pola.rs) expression plugin that exposes
 [`scipy.stats`](https://docs.scipy.org/doc/scipy/reference/stats.html)-style probability distributions natively inside
