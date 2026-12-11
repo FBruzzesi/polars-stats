@@ -20,15 +20,23 @@ keywords = [
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
-  "Operating System :: OS Independent",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Rust",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Mathematics",
   "Typing :: Typed"
 ]
 
@@ -41,6 +49,7 @@ dependencies = [
 Repository = "https://github.com/FBruzzesi/polars-stats"
 Documentation = "https://fbruzzesi.github.io/polars-stats/"
 Issues = "https://github.com/FBruzzesi/polars-stats/issues"
+Changelog = "https://github.com/FBruzzesi/polars-stats/releases"
 
 [tool.maturin]
 module-name = "polars_stats._internal"
