@@ -22,6 +22,10 @@ repos:
     hooks:
       - id: ryl-check
         args: [".", "--strict"]
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
   - repo: https://github.com/codespell-project/codespell
     rev: 'v2.4.3'
     hooks:

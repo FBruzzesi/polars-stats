@@ -1,9 +1,14 @@
 SHELL=/bin/bash
 
-.PHONY: audit lint test benchmark typing install install-release talks docs docs-serve notebook-snapshot
+.PHONY: audit security lint test benchmark typing install install-release talks docs docs-serve notebook-snapshot
 
 audit:
 	uv run --group tools -m tools.accuracy.audit
+
+# Dependency advisories: the Rust graph through deny.toml (licenses and sources too), then every uv.lock group.
+security:
+	cargo deny check
+	uv audit --preview-features audit --locked
 
 lint:
 	uvx prek run --all-files ruff-format ruff-check rumdl ryl
