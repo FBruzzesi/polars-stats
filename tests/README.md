@@ -69,7 +69,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `construct_test.py` | the constructor refuses a wrong scalar *type* and defers every *value* to evaluation |
 | `naming_test.py` | output names follow polars' first-input rule; a `str` argument means `pl.col(name)` |
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |
-| `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check |
+| `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check; `sample_series` length, name and dtype at `size` 0 and 1, and one draw per position rather than one draw repeated |
 | `broadcast_test.py` | length-1 and over-long inputs, in `select` and in partition contexts |
 | `identities_test.py` | algebraic reductions between distributions, and a distribution's own symmetry |
 | `precision_test.py` | numerical-regime facts with no shared contract and no scipy oracle |
@@ -107,7 +107,7 @@ fixture):
 | `pdf_test.py` | the density is non-negative; the trapezoidal integral of `pdf` over the (truncated) support and the sum of `pmf` over the finite support are `~= 1` |
 | `ppf_domain_test.py` | `ppf` / `isf` are null outside the unit interval and not null at its closed endpoints |
 | `value_dtype_test.py` | every numeric evaluation-point dtype matches `Float64`; a non-numeric value or parameter column fails fast |
-| `sample_test.py` | seeded draws reproduce, the constant-parameter samplers draw what the per-row ones do, a `samples` prefix is stable in size and length, and null rows stay null without perturbing the others |
+| `sample_test.py` | seeded draws reproduce, the constant-parameter samplers draw what the per-row ones do, a `samples` prefix is stable in size and length, null rows stay null without perturbing the others, and `sample_series` draws what `sample` draws over a frame, bit for bit |
 | `value_keyed_test.py`, `moment_test.py`, `fast_path_context_test.py` | the constant-parameter path equals the per-row path bit for bit, for values and moments, across polars contexts |
 
 The capped profile in [`conftest.py`](property/conftest.py) (`max_examples`, `deadline=None`) keeps the suite under

@@ -38,17 +38,22 @@ to back is an OS kill, as the equivalent `numpy` array would be. Draw in batches
 ## Draw without a frame
 
 A sampler draws once per row, so a context with no rows draws nothing: `pl.select(ps.Normal().sample(seed=42))`
-returns an empty frame, as `pl.select(pl.int_range(pl.len()))` does. Start from a frame with one row per draw you
-want. A `Null` column of that length holds no data, so it costs no memory:
+returns an empty frame, as `pl.select(pl.int_range(pl.len()))` does. With constant parameters, `sample_series(size,
+seed)` draws `size` variates straight into a `pl.Series`:
+
+```python exec="yes" source="above" session="sampling" result="python"
+norm = ps.Normal()
+print(norm.sample_series(3, seed=42))
+```
+
+These are the draws `sample(seed)` makes over a 3-row frame, bit for bit. Column-valued parameters need that frame to
+evaluate against, so `sample_series` raises `TypeError` on them. A `Null` column of one row per draw holds no data, so
+it costs no memory:
 
 ```python exec="yes" source="above" session="sampling" result="python"
 size = 3
-norm = ps.Normal()
 print(pl.select(pl.repeat(None, n=size, dtype=pl.Null()), eager=False).select(draw=norm.sample(seed=42)).collect())
 ```
-
-Drawing straight into a `pl.Series` is tracked in
-[#127](https://github.com/FBruzzesi/polars-stats/issues/127).
 
 ## Reduce or expand the draws
 
