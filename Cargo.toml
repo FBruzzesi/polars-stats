@@ -13,8 +13,8 @@ crate-type = ["cdylib"]
 
 [features]
 # `extension-module` tells pyo3 not to link libpython (the host interpreter provides the symbols at runtime).
-# That is required for the wheel but breaks a standalone `cargo test` binary on Linux,
-# so it is a default feature (enabled automatically by `maturin build`) that a local standalone `cargo build` / `cargo test` can turn off via `--no-default-features`.
+# That is required for the wheel but breaks a standalone `cargo test` binary on Linux,
+# so it is a default feature (enabled automatically by `maturin build`) that a local standalone `cargo build` / `cargo test` can turn off via `--no-default-features`.
 default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]
 
@@ -59,11 +59,11 @@ lto = "thin"  # "fat" is more aggressive; see trade-off
 codegen-units = 1
 strip = true  # smaller wheel; drops debug symbols only
 
-# TODO(FBruzzesi): Properly evaluate `lto="fat"` in terms of:
-# - wheel size (compressed)
-# - .so size (uncompressed)
-# - performance
-# - build time
+# TODO(FBruzzesi): Properly evaluate `lto="fat"` in terms of:
+# - wheel size (compressed)
+# - .so size (uncompressed)
+# - performance
+# - build time
 # [profile.dist-release]
 # inherits = "release"
 # lto = "fat"
