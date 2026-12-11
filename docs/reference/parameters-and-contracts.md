@@ -135,6 +135,10 @@ names the size, the row count and the byte count; a `size` too large for the plu
 raises before that with a generic message. A request the allocator accepts but the machine cannot back is still
 killed by the OS, with no exception to catch.
 
+`sample_series(size, seed)` returns `size` variates as a `pl.Series` named `"sample"`, bit-identical to
+`sample(seed)` over a `size`-row frame. It takes constant parameters only: a column-valued one, `pl.lit(...)`
+included, raises `TypeError`. Its `size` may be `0`, which gives an empty Series; a negative one raises `ValueError`.
+
 Element dtype is per distribution and is not normalised to `Float64`:
 
 | Distribution | Sample dtype |

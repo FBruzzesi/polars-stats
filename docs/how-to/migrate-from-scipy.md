@@ -22,7 +22,7 @@ The `scipy` snippets on this page are shown for comparison and are not executed 
 | `mean()` / `median()` / `std()` | `mean()` / `median()` / `std()` | same |
 | `var()` | `variance()` | renamed |
 | `entropy()` | `entropy()` | same, in nats |
-| `rvs(size=n, random_state=s)` | `sample(seed=s)` / `samples(n, seed=s)` | see [Sample reproducibly](sampling.md) |
+| `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
 | `fit`, `interval`, `moment`, `stats`, `expect`, `support` | none | see [what is missing](#what-has-no-equivalent) |
 
 ## Translate the parameters

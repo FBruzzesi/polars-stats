@@ -350,6 +350,28 @@ class _UnivariateDistribution(ABC):
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 
+    def sample_series(self, size: int, seed: int | None = None) -> pl.Series:
+        """Draw `size` random variates, eagerly, as a `pl.Series` named `"sample"`.
+
+        Bit-identical to `sample(seed)` evaluated on a `size`-row frame, values, name and dtype
+        included, so the draws do not depend on chunking or threads. `size = 0` returns an empty Series
+        of the sampler's dtype; `seed=None` draws from OS entropy.
+
+        Parameters must be constant: a column-valued one, `pl.lit(...)` included, raises `TypeError`,
+        since it needs a frame to evaluate against; draw with `df.select(dist.sample(...))` instead.
+        """
+        if self._scalar_kwargs is None:
+            msg = (
+                f"sample_series needs constant parameters, got {self!r}; "
+                "for column-valued ones draw over a frame with `df.select(dist.sample(...))`"
+            )
+            raise TypeError(msg)
+        if (size := _checked_int(size, name="size")) < 0:
+            msg = f"size must be a non-negative integer, got {size}"
+            raise ValueError(msg)
+        expr = self._draw("sample", seed=_checked_seed(seed))
+        return pl.select(pl.repeat(None, n=size, dtype=pl.Null())).select(expr).to_series()
+
     def _draw(self, function: SamplerFunction, **kwargs: int | None) -> pl.Expr:
         """Route a sampler: constant parameters ride in kwargs of the `_scalar` twin, columns cross FFI per row.
 

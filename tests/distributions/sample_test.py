@@ -71,6 +71,29 @@ def test_a_draw_is_full_length_and_the_recorded_dtype(spec: DistSpec, regime: Re
     assert out.collect().height == rows
 
 
+@pytest.mark.parametrize("size", [0, 1])
+def test_sample_series_is_size_long_named_sample_and_the_recorded_dtype(spec: DistSpec, size: int) -> None:
+    """`size = 0` returns an empty Series, as an empty frame draws nothing."""
+    out = spec.build("scalar").sample_series(size, seed=_SEED)
+    assert out.name == "sample"
+    assert out.dtype == spec.sample_dtype
+    assert out.len() == size
+
+
+def test_sample_series_draws_each_position_rather_than_repeating_one_draw(spec: DistSpec) -> None:
+    """A single draw repeated `size` times fails here.
+
+    Every continuous draw is distinct, as in `test_rows_do_not_alias`; a discrete support repeats by
+    construction, so there it takes two distinct values.
+    """
+    size = 1_000
+    drawn = spec.build("scalar").sample_series(size, seed=_SEED)
+    if spec.continuous:
+        assert drawn.n_unique() == size
+    else:
+        assert drawn.n_unique() > 1
+
+
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_different_seeds_differ(spec: DistSpec, regime: Regime) -> None:
     frame = _frame(512)

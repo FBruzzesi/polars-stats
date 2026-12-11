@@ -44,7 +44,8 @@ Parameter values are validated at evaluation, not at construction.
 ## Method surface
 
 Every distribution exposes the same surface, defined on the base classes. Value-keyed methods take a scalar, a column
-name (`str`), or a `pl.Expr`; argument-free statistics take none. All return a `pl.Expr`.
+name (`str`), or a `pl.Expr`; argument-free statistics take none. All return a `pl.Expr`, except `sample_series`,
+which returns a `pl.Series`.
 
 | Method | Continuous | Discrete | Meaning |
 |---|---|---|---|
@@ -64,6 +65,7 @@ name (`str`), or a `pl.Expr`; argument-free statistics take none. All return a `
 | `entropy()` | yes | yes | differential / Shannon entropy, in nats |
 | `sample(seed=None)` | yes | yes | one variate per row |
 | `samples(size, seed=None)` | yes | yes | a width-`size` `Array` per row |
+| `sample_series(size, seed=None)` | yes | yes | `size` variates as a `pl.Series`, constant parameters only |
 
 Every value-keyed method runs in Rust (a native `statrs` binding or a hand-written stable form); `median` is
 `ppf(0.5)` unless a closed form exists, and `std` is `sqrt(variance)` unless a form with a wider representable range
