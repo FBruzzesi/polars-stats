@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 import polars as pl
 import pytest
 from hypothesis import given, settings
@@ -272,3 +273,25 @@ def test_samples_seeded_matches_across_engines(spec: DistSpec, regime: Regime, d
     streaming = frame.lazy().select(s=expr).collect(engine="streaming")["s"]
 
     assert_series_equal(in_memory, streaming)
+
+
+_SERIES_SIZE = 1_000
+"""Well above the `2 * threads` rows past which the in-memory engine splits a plugin's input into chunks."""
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.name)
+@given(data=st.data())
+def test_sample_series_matches_the_frame_spelling_bit_for_bit(spec: DistSpec, data: st.DataObject) -> None:
+    """`sample_series(size, seed)` is `sample(seed)` over a `size`-row frame: values, name and dtype.
+
+    Floats are compared as raw bits, so a `-0.0` / `0.0` or NaN-payload difference fails too. The
+    frame side is a lazy `collect`, so it runs on whichever engine `POLARS_ENGINE_AFFINITY` names.
+    """
+    dist = spec.build("scalar", data.draw(spec.param_strategy))
+
+    series = dist.sample_series(_SERIES_SIZE, seed=_SEED)
+    frame = pl.LazyFrame({"_": range(_SERIES_SIZE)}).select(dist.sample(seed=_SEED)).collect().to_series()
+
+    assert_series_equal(series, frame, check_exact=True)
+    if series.dtype.is_float():
+        np.testing.assert_array_equal(series.to_numpy().view(np.uint64), frame.to_numpy().view(np.uint64))

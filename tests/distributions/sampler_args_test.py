@@ -1,4 +1,4 @@
-"""Call-time contract of the two sampler kwargs, `seed` and `size`."""
+"""Call-time contract of the two sampler kwargs, `seed` and `size`, and of `sample_series`'s parameters."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ _CALLS: dict[str, SamplingCallable] = {
     "sample": lambda dist, seed: dist.sample(seed=seed),
     "samples": lambda dist, seed: dist.samples(size=_SIZE, seed=seed),
 }
-"""The two public samplers, the only two entry points that take a seed."""
+"""The two expression samplers; `sample_series` returns a Series and has its own seed tests below."""
 
 
 @pytest.mark.parametrize("call", _CALLS.values(), ids=_CALLS.keys())
@@ -122,3 +122,51 @@ def test_size_is_checked_before_seed() -> None:
     """Argument order decides which of two bad arguments is reported, and it follows the signature."""
     with pytest.raises(TypeError, match="size should be an int"):
         ps.Normal(0.0, 1.0).samples(size=cast("int", 2.5), seed=-1)
+
+
+@pytest.mark.parametrize("size", _NON_INTEGERS, ids=[type(size).__name__ for size in _NON_INTEGERS])
+def test_sample_series_rejects_a_non_integer_size(size: object) -> None:
+    with pytest.raises(TypeError, match=r"size should be an int, found "):
+        ps.Normal(0.0, 1.0).sample_series(cast("int", size))
+
+
+def test_sample_series_rejects_a_negative_size() -> None:
+    with pytest.raises(ValueError, match=r"size must be a non-negative integer, got -1$"):
+        ps.Normal(0.0, 1.0).sample_series(-1)
+
+
+@pytest.mark.parametrize("mu", [pl.col("m"), pl.lit(0.0), "m"], ids=["col", "lit", "name"])
+def test_sample_series_rejects_column_valued_parameters(mu: pl.Expr | str) -> None:
+    """`pl.lit` counts as column-valued: only plain numbers make the parameters constant."""
+    with pytest.raises(TypeError, match=r"df\.select\(dist\.sample\(\.\.\.\)\)"):
+        ps.Normal(mu, 1.0).sample_series(_SIZE)
+
+
+def test_sample_series_checks_parameters_then_size_then_seed() -> None:
+    with pytest.raises(TypeError, match="constant parameters"):
+        ps.Normal(pl.col("m"), 1.0).sample_series(cast("int", 2.5), seed=-1)
+    with pytest.raises(TypeError, match="size should be an int"):
+        ps.Normal(0.0, 1.0).sample_series(cast("int", 2.5), seed=-1)
+    with pytest.raises(ValueError, match="size must be a non-negative integer"):
+        ps.Normal(0.0, 1.0).sample_series(-1, seed=-1)
+    with pytest.raises(ValueError, match=_SEED_RANGE_MESSAGE):
+        ps.Normal(0.0, 1.0).sample_series(_SIZE, seed=-1)
+
+
+@pytest.mark.parametrize("seed", _OUT_OF_RANGE)
+def test_sample_series_rejects_an_out_of_range_seed(seed: int) -> None:
+    with pytest.raises(ValueError, match=_SEED_RANGE_MESSAGE):
+        ps.Normal(0.0, 1.0).sample_series(_SIZE, seed=seed)
+
+
+@pytest.mark.parametrize("seed", _NON_INTEGERS, ids=[type(seed).__name__ for seed in _NON_INTEGERS])
+def test_sample_series_rejects_a_non_integer_seed(seed: object) -> None:
+    with pytest.raises(TypeError, match=_SEED_TYPE_MESSAGE):
+        ps.Normal(0.0, 1.0).sample_series(_SIZE, seed=cast("int | None", seed))
+
+
+def test_sample_series_accepts_no_seed() -> None:
+    out = ps.Normal(0.0, 1.0).sample_series(_SIZE, seed=None)
+
+    assert out.len() == _SIZE
+    assert out.null_count() == 0
