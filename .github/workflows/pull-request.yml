@@ -17,7 +17,7 @@ env:
   RUSTFLAGS: "-Dwarnings"
   CARGO_TERM_COLOR: always
   DEFAULT_PYTHON_VERSION: "3.13"
-  PYTHON_VERSIONS_LATEST: '["3.10", "3.11", "3.12", "3.13", "3.14"]'
+  PYTHON_VERSIONS_LATEST: '["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]'
   PYTHON_VERSIONS_OLDEST: '["3.10", "3.11", "3.12"]'
   POLARS_OLDEST: "1.15.0"
   # The engines chunk a plugin's inputs differently: in-memory calls it once over the whole column,
