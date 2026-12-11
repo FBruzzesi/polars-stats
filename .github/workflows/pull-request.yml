@@ -90,8 +90,8 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-features --all-targets -- -D warnings
 
-  # Build the extension once as an abi3 wheel. The `abi3-py39` pyo3 feature
-  # means a single wheel runs on every CPython >= 3.9, so downstream
+  # Build the extension once as an abi3 wheel. The `abi3-py310` pyo3 feature
+  # means a single wheel runs on every CPython >= 3.10, so downstream
   # typing / test jobs just download and pip-install it.
   build:
     name: build wheel
