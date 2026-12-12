@@ -88,7 +88,7 @@ typing = [
 docs = [
     "markdown-exec[ansi]>=1.12.6",
     "mkdocstrings-python>=2.0.3",
-    "zensical>=0.1.4",
+    "zensical>=0.1.6",
 ]
 
 [tool.uv.dependency-groups]
