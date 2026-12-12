@@ -1,5 +1,8 @@
 ---
 icon: lucide/workflow
+description: >-
+  Keep statistics inside a Polars LazyFrame: score rows with a distribution, aggregate a density over a window, and
+  collect values with group_by.
 ---
 
 # Compose in lazy pipelines

@@ -1,5 +1,8 @@
 ---
 icon: lucide/rocket
+description: >-
+  Install polars-stats, evaluate a probability distribution as a Polars expression, and pass DataFrame columns as
+  distribution parameters.
 ---
 
 # Getting started

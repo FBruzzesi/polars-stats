@@ -1,5 +1,8 @@
 ---
 icon: lucide/presentation
+description: >-
+  Talks on polars-stats: scipy.stats-style distributions inside Polars expressions, and the reproducibility,
+  broadcast, validation and accuracy contracts.
 ---
 
 # Talks

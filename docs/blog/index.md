@@ -1,5 +1,8 @@
 ---
 icon: lucide/newspaper
+description: >-
+  The polars-stats blog: problems met while building a Polars expression plugin for probability distributions, and
+  what solved them.
 ---
 
 # Blog

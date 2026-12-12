@@ -1,5 +1,8 @@
 ---
 icon: lucide/compass
+description: >-
+  Why polars-stats exists: what scipy.stats already does well, what moving Polars data through NumPy costs, and what
+  an expression plugin gives up.
 ---
 
 # Why polars-stats

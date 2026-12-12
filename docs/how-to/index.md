@@ -1,5 +1,8 @@
 ---
 icon: lucide/map
+description: >-
+  Recipes for polars-stats: column-valued parameters, lazy pipelines, reproducible sampling, null handling and
+  migrating from scipy.stats.
 ---
 
 # How-to guides

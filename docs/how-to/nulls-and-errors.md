@@ -1,5 +1,8 @@
 ---
 icon: lucide/triangle-alert
+description: >-
+  Null inputs give null results and invalid parameters raise in polars-stats: how to read undefined moments and find
+  or quarantine the rows that raise.
 ---
 
 # Handle nulls and errors

@@ -1,5 +1,8 @@
 ---
 icon: lucide/table
+description: >-
+  Give every row of a Polars DataFrame its own distribution: pass columns, expressions or Series as parameters, or
+  derive them in the same query.
 ---
 
 # Use column-valued parameters

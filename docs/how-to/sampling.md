@@ -1,5 +1,8 @@
 ---
 icon: lucide/dices
+description: >-
+  Draw random variates from per-row distributions in a Polars query, with a seed that gives the same output on every
+  engine, thread count and machine.
 ---
 
 # Sample reproducibly

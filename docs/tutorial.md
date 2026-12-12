@@ -1,5 +1,8 @@
 ---
 icon: lucide/graduation-cap
+description: >-
+  Build an anomaly detector in one lazy Polars query: score each sensor reading against its own Normal baseline with
+  pdf, sf, log_sf and isf.
 ---
 
 # Tutorial: score telemetry against per-row baselines

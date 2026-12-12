@@ -1,5 +1,8 @@
 ---
 icon: lucide/book-open
+description: >-
+  API reference for polars-stats: the distribution catalogue, the method surface shared by every distribution, type
+  guards and compatibility.
 ---
 
 # API reference

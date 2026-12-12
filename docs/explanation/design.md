@@ -1,5 +1,8 @@
 ---
 icon: lucide/lightbulb
+description: >-
+  The reasoning behind polars-stats' design decisions, from passing column-valued parameters as plugin inputs to
+  deriving a per-row RNG for sampling.
 ---
 
 # Design notes
