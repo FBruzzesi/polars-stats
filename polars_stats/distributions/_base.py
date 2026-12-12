@@ -333,9 +333,36 @@ class _UnivariateDistribution(ABC):
         `seed` and the row's position, so the result is independent of chunking and thread scheduling.
         A context with no rows, `pl.select(...)` included, draws nothing.
 
+        The position is the row's index, counted from zero, in the frame the sampler runs on. A filter
+        before the sampler renumbers the rows it keeps, so they draw new values; a filter after it
+        leaves every surviving row's draw unchanged. Under `over` / `group_by`, positions restart at
+        zero in each group, so groups with the same parameters draw the same values: sample over the
+        whole frame when each group needs its own draws.
+
         A row with an invalid parameter raises; a row with a null parameter yields null. The output is
         named `"sample"` when every parameter is constant; otherwise it follows the first parameter
         expression (polars root-name semantics, so `.name.*` modifiers keep working).
+
+        Examples:
+            Two sensors with the same parameters draw independently over the whole frame, and
+            identically per sensor:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a", "a", "b", "b"], "mu": [0.0, 10.0, 0.0, 10.0]})
+            >>> draw = ps.Normal(mu="mu", sigma=1.0).sample(seed=7)
+            >>> df.with_columns(whole_frame=draw, per_sensor=draw.over("sensor"))
+            shape: (4, 4)
+            ┌────────┬──────┬─────────────┬────────────┐
+            │ sensor ┆ mu   ┆ whole_frame ┆ per_sensor │
+            │ ---    ┆ ---  ┆ ---         ┆ ---        │
+            │ str    ┆ f64  ┆ f64         ┆ f64        │
+            ╞════════╪══════╪═════════════╪════════════╡
+            │ a      ┆ 0.0  ┆ -0.433693   ┆ -0.433693  │
+            │ a      ┆ 10.0 ┆ 10.62946    ┆ 10.62946   │
+            │ b      ┆ 0.0  ┆ 0.0622      ┆ -0.433693  │
+            │ b      ┆ 10.0 ┆ 11.078379   ┆ 10.62946   │
+            └────────┴──────┴─────────────┴────────────┘
         """
         return self._draw("sample", seed=_checked_seed(seed))
 
@@ -347,6 +374,28 @@ class _UnivariateDistribution(ABC):
         each row's array without changing the existing draws. A null-parameter row yields a null array
         (outer validity), an invalid parameterisation raises. Output length and name follow `sample`; the name
         is `"samples"`.
+
+        Positions follow `sample` too: a filter before the sampler renumbers the rows it keeps, and
+        under `over` / `group_by` positions restart at zero in each group, so groups with the same
+        parameters draw the same arrays.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a", "a", "b", "b"], "mu": [0.0, 10.0, 0.0, 10.0]})
+            >>> draws = ps.Normal(mu="mu", sigma=1.0).samples(2, seed=7)
+            >>> df.with_columns(whole_frame=draws, per_sensor=draws.over("sensor"))
+            shape: (4, 4)
+            ┌────────┬──────┬────────────────────────┬────────────────────────┐
+            │ sensor ┆ mu   ┆ whole_frame            ┆ per_sensor             │
+            │ ---    ┆ ---  ┆ ---                    ┆ ---                    │
+            │ str    ┆ f64  ┆ array[f64, 2]          ┆ array[f64, 2]          │
+            ╞════════╪══════╪════════════════════════╪════════════════════════╡
+            │ a      ┆ 0.0  ┆ [-0.433693, -0.386766] ┆ [-0.433693, -0.386766] │
+            │ a      ┆ 10.0 ┆ [10.62946, 11.949499]  ┆ [10.62946, 11.949499]  │
+            │ b      ┆ 0.0  ┆ [0.0622, -2.070752]    ┆ [-0.433693, -0.386766] │
+            │ b      ┆ 10.0 ┆ [11.078379, 9.72781]   ┆ [10.62946, 11.949499]  │
+            └────────┴──────┴────────────────────────┴────────────────────────┘
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 
