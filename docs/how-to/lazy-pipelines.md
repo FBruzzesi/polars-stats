@@ -81,3 +81,5 @@ Wrap it in an aggregation if you want a single number per group, for example
 * [Use column-valued parameters](column-parameters.md): where those `mu` / `sigma` columns come from.
 * [Explanation / Architecture](../explanation/architecture.md#column-valued-parameters): why a scalar parameter is a
     length-1 literal, and how Rust broadcasts it so these methods stay elementwise under partitioning.
+* [Blog / Where the plan stops](../blog/posts/where-the-plan-stops.md): what a `LazyFrame` loses when `scipy.stats`
+    computes the result, on a worked example.

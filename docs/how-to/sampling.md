@@ -105,3 +105,5 @@ row's draw depends only on its position in the frame, never on how Polars chunke
 * [Explanation / Architecture](../explanation/architecture.md#sampling): the per-row RNG mechanics.
 * [Explanation / Design notes](../explanation/design.md#sampling-derives-a-fresh-per-row-rng-from-root_seed-row_index):
     why it is built that way, and the design that was replaced.
+* [Blog / Same seed, same output](../blog/posts/reproducible-random-sampling-polars.md): why a seeded generator inside
+    `map_batches` is not reproducible, and how per-row seeding fixes it.

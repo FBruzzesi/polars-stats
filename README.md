@@ -45,7 +45,9 @@ vectorised, with no Python loop. What it returns is a NumPy array rather than a 
 The alternatives that stay inside Polars are a Python UDF through `map_elements`, which is slow and holds the GIL, or a
 hand-rolled expression per distribution, which is easy to get subtly wrong in the tails. `polars-stats` returns a
 `pl.Expr` instead, so the plan, the alignment and the nulls stay with Polars. [Why polars-stats](https://fbruzzesi.github.io/polars-stats/explanation/) has the full
-comparison, including what this library gives up.
+comparison, including what this library gives up, and
+[Where the plan stops](https://fbruzzesi.github.io/polars-stats/blog/2026/11/29/where-the-plan-stops/) walks through it
+on a worked example.
 
 ## Quick example
 
