@@ -279,3 +279,4 @@ max-spaces-inside = 1
 
 [tool.typos.default.extend-words]
 lits = "lits"  # Multiple literal
+arange = "arange"  # numpy.arange
