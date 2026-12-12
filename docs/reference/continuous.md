@@ -1,5 +1,8 @@
 ---
 icon: lucide/chart-spline
+description: >-
+  API reference for the continuous distributions in polars-stats, such as Normal, Gamma and Beta: pdf, cdf, ppf,
+  sampling and moments as Polars expressions.
 ---
 
 # Continuous distributions

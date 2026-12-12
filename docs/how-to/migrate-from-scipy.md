@@ -1,5 +1,8 @@
 ---
 icon: lucide/arrow-right-left
+description: >-
+  Port scipy.stats code to Polars expressions: method names, parameterisation differences such as scale and rate, per-
+  row parameters and per-group fits.
 ---
 
 # Migrate from scipy.stats

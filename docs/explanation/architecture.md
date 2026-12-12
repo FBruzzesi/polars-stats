@@ -1,5 +1,8 @@
 ---
 icon: lucide/layers
+description: >-
+  How polars-stats is wired: Python distribution classes, Rust plugin functions on statrs, column-valued parameters,
+  per-row sampling and the null contract.
 ---
 
 # Architecture

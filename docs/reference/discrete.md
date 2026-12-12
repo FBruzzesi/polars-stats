@@ -1,5 +1,8 @@
 ---
 icon: lucide/chart-column
+description: >-
+  API reference for the discrete distributions in polars-stats, such as Poisson and Binomial: pmf, cdf, ppf, sampling
+  and moments as Polars expressions.
 ---
 
 # Discrete distributions

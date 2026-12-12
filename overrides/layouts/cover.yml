@@ -1,0 +1,92 @@
+---
+# Social card in the talk deck's cover style (docs/talks/vectorized-distributions/style.css):
+# Interstellar paper, Oxygen eyebrow, Milky Way title, Interstellar-light tagline, the cover bell.
+definitions:
+  - &title_with_site_name >-
+    {%- if page.is_homepage -%}
+      {{ config.site_name }}
+    {%- else -%}
+      {{ page.meta.get("title", page.title) }} - {{ config.site_name }}
+    {%- endif -%}
+  - &description >-
+    {{ page.meta.get("description", config.site_description) | x }}
+  - &eyebrow >-
+    {%- set section = page.url.split("/")[0] -%}
+    {%- set sections = {
+      "blog": "Blog",
+      "how-to": "How-to guides",
+      "reference": "API reference",
+      "explanation": "Explanation",
+      "talks": "Talks",
+    } -%}
+    {%- if page.is_homepage -%}
+      {{ config.repo_name | upper }}
+    {%- else -%}
+      {{ config.site_name | upper }} · {{ sections.get(section, "Docs") | upper }}
+    {%- endif -%}
+  - &title >-
+    {%- if page.is_homepage -%}
+      {{ config.site_name }}
+    {%- else -%}
+      {{ page.meta.get("title", page.title) }}
+    {%- endif -%}
+  - &byline >-
+    {%- if page.authors -%}
+      {{ page.authors | map(attribute="name") | join(", ") }}
+    {%- else -%}
+      {{ config.site_author }}
+    {%- endif -%}
+
+tags:
+  og:type: >-
+    {%- if page.config and page.config.date -%}article{%- else -%}website{%- endif -%}
+  og:title: *title_with_site_name
+  og:description: *description
+  og:image: "{{ image.url }}"
+  og:image:type: "{{ image.type }}"
+  og:image:width: "{{ image.width }}"
+  og:image:height: "{{ image.height }}"
+  og:url: "{{ page.canonical_url }}"
+  twitter:card: summary_large_image
+  twitter:title: *title_with_site_name
+  twitter:description: *description
+  twitter:image: "{{ image.url }}"
+
+size: { width: 1200, height: 630 }
+layers:
+  - background:
+      color: "#201a38"
+  - size: { width: 448, height: 252 }
+    offset: { x: 708, y: 350 }
+    background:
+      image: docs/talks/vectorized-distributions/public/cover-bell.svg
+  - size: { width: 1056, height: 26 }
+    offset: { x: 72, y: 88 }
+    typography:
+      content: *eyebrow
+      color: "#9df249"
+      line: { amount: 1, height: 1.3 }
+      font: { family: Inter, style: SemiBold }
+  - size: { width: 900, height: 202 }
+    offset: { x: 72, y: 128 }
+    typography:
+      content: *title
+      align: start top
+      color: "#f8f8ff"
+      line: { amount: 3, height: 1.12 }
+      font: { family: Inter, style: Bold }
+  - size: { width: 600, height: 96 }
+    offset: { x: 72, y: 418 }
+    typography:
+      content: *description
+      align: start bottom
+      color: "#ccccff"
+      line: { amount: 3, height: 1.45 }
+      font: { family: Inter, style: Regular }
+  - size: { width: 600, height: 32 }
+    offset: { x: 72, y: 544 }
+    typography:
+      content: *byline
+      color: "#f8f8ff"
+      line: { amount: 1, height: 1.2 }
+      font: { family: Inter, style: SemiBold }

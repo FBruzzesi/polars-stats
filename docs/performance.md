@@ -1,5 +1,8 @@
 ---
 icon: lucide/gauge
+description: >-
+  Benchmark timings of polars-stats against scipy.stats for the same distribution methods on one machine, with scalar
+  and column-valued parameters.
 # The per-cell tables need the full page width.
 hide:
   - navigation

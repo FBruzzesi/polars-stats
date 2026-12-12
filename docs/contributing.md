@@ -1,5 +1,8 @@
 ---
 icon: lucide/hammer
+description: >-
+  Build polars-stats from source with maturin and uv, run the lint, typing and test checks, and add a new probability
+  distribution in Rust and Python.
 ---
 
 # Contributing

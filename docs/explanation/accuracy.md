@@ -1,5 +1,8 @@
 ---
 icon: lucide/ruler
+description: >-
+  How polars-stats checks numerical accuracy, when to use the log methods in the distribution tails, and the known
+  limits, including those from statrs.
 ---
 
 # Numerical accuracy

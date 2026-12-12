@@ -1,5 +1,8 @@
 ---
 icon: lucide/list-checks
+description: >-
+  What every polars-stats distribution accepts and returns: input types and dtypes, parameter validity, sampling, and
+  the null, NaN and error contract.
 ---
 
 # Parameters and contracts
