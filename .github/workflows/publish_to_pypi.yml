@@ -11,8 +11,9 @@
 #   suite on the exact tagged commit (mirroring pull-request.yml's build/test steps).
 #   This is the single test run of a release: pull-request.yml skips its build/test
 #   jobs on the `bump-version` branch, so the suite is not paid twice
-# - a `tag-on-main` guard job fails the run early when the tagged commit is not an
-#   ancestor of main, so a tag pushed from an unmerged branch cannot publish
+# - a `tag-is-main-plus-bump` guard job fails the run early unless the tagged commit is
+#   a commit of main plus a change to Cargo.toml and Cargo.lock only, so a tag cannot
+#   publish code that is not on main
 # - add the `RUSTFLAGS: "-Dwarnings"` env variable
 # - `workflow_dispatch` runs the test and build jobs as a dry run; the release job is
 #   tag-gated and never runs from a dispatch
@@ -37,13 +38,13 @@ env:
   RUSTFLAGS: "-Dwarnings"
 
 jobs:
-  # A release tag must point into main's history: a tag pushed from an unmerged
-  # branch would otherwise run the suite, pass, and publish a commit that never
-  # lands on main (a squash merge rewrites the SHA, leaving the tag dangling).
-  # `rev-parse HEAD^{commit}` peels annotated tags, where the event SHA can be
-  # the tag object rather than the commit. On failure: delete the tag, merge the
-  # PR, re-tag the merge commit on main.
-  tag-on-main:
+  # `tools/release.py` tags the `bump-version` commit before its PR is merged, so the
+  # tagged commit is never on main itself (the squash merge gives main the same content
+  # under a new SHA). It must be a commit of main plus the version bump, and nothing else.
+  # `rev-parse HEAD^{commit}` peels annotated tags, where the event SHA can be the tag
+  # object rather than the commit. On failure: delete the tag and the `bump-version` branch
+  # on origin, then rerun the release script.
+  tag-is-main-plus-bump:
     runs-on: ubuntu-latest
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     steps:
@@ -51,10 +52,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify the tagged commit is an ancestor of main
+      - name: Verify the tagged commit is main plus a version bump
         run: |
           git fetch --no-tags origin main
-          git merge-base --is-ancestor "$(git rev-parse 'HEAD^{commit}')" origin/main
+          tagged="$(git rev-parse 'HEAD^{commit}')"
+          git merge-base --is-ancestor "${tagged}^" origin/main
+          changed="$(git diff --name-only "${tagged}^" "${tagged}")"
+          if [ "${changed}" != "$(printf 'Cargo.lock\nCargo.toml')" ]; then
+            echo "The tagged commit changes more than Cargo.toml and Cargo.lock:"
+            echo "${changed}"
+            exit 1
+          fi
 
   linux-just-test:
     runs-on: ubuntu-latest
@@ -228,7 +236,7 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [tag-on-main, linux-just-test, linux-min-versions-just-test, linux, windows, macos, sdist]
+    needs: [tag-is-main-plus-bump, linux-just-test, linux-min-versions-just-test, linux, windows, macos, sdist]
     environment:
       name: pypi
       url: https://pypi.org/p/polars-stats
