@@ -288,6 +288,9 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
     * `tests/scipy_parity/<name>_test.py`: one `Case` per method against `scipy.stats.<name>` through the shared
       `_harness.py` (default absolute tolerance `1e-12`, relaxed per `Case` to `1e-9` / `1e-6` for erf-based or
       binary-search-`ppf` methods).
+    * `tests/distributions/seeded_draws.txt`: record the new distribution's seeded draws by regenerating the file
+      with `POLARS_STATS_UPDATE_SEEDED_DRAWS=1 uv run pytest tests/distributions/seeded_draws_test.py`, and check
+      that the diff only adds its lines. Any other line changing is a broken reproducibility promise.
 4. **Update the umbrella issue** when the change merges.
 
 ## Numerical stability
