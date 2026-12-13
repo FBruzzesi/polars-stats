@@ -2,12 +2,13 @@
 icon: lucide/dices
 description: >-
   Draw random variates from per-row distributions in a Polars query, with a seed that gives the same output on every
-  engine, thread count and machine.
+  engine, thread count and chunk layout.
 ---
 
 # Sample reproducibly
 
-Draw random variates as part of a query, with results you can reproduce on another machine.
+Draw random variates as part of a query, with results that do not depend on the engine, the thread count or how
+Polars chunks the data.
 
 ## Draw one variate per row
 
@@ -79,8 +80,8 @@ print(df.with_columns(draw=dist.samples(2, seed=7)).explode("draw"))
 
 ## Make results reproducible
 
-Pass an integer `seed`. The output is then deterministic across operating systems, architectures, chunk layouts, thread
-counts, and both the in-memory and streaming engines:
+Pass an integer `seed`. The output is then deterministic across chunk layouts, thread counts, and both the in-memory and
+streaming engines:
 
 ```python exec="yes" source="above" session="sampling" result="python"
 lazy = pl.LazyFrame({"mu": [0.0, 10.0], "sigma": [1.0, 2.0]})
@@ -93,8 +94,14 @@ print(lazy.with_columns(draw=expr).collect(engine="streaming"))
 Omit `seed` (or pass `None`) for non-reproducible draws seeded from OS entropy. There is no global seed to set: the
 `seed` argument is the only control, which means a sampled column is reproducible from the query alone.
 
-Reproducibility holds **across releases** too, from `0.0.1` onward: for a given seed, row position and parameters,
-`sample` and `samples` return the same values on every later version. Changing a draw algorithm is therefore a
+Across operating systems and architectures, each row's random stream is the same, but most samplers turn it into a
+draw through a transcendental function (`ln`, `exp`, `tan`), and each platform's math library may round those
+differently in the last bit. A seeded draw on Linux can therefore differ from the same draw on macOS in its last digits,
+and in principle a rejection sampler can then accept a different candidate. On any one platform the output repeats bit
+for bit.
+
+Reproducibility holds **across releases** too, from `0.0.1` onward: for a given seed, row position, parameters and
+platform, `sample` and `samples` return the same values on every later version. Changing a draw algorithm is therefore a
 breaking change, and it will be called out as one in that version's release notes rather than shipped alongside an
 unrelated fix.
 

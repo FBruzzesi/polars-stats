@@ -14,7 +14,7 @@ not, start with [Getting started](../getting-started.md) or the [tutorial](../tu
 |---|---|
 | give every row its own distribution parameters, or derive them from the data | [Use column-valued parameters](column-parameters.md) |
 | put a distribution inside a `LazyFrame` query, a window, or a `group_by` | [Compose in lazy pipelines](lazy-pipelines.md) |
-| draw random variates that are reproducible across runs and machines | [Sample reproducibly](sampling.md) |
+| draw random variates that are reproducible across runs, engines and releases | [Sample reproducibly](sampling.md) |
 | decide what happens to null inputs and bad parameters in my pipeline | [Handle nulls and errors](nulls-and-errors.md) |
 | port existing `scipy.stats` code | [Migrate from scipy.stats](migrate-from-scipy.md) |
 

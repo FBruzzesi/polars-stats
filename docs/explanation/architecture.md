@@ -111,8 +111,10 @@ it ever sees.
 
 Identical `(root_seed, row_index)` always yields an identical stream, which is exactly what makes `sample`
 elementwise and invariant to chunking and thread count. `Pcg64Mcg` is cheap to construct (a handful of integer ops, no
-key schedule), passes TestU01 BigCrush, and is stable across `rand_pcg` releases and platforms, so seeded results are
-reproducible across OS and architecture.
+key schedule), passes TestU01 BigCrush, and its output is stable across `rand_pcg` releases and platforms, so the
+per-row stream is the same on every OS and architecture. The draws built from it are not always bit-identical across
+platforms, because most samplers pass the stream through a transcendental function and each platform's math library
+rounds those its own way; [Sample reproducibly](../how-to/sampling.md#make-results-reproducible) states the guarantee.
 
 **Constant-parameter fast path**: when every distribution parameter is a Python scalar (the common case), the sampler
 takes a dedicated plugin, `<name>_sample_scalar`. The parameters travel in `kwargs` and are validated once; only the row
