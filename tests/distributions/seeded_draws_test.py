@@ -11,10 +11,16 @@ A new distribution fails here too, until the regenerated file records its draws;
 
 Each distribution draws at its registry `example` parameters, in the scalar spelling only:
 `tests/property/sample_test.py` already holds the column spelling bit-equal to it.
+
+Integers and booleans compare exactly, floats within a few ulps. A sampler that calls a transcendental function
+(Cauchy's `tan`) goes through the platform's libm, which rounds the last bit differently on Linux and macOS;
+a changed draw algorithm moves a draw by far more than that.
 """
 
 from __future__ import annotations
 
+import ast
+import math
 import os
 from pathlib import Path
 
@@ -27,10 +33,12 @@ _UPDATE_ENV = "POLARS_STATS_UPDATE_SEEDED_DRAWS"
 _SEED = 42
 _ROWS = 16
 _SIZE = 3
+_ULPS = 4
+"""How far two floats may differ, in units in the last place of the larger, and still count as equal."""
 
 
 def _draws() -> dict[str, str]:
-    """`repr` round-trips a float exactly, so equal strings mean bit-identical draws."""
+    """`repr` round-trips a float exactly, so the file records each draw as it was."""
     frame = pl.DataFrame({"row": range(_ROWS)})
     drawn: dict[str, str] = {}
     for spec in ALL_SPECS:
@@ -41,13 +49,25 @@ def _draws() -> dict[str, str]:
     return drawn
 
 
+def _same(recorded: object, drawn: object) -> bool:
+    if isinstance(recorded, list) and isinstance(drawn, list):
+        return len(recorded) == len(drawn) and all(map(_same, recorded, drawn))
+    if isinstance(recorded, float) and isinstance(drawn, float):
+        return abs(recorded - drawn) <= _ULPS * math.ulp(max(abs(recorded), abs(drawn)))
+    return type(recorded) is type(drawn) and recorded == drawn
+
+
 def test_seeded_draws_match_the_golden_file() -> None:
     drawn = _draws()
     if os.environ.get(_UPDATE_ENV):
         GOLDEN.write_text("".join(f"{key}: {value}\n" for key, value in drawn.items()))
     golden = {key: value for key, _, value in (line.partition(": ") for line in GOLDEN.read_text().splitlines())}
 
-    changed = [key for key in golden.keys() & drawn.keys() if golden[key] != drawn[key]]
+    changed = [
+        key
+        for key in golden.keys() & drawn.keys()
+        if not _same(ast.literal_eval(golden[key]), ast.literal_eval(drawn[key]))
+    ]
     assert not changed, f"seeded draws changed, a breaking change: {sorted(changed)}; see this module's docstring"
     assert drawn.keys() == golden.keys(), (
         f"not in {GOLDEN.name}: {sorted(drawn.keys() - golden.keys())}; "
