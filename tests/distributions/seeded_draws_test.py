@@ -12,9 +12,10 @@ A new distribution fails here too, until the regenerated file records its draws;
 Each distribution draws at its registry `example` parameters, in the scalar spelling only:
 `tests/property/sample_test.py` already holds the column spelling bit-equal to it.
 
-Integers and booleans compare exactly, floats within a few ulps. A sampler that calls a transcendental function
-(Cauchy's `tan`) goes through the platform's libm, which rounds the last bit differently on Linux and macOS;
-a changed draw algorithm moves a draw by far more than that.
+Integers and booleans compare exactly, floats to a relative `1e-12`. A sampler that calls a transcendental function
+goes through the platform's libm, which rounds the last bit differently on Linux and macOS, and Cauchy's
+`loc + scale * tan(...)` can cancel that bit into dozens of ulps of a smaller result (measured: a relative
+`1e-14`). A changed draw algorithm moves a draw by orders of magnitude more.
 """
 
 from __future__ import annotations
@@ -33,8 +34,7 @@ _UPDATE_ENV = "POLARS_STATS_UPDATE_SEEDED_DRAWS"
 _SEED = 42
 _ROWS = 16
 _SIZE = 3
-_ULPS = 4
-"""How far two floats may differ, in units in the last place of the larger, and still count as equal."""
+_REL_TOL = 1e-12
 
 
 def _draws() -> dict[str, str]:
@@ -53,7 +53,7 @@ def _same(recorded: object, drawn: object) -> bool:
     if isinstance(recorded, list) and isinstance(drawn, list):
         return len(recorded) == len(drawn) and all(map(_same, recorded, drawn))
     if isinstance(recorded, float) and isinstance(drawn, float):
-        return abs(recorded - drawn) <= _ULPS * math.ulp(max(abs(recorded), abs(drawn)))
+        return math.isclose(recorded, drawn, rel_tol=_REL_TOL, abs_tol=0.0)
     return type(recorded) is type(drawn) and recorded == drawn
 
 

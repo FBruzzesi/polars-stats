@@ -70,7 +70,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `naming_test.py` | output names follow polars' first-input rule; a `str` argument means `pl.col(name)` |
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |
 | `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check; `sample_series` length, name and dtype at `size` 0 and 1, and one draw per position rather than one draw repeated |
-| `seeded_draws_test.py` | seeded `sample` / `samples` output matches the committed `seeded_draws.txt` (integers exactly, floats within 4 ulps for libm rounding); regenerating it to change an existing line is a breaking change, adding a new distribution's lines is not |
+| `seeded_draws_test.py` | seeded `sample` / `samples` output matches the committed `seeded_draws.txt` (integers exactly, floats to a relative `1e-12` for libm rounding); regenerating it to change an existing line is a breaking change, adding a new distribution's lines is not |
 | `broadcast_test.py` | length-1 and over-long inputs, in `select` and in partition contexts |
 | `identities_test.py` | algebraic reductions between distributions, and a distribution's own symmetry |
 | `precision_test.py` | numerical-regime facts with no shared contract and no scipy oracle |
