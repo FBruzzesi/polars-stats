@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import pareto as scipy_pareto
@@ -65,8 +66,8 @@ def test_support_follows_a_scale_column() -> None:
     scales = [0.5, 1.0, 2.5, 1e-3, 1e10]
     got = pl.DataFrame({"scale": scales}).select(*Pareto(scale="scale", shape=2.0).support())
     lower, upper = scipy_pareto(b=2.0, scale=scales).support()
-    assert got["support_lower"].to_list() == lower.tolist()
-    assert got["support_upper"].to_list() == upper.tolist()
+    assert got["support_lower"].to_list() == np.asarray(lower).tolist()
+    assert got["support_upper"].to_list() == np.asarray(upper).tolist()
 
 
 # A subnormal `scale` under a normal answer: at `shape = 1e-3`, `t ~ 1435` and `q^(-1 / shape)` alone
