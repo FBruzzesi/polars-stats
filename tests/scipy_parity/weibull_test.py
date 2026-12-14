@@ -7,7 +7,7 @@ import pytest
 from scipy.stats import weibull_min as scipy_weibull_min
 
 from polars_stats import Weibull
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
 
 # `shape` spans the three density regimes: diverging at `0` below `1`, the exponential at `1`, and a
 # mode inside the support above it.
@@ -28,6 +28,8 @@ _CASES: list[Case[Weibull]] = [
     Case("log_sf", "value", lambda w, x: w.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda w, x: w.ppf(x), "ppf"),
     Case("isf", "quantile", lambda w, x: w.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda w, x: w.interval(x)[0], scipy_interval_lower),
+    Case("interval_upper", "confidence", lambda w, x: w.interval(x)[1], scipy_interval_upper),
     Case("mean", "scalar", lambda w, _: w.mean(), "mean", tol=_GAMMA_TOL),
     Case("variance", "scalar", lambda w, _: w.variance(), "var", tol=_GAMMA_TOL),
     Case("std", "scalar", lambda w, _: w.std(), "std", tol=_GAMMA_TOL),

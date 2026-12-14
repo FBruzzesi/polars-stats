@@ -537,6 +537,42 @@ class _UnivariateDistribution(ABC):
         """`<name>_isf`, solved against `quantile` itself: `ppf(1 - quantile)` quantises a small quantile first."""
         return self._value_plugin("isf", quantile)
 
+    def interval(self, confidence: float | IntoExprColumn) -> tuple[pl.Expr, pl.Expr]:
+        """The equal-tailed interval holding `confidence` of the mass, as `(lower, upper)`.
+
+        With `tail = (1 - confidence) / 2`, `lower` is `ppf(tail)` and `upper` is `isf(tail)`. The upper
+        bound is solved against the tail itself, so it stays finite as `confidence` approaches `1`, where
+        `ppf((1 + confidence) / 2)` rounds its argument to `1` and answers `inf`.
+
+        `interval(1)` is the support's bounds and `interval(0)` is `(ppf(0.5), isf(0.5))`, the median from
+        both sides. A `confidence` outside `[0, 1]` yields null in both bounds, nulls propagate and a `NaN`
+        `confidence` yields `NaN`.
+
+        The two expressions are named `interval_lower` and `interval_upper`.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval(0.95)
+            >>> df = pl.DataFrame({"reading": [9.0, 14.5, 4.0]})
+            >>> df.with_columns(lower, upper, expected=pl.col("reading").is_between(lower, upper))
+            shape: (3, 4)
+            ┌─────────┬────────────────┬────────────────┬──────────┐
+            │ reading ┆ interval_lower ┆ interval_upper ┆ expected │
+            │ ---     ┆ ---            ┆ ---            ┆ ---      │
+            │ f64     ┆ f64            ┆ f64            ┆ bool     │
+            ╞═════════╪════════════════╪════════════════╪══════════╡
+            │ 9.0     ┆ 6.080072       ┆ 13.919928      ┆ true     │
+            │ 14.5    ┆ 6.080072       ┆ 13.919928      ┆ false    │
+            │ 4.0     ┆ 6.080072       ┆ 13.919928      ┆ false    │
+            └─────────┴────────────────┴────────────────┴──────────┘
+        """
+        # The standard uniform's `ppf` is the identity on `[0, 1]` and null outside it, behind the plugin dtype
+        # gate: polars arithmetic on `confidence` itself would read a `Boolean` as `0` / `1`.
+        level = register_plugin("uniform", "ppf", (as_expr(confidence),), kwargs={"min": 0.0, "max": 1.0}, scalar=True)
+        tail = (1 - level) / 2
+        return self._ppf(tail).alias("interval_lower"), self._isf(tail).alias("interval_upper")
+
     @abstractmethod
     def mean(self) -> pl.Expr:
         """Expected value `E[X]`."""

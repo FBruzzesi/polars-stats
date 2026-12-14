@@ -8,7 +8,7 @@ from scipy.stats import chi as scipy_chi
 
 from polars_stats import Chi
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
 
 # `dof` spans the density regimes at the origin (diverging below `1`, the half-normal's `sqrt(2 / pi)` at it, `0`
 # above it) and the Rayleigh at `2`. `_LARGE_DOFS` puts the incomplete gamma past its Stirling switch at shape `10`
@@ -29,6 +29,8 @@ _CASES: list[Case[Chi]] = [
     Case("log_sf", "value", lambda d, x: d.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda d, x: d.ppf(x), "ppf"),
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], scipy_interval_lower),
+    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], scipy_interval_upper),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

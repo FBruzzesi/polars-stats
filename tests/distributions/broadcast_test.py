@@ -157,6 +157,22 @@ def test_a_scalar_point_broadcasts_to_the_frame_height(
     assert frame.select(r=_call(dist, method, point)).height == 1
 
 
+def test_interval_broadcasts_a_constant_against_a_column(spec: DistSpec) -> None:
+    """A constant `confidence` beside column parameters, and a column one beside constants, fill every row."""
+    frame = _FRAMES[spec.name]
+    columns, literals = spec.build("column", spec.example), spec.build("literal", spec.example)
+    confidence = float(frame["q"][0])
+    full_length = pl.repeat(confidence, n=pl.len())
+
+    for bound in (0, 1):
+        _assert_same_rows(
+            frame, columns.interval(confidence)[bound], columns.interval(full_length)[bound], height=_ROWS
+        )
+        _assert_same_rows(
+            frame, literals.interval(pl.col("q"))[bound], columns.interval(pl.col("q"))[bound], height=_ROWS
+        )
+
+
 def test_sampler_draws_differ_per_row_under_literals(spec: DistSpec) -> None:
     """All-literal parameters still draw *per row*, and draw what the fast path draws.
 
