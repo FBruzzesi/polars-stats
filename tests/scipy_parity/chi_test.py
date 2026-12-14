@@ -34,8 +34,8 @@ _CASES: list[Case[Chi]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 # scipy's `var` is `dof - mean ** 2`, which cancels: `6.1e-12` absolute off an mpmath value at `dof = 100`, `7.6e-10`

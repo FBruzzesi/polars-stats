@@ -6,7 +6,8 @@ above it the reverse, and the density is `0` on both sides. Splitting that by me
 single claim across four files and let three of them drift.
 
 The points come from `spec.bounds`, so a row with a wrong bound fails here rather than passing
-vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally.
+vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally. The same
+`spec.bounds` pins `support()` itself, at the end of the file.
 """
 
 from __future__ import annotations

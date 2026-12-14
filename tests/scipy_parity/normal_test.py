@@ -35,8 +35,8 @@ _CASES: list[Case[Normal]] = [
     Case("std", "scalar", lambda n, _: n.std(), "std"),
     Case("median", "scalar", lambda n, _: n.median(), "median"),
     Case("entropy", "scalar", lambda n, _: n.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda n, _: n.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda n, _: n.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda n, _: n.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda n, _: n.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

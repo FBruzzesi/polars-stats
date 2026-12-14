@@ -26,8 +26,8 @@ _CASES: list[Case[Gumbel]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

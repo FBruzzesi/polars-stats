@@ -30,8 +30,8 @@ _CASES: list[Case[Pareto]] = [
     Case("std", "scalar", lambda p, _: p.std(), "std"),
     Case("median", "scalar", lambda p, _: p.median(), "median"),
     Case("entropy", "scalar", lambda p, _: p.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda p, _: p.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda p, _: p.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda p, _: p.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda p, _: p.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

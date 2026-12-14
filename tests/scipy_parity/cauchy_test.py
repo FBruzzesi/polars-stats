@@ -25,8 +25,8 @@ _CASES: list[Case[Cauchy]] = [
     Case("isf", "quantile", lambda c, x: c.isf(x), "isf"),
     Case("median", "scalar", lambda c, _: c.median(), "median"),
     Case("entropy", "scalar", lambda c, _: c.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda c, _: c.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda c, _: c.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda c, _: c.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda c, _: c.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

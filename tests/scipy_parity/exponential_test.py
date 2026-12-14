@@ -32,8 +32,8 @@ _CASES: list[Case[Exponential]] = [
     Case("std", "scalar", lambda e, _: e.std(), "std"),
     Case("median", "scalar", lambda e, _: e.median(), "median"),
     Case("entropy", "scalar", lambda e, _: e.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda e, _: e.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda e, _: e.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda e, _: e.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda e, _: e.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

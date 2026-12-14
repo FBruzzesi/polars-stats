@@ -29,8 +29,8 @@ _CASES: list[Case[Uniform]] = [
     Case("std", "scalar", lambda u, _: u.std(), "std"),
     Case("median", "scalar", lambda u, _: u.median(), "median"),
     Case("entropy", "scalar", lambda u, _: u.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda u, _: u.support()[0], lambda f, _: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda u, _: u.support()[1], lambda f, _: f.support()[1], 0.0),
+    Case("support_lower", "scalar", lambda u, _: u.support()[0], lambda f: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda u, _: u.support()[1], lambda f: f.support()[1], 0.0),
 ]
 
 

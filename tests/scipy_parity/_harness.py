@@ -39,15 +39,15 @@ class Case(Generic[DistT]):
         kind: Which grid drives the comparison (see `Kind`).
         pl_fn: Builds the polars-stats expression from a distribution instance and an evaluation expr.
             For `kind="scalar"` the expr argument is unused (pass `pl.lit(0.0)`).
-        scipy_attr: Attribute on the frozen scipy distribution producing the reference values, or a callable
-            `(frozen, grid) -> values` for an oracle no single attribute gives (`grid` is `None` for `kind="scalar"`).
+        scipy_attr: Attribute on the frozen scipy distribution producing the reference values, or, for
+            `kind="scalar"`, a callable `frozen -> value` for an oracle no single attribute gives.
         tol: Absolute tolerance for the comparison; defaults to `DEFAULT_TOL`.
     """
 
     name: str
     kind: Kind
     pl_fn: Callable[[DistT, pl.Expr], pl.Expr]
-    scipy_attr: str | Callable[[Any, list[float] | None], Any]
+    scipy_attr: str | Callable[[Any], Any]
     tol: float = DEFAULT_TOL
 
 
@@ -67,13 +67,14 @@ def assert_case_matches_scipy(
     oracle = case.scipy_attr
     if case.kind == "scalar":
         result = pl.DataFrame({"_": [0]}).select(r=case.pl_fn(dist, pl.lit(0.0)))["r"]
-        expected = [oracle(scipy_frozen, None) if callable(oracle) else getattr(scipy_frozen, oracle)()]
+        expected = [oracle(scipy_frozen) if callable(oracle) else getattr(scipy_frozen, oracle)()]
     else:
         # scipy propagates a NaN evaluation point as NaN for every value- and quantile-keyed
         # method; appending it here pins that contract for every method of every distribution.
         xs = [*(value_grid if case.kind == "value" else quantiles), float("nan")]
         result = pl.DataFrame({"x": xs}).select(r=case.pl_fn(dist, pl.col("x")))["r"]
-        expected = oracle(scipy_frozen, xs) if callable(oracle) else getattr(scipy_frozen, oracle)(xs)
+        assert isinstance(oracle, str), f"{case.name}: a callable oracle is scalar-only"
+        expected = getattr(scipy_frozen, oracle)(xs)
 
     assert_series_equal(
         result, pl.Series(values=expected), rel_tol=0.0, abs_tol=case.tol, check_names=False, check_dtypes=False

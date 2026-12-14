@@ -276,7 +276,7 @@ class _UnivariateDistribution(ABC):
 
     A public value-keyed method only coerces its argument; the `_x` hook it calls answers every row,
     null and `NaN` rows included. Every hook defaults to the Rust plugin `<name>_<method>`, so a
-    subclass declares its parameters, its validator and its closed-form moments and nothing else.
+    subclass declares its parameters, its validator, its support bounds and its closed-form moments and nothing else.
     """
 
     _distribution_name: ClassVar[DistributionName]
