@@ -181,6 +181,7 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 | A moment whose integral diverges (`Pareto.mean()` and `InverseGamma.mean()` at `shape <= 1`, `variance()` / `std()` at `shape <= 2`; `StudentsT.variance()` / `std()` at `1 < dof <= 2`) | per row | `+inf`, as scipy returns; a `null` is reserved for a moment with no value at all |
 | `NaN` value or quantile argument on a row | per row | `NaN` on that row, `ppf` / `isf` included (matches scipy) |
 | `q` outside `[0, 1]` in `ppf` / `isf` | per row | `null`, guaranteed for every distribution and both parameter regimes (pinned by `tests/property/ppf_domain_test.py`). `q` exactly `0` or `1` is in range and maps to a support bound |
+| `confidence` outside `[0, 1]` in `interval` | per row | `null` in both bounds; a `NaN` confidence is `NaN` in both. `1` maps to the support's bounds, `0` to `(ppf(0.5), isf(0.5))` |
 | `x` outside the support (e.g. `pdf` below a `Uniform`'s `min`) | per row | `0.0` (matches scipy) |
 | `pmf(3.5)` for a discrete distribution | per row | `0.0` (matches scipy) |
 | Deep-tail underflow (`sf` of a 60-sigma event) | per row | `0.0`; `log_sf` keeps resolution where it has a stable form, see [Numerical accuracy](../explanation/accuracy.md) |
