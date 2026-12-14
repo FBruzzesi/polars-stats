@@ -540,9 +540,10 @@ class _UnivariateDistribution(ABC):
     def interval(self, confidence: float | IntoExprColumn) -> tuple[pl.Expr, pl.Expr]:
         """The equal-tailed interval holding `confidence` of the mass, as `(lower, upper)`.
 
-        With `tail = (1 - confidence) / 2`, `lower` is `ppf(tail)` and `upper` is `isf(tail)`. The upper
-        bound is solved against the tail itself, so it stays finite as `confidence` approaches `1`, where
-        `ppf((1 + confidence) / 2)` rounds its argument to `1` and answers `inf`.
+        With `tail = (1 - confidence) / 2`, `lower` is `ppf(tail)` and `upper` is `isf(tail)`. As
+        `confidence` approaches `1`, `ppf((1 + confidence) / 2)` rounds its argument to `1` and answers `inf`;
+        `isf(tail)` stays finite wherever `isf` is solved against the tail itself, which is every family but
+        `Beta` and `Binomial` (their `isf` forms the complement).
 
         `interval(1)` is the support's bounds and `interval(0)` is `(ppf(0.5), isf(0.5))`, the median from
         both sides. A `confidence` outside `[0, 1]` yields null in both bounds, nulls propagate and a `NaN`
