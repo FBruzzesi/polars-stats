@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pytest
 
+from tests._polars_compat import collect_on
 from tests._registry import CONTINUOUS_SPECS, DRIVER_REGIMES, density, log_density
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
     from polars_stats._typing import DistributionName
     from polars_stats.distributions._base import _UnivariateDistribution
+    from tests._polars_compat import Engine
     from tests._registry import DistSpec, FamilyAgnosticMethod, Regime
 
 _NEG_INF = -math.inf
@@ -157,3 +159,35 @@ def test_the_density_at_a_finite_endpoint_is_the_recorded_value(spec: DistSpec, 
 
     assert got["d"].to_list() == pytest.approx([v[0] for v in recorded.values()], rel=1e-14)
     assert got["ld"].to_list() == pytest.approx([v[1] for v in recorded.values()], rel=1e-14)
+
+
+# `support()` itself, checked against the same `spec.bounds` every off-support test above reads.
+
+_ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_support_is_the_recorded_bounds(spec: DistSpec, regime: Regime) -> None:
+    """Both bounds equal `spec.bounds` at `example`, as `Float64`, named `support_lower` and `support_upper`."""
+    got = pl.DataFrame({"x": [0.0]}).select(*spec.build(regime).support())
+    assert got.schema == pl.Schema({"support_lower": pl.Float64, "support_upper": pl.Float64})
+    assert got.rows() == [spec.bounds]
+
+
+@pytest.mark.parametrize("engine", _ENGINES)
+def test_a_null_parameter_nulls_only_its_rows_bounds_across_chunks(spec: DistSpec, engine: Engine) -> None:
+    """The second chunk nulls the last parameter on its middle row: that row's bounds are null, the rest unchanged.
+
+    `pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk.
+    """
+    slot = spec.parameters[-1].column
+    valid = pl.DataFrame(
+        {p.column: [p.cast(v)] * 3 for p, v in spec.pairs()}, schema={p.column: p.dtype for p in spec.parameters}
+    )
+    nulled = valid.with_columns(pl.when(pl.int_range(pl.len()) == 1).then(None).otherwise(pl.col(slot)).alias(slot))
+    pieces = [valid, nulled]
+    combined = pl.concat(pieces, rechunk=False)
+    assert combined[slot].n_chunks() == len(pieces)  # guard against a silent rechunk
+
+    got = collect_on(combined.lazy().select(*spec.build("name").support(), pl.len()), engine)
+    assert got.drop("len").rows() == [spec.bounds] * 4 + [(None, None), spec.bounds]

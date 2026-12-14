@@ -59,6 +59,9 @@ _NullInput: TypeAlias = Literal["point", "param"]
 _Piece: TypeAlias = slice | _NullInput | Literal["all"]
 """One piece of a `_LAYOUTS` frame: a slice of the null-free frame, or a null row named by what it nulls."""
 
+_SUPPORT_BOUNDS = ("support_lower", "support_upper")
+"""The labels of `support()`'s two bounds in every probe."""
+
 
 @dataclass(frozen=True)
 class _Probe:
@@ -103,8 +106,13 @@ def _frame(spec: DistSpec, overrides: _Overrides, x: float | None) -> pl.DataFra
     )
 
 
+def _support_calls(dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
+    """`(label, expression)` for each bound of `dist.support()`."""
+    return list(zip(_SUPPORT_BOUNDS, dist.support(), strict=True))
+
+
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:
-    """Every value-keyed method at every point, then the moments and both samplers."""
+    """Every value-keyed method at every point, then the moments, both support bounds and both samplers."""
     dist = spec.build("name")
     probes = [
         _Probe(
@@ -121,19 +129,20 @@ def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, .
         _Probe(method, row, getattr(dist, method)(), not moment_is_undefined(spec.name, method))
         for method in implemented_moments(spec.name)
     ]
+    probes += [_Probe(label, row, expr) for label, expr in _support_calls(dist)]
     probes += [_Probe("sample", row, dist.sample(seed=0)), _Probe("samples", row, dist.samples(3, seed=0))]
     return probes
 
 
 def _every_call(spec: DistSpec, dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
-    """`(label, expression)` for every public method: the value-keyed ones, the moments, both samplers.
+    """`(label, expression)` for every public method: the value-keyed ones, the moments, `support`, both samplers.
 
     The label is what a failure names, so a refusal that only some methods make points at the method
     rather than at the distribution.
     """
     calls: list[tuple[str, pl.Expr]] = [(m, getattr(dist, m)(pl.col(point_column(m)))) for m in all_value_keyed(dist)]
     calls += [(m, getattr(dist, m)()) for m in implemented_moments(spec.name)]
-    return [*calls, ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
+    return [*calls, *_support_calls(dist), ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
 
 
 def _unreported(spec: DistSpec, overrides: _Overrides, case: InvalidCase) -> list[tuple[str, str | None]]:
@@ -433,8 +442,8 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
     """Every probe that computes, or raises without naming `column`, with `column` recast to `dtype`.
 
     A moment may refuse with polars' own `InvalidOperationError` instead: its closed-form arithmetic
-    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods and
-    samplers reach the plugin first.
+    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods, the
+    support bounds and samplers reach the plugin first.
     """
     fragment = f"'{column}' must be a numeric column"
     refusals = [
@@ -482,14 +491,14 @@ _FLOAT_SLOTS = [
 def test_a_non_numeric_parameter_raises_on_every_method(spec: DistSpec, slot: str, dtype: pl.DataType) -> None:
     """Float slots only: `n` and `DiscreteUniform`'s bounds keep their own, stricter integer gate.
 
-    The moments join the sweep here, since a bad parameter reaches them too; `_accepted` allows
-    polars' own `InvalidOperationError` for those, whose arithmetic meets the column first.
+    The moments and `support` join the sweep here, since a bad parameter reaches them too; `_accepted`
+    allows polars' own `InvalidOperationError` for the moments, whose arithmetic meets the column first.
     """
+    dist = spec.build("name")
+    frame = _frame(spec, {}, spec.on_support_point)
     probes = _dtype_probes(spec, slot)
-    probes += [
-        _Probe(m, _frame(spec, {}, spec.on_support_point), getattr(spec.build("name"), m)())
-        for m in implemented_moments(spec.name)
-    ]
+    probes += [_Probe(m, frame, getattr(dist, m)()) for m in implemented_moments(spec.name)]
+    probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
     accepted = _accepted(slot, dtype, probes)
     assert not accepted, f"{spec.name} took a {dtype} `{slot}`: {accepted}"
 

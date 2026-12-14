@@ -336,6 +336,21 @@ def test_partition_contexts_keep_sampler_bit_equality(spec: DistSpec) -> None:
     )
 
 
+def test_constant_parameter_support_broadcasts(spec: DistSpec) -> None:
+    """Constant parameters give a length-1 bound pair that `with_columns` spreads to every row."""
+    got = _FRAMES[spec.name].with_columns(*spec.build("scalar").support())
+    assert got.height == _ROWS
+    assert got.select("support_lower", "support_upper").unique().rows() == [spec.bounds]
+
+
+@_needs_partitioned_broadcast
+def test_constant_parameter_support_broadcasts_per_partition(spec: DistSpec) -> None:
+    """Under `over`, the length-1 bound pair spreads to every row of each partition."""
+    got = _FRAMES[spec.name].select(bound.over("g") for bound in spec.build("scalar").support())
+    assert got.height == _ROWS
+    assert got.unique().rows() == [spec.bounds]
+
+
 def test_multi_chunk_frame_broadcasts() -> None:
     """A broadcast input is single-chunk; the column it is zipped against need not be.
 
