@@ -13,8 +13,8 @@ use statrs::function::gamma::{digamma, ln_gamma};
 use crate::distributions::gamma::{self, IncompleteGamma};
 use crate::distributions::{
     coerce_f64, ln_quotient, moment, positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf,
-    positive_ppf, positive_sf, scale_exp, value_keyed_derived_ternary, ParamDomain, ParamPair,
-    PositiveTails, ScalarParams, Tail, Tails,
+    positive_ppf, positive_sf, scale_exp, validated_pair, value_keyed_derived_ternary, ParamDomain,
+    ParamPair, PositiveTails, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -41,6 +41,11 @@ impl ScalarParams<2> for InverseGammaParams {
     fn args(&self) -> [f64; 2] {
         [self.shape, self.scale]
     }
+}
+
+#[polars_expr(output_type=Float64)]
+fn inversegamma_params(inputs: &[Series]) -> PolarsResult<Series> {
+    validated_pair(inputs, coerce_f64, check_params)
 }
 
 struct ScaledInverseGamma {

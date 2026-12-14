@@ -14,8 +14,8 @@ use statrs::function::gamma::{digamma, ln_gamma};
 use crate::distributions::gamma::IncompleteGamma;
 use crate::distributions::{
     ln_quotient, polynomial, positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf,
-    positive_ppf, positive_sf, scale_exp, single_param_moment, value_keyed_derived_binary,
-    ParamDomain, PositiveTails, ScalarParams, SingleParam, Tail, Tails,
+    positive_ppf, positive_sf, scale_exp, single_param_moment, validated_param,
+    value_keyed_derived_binary, ParamDomain, PositiveTails, ScalarParams, SingleParam, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
@@ -35,6 +35,11 @@ impl ScalarParams<1> for ChiParams {
     fn args(&self) -> [f64; 1] {
         [self.dof]
     }
+}
+
+#[polars_expr(output_type=Float64)]
+fn chi_dof(inputs: &[Series]) -> PolarsResult<Series> {
+    validated_param(inputs, &DOF)
 }
 
 /// `sqrt(2 / pi)`, the half-normal's density at the origin.

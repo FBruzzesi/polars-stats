@@ -41,6 +41,10 @@ class Chi(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._dof,)
 
+    @property
+    def _validated_params(self) -> pl.Expr:
+        return self._validated("dof", self._dof)
+
     def mean(self) -> pl.Expr:
         """Expected value, ``sqrt(2) * Gamma((dof + 1) / 2) / Gamma(dof / 2)``."""
         return self._param_plugin("mean")

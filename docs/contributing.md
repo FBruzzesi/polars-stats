@@ -230,7 +230,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
     * Nothing for the value-keyed methods. The base hooks (`_pdf` / `_pmf`, `_log_*`, `_cdf`, `_sf`, `_ppf`, `_isf`)
       each call `self._value_plugin("<method>", value)`, which resolves `<name>_<method>` (`ln_` for the log forms).
       Override a hook only where the Rust body does not exist.
-    * `_validated_params`, the validating plugin call the moments gate on. In Rust, a plugin returning a reused
+    * `_validated_params`, the validating plugin call the moments gate on, abstract on the base so every
+      distribution defines one, even when all its moments are their own plugins. In Rust, a plugin returning a reused
       quantity that raises on invalid parameters and nulls on a null one (`uniform_range` returns `max - min`,
       `normal_sigma` the validated `sigma`); its suffix must be in `ParamFunction`. Cast each input, run the domain
       pass, then return the quantity: `validated_param(inputs, &DOMAIN)` returns the checked column itself for one

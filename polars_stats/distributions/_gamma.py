@@ -39,6 +39,10 @@ class Gamma(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._shape, self._rate)
 
+    @property
+    def _validated_params(self) -> pl.Expr:
+        return self._validated("params", self._rate)
+
     def mean(self) -> pl.Expr:
         """Expected value, ``shape / rate``."""
         return self._param_plugin("mean")

@@ -16,8 +16,8 @@ use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
     bracketed_newton, coerce_f64, expm1, moment, polynomial, positive_cdf, positive_isf,
-    positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, PositiveTails, ScalarParams, Tail, Tails,
+    positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf, validated_pair,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, PositiveTails, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -48,6 +48,11 @@ impl ScalarParams<2> for GammaParams {
     fn args(&self) -> [f64; 2] {
         [self.shape, self.rate]
     }
+}
+
+#[polars_expr(output_type=Float64)]
+fn gamma_params(inputs: &[Series]) -> PolarsResult<Series> {
+    validated_pair(inputs, coerce_f64, check_params)
 }
 
 const EULER: f64 = 0.5772156649015329;
