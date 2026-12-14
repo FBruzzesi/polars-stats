@@ -245,6 +245,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       parameters and once, on length-1 literals, for constants; or `self._param_plugin("<suffix>")` when the plugin's
       own output is the answer on both routings (`DiscreteUniform.support_size`, whose `Float64` count must not be
       recomputed in polars).
+    * `_support`, the support's `(lower, upper)` as constants or raw parameter exprs (`(0.0, math.inf)`,
+      `(self._min, self._max)`); the base's `support()` gates them on `_validated_params`, casts and names them.
     * The closed-form moments, as `self._moment(<formula over the raw parameters>)`: one validator mention however
       many times the formula names a parameter. A moment whose formula *is* the validated quantity reads
       `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no closed
