@@ -71,7 +71,7 @@ def _cases(dof: float) -> list[Case[StudentsT]]:
             case,
             dof,
             id=f"{case.name}-dof={dof}",
-            marks=_INVERSES_NEED_SCIPY_1_17 if case.name in ("ppf", "isf", "interval_lower", "interval_upper") else (),
+            marks=_INVERSES_NEED_SCIPY_1_17 if case.kind in ("quantile", "confidence") else (),
         )
         for dof in _DOFS
         for case in _cases(dof)

@@ -555,17 +555,17 @@ class _UnivariateDistribution(ABC):
             >>> import polars_stats as ps
             >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval(0.95)
             >>> df = pl.DataFrame({"reading": [9.0, 14.5, 4.0]})
-            >>> df.with_columns(lower, upper, expected=pl.col("reading").is_between(lower, upper))
+            >>> df.with_columns(lower, upper, inside=pl.col("reading").is_between(lower, upper))
             shape: (3, 4)
-            ┌─────────┬────────────────┬────────────────┬──────────┐
-            │ reading ┆ interval_lower ┆ interval_upper ┆ expected │
-            │ ---     ┆ ---            ┆ ---            ┆ ---      │
-            │ f64     ┆ f64            ┆ f64            ┆ bool     │
-            ╞═════════╪════════════════╪════════════════╪══════════╡
-            │ 9.0     ┆ 6.080072       ┆ 13.919928      ┆ true     │
-            │ 14.5    ┆ 6.080072       ┆ 13.919928      ┆ false    │
-            │ 4.0     ┆ 6.080072       ┆ 13.919928      ┆ false    │
-            └─────────┴────────────────┴────────────────┴──────────┘
+            ┌─────────┬────────────────┬────────────────┬────────┐
+            │ reading ┆ interval_lower ┆ interval_upper ┆ inside │
+            │ ---     ┆ ---            ┆ ---            ┆ ---    │
+            │ f64     ┆ f64            ┆ f64            ┆ bool   │
+            ╞═════════╪════════════════╪════════════════╪════════╡
+            │ 9.0     ┆ 6.080072       ┆ 13.919928      ┆ true   │
+            │ 14.5    ┆ 6.080072       ┆ 13.919928      ┆ false  │
+            │ 4.0     ┆ 6.080072       ┆ 13.919928      ┆ false  │
+            └─────────┴────────────────┴────────────────┴────────┘
         """
         # The standard uniform's `ppf` is the identity on `[0, 1]` and null outside it, behind the plugin dtype
         # gate: polars arithmetic on `confidence` itself would read a `Boolean` as `0` / `1`.

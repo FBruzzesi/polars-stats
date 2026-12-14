@@ -80,8 +80,9 @@ def test_zero_confidence_is_the_median_from_both_sides(spec: DistSpec, regime: R
     """
     dist = spec.build(regime)
     lower, upper = _bounds(spec, regime, [0.0, -0.0])
-    halves = pl.DataFrame({"_": [0]}).select(ppf=dist.ppf(0.5), isf=dist.isf(0.5), median=dist.median()).row(0)
-    ppf_half, isf_half, median = halves
+    ppf_half, isf_half, median = (
+        pl.DataFrame({"_": [0]}).select(ppf=dist.ppf(0.5), isf=dist.isf(0.5), median=dist.median()).row(0)
+    )
 
     assert lower == [ppf_half, ppf_half]
     assert upper == [isf_half, isf_half]

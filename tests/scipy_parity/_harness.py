@@ -91,8 +91,8 @@ def assert_case_matches_scipy(
         expected = [getattr(scipy_frozen, case.scipy_attr)()]
     else:
         grids = {"value": value_grid, "quantile": quantiles, "confidence": CONFIDENCES}
-        # scipy propagates a NaN evaluation point as NaN for every value- and quantile-keyed
-        # method; appending it here pins that contract for every method of every distribution.
+        # scipy propagates a NaN evaluation point as NaN for every value-, quantile- and
+        # confidence-keyed method; appending it here pins that contract for every method of every distribution.
         xs = [*grids[case.kind], float("nan")]
         result = pl.DataFrame({"x": xs}).select(r=case.pl_fn(dist, pl.col("x")))["r"]
         if callable(case.scipy_attr):
