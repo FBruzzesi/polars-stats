@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import polars as pl
 import pytest
 from scipy.stats import triang as scipy_triang
 
@@ -69,3 +70,10 @@ def test_method_matches_scipy(case: Case[Triangular], lo: float, mode: float, hi
         value_grid=_value_grid(lo, mode, hi),
         quantiles=_ISF_QUANTILES if case.name == "isf" else _QUANTILES,
     )
+
+
+def test_support_ends_at_max_where_scipy_rounds_loc_plus_scale() -> None:
+    """`support()` returns `max` itself; scipy forms `loc + scale` from `scale = max - min`, one ulp below here."""
+    assert pl.select(*Triangular(min=6.2, mode=10.0, max=15.22).support()).row(0) == (6.2, 15.22)
+    scipy_frozen = scipy_triang(c=(10.0 - 6.2) / (15.22 - 6.2), loc=6.2, scale=15.22 - 6.2)
+    assert scipy_frozen.support() == (6.2, 15.219999999999999)

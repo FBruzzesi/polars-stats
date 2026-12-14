@@ -48,7 +48,7 @@ Parameter values are validated at evaluation, not at construction.
 
 Every distribution exposes the same surface, defined on the base classes. Value-keyed methods take a scalar, a column
 name (`str`), or a `pl.Expr`; argument-free statistics take none. All return a `pl.Expr`, except `sample_series`,
-which returns a `pl.Series`.
+which returns a `pl.Series`, and `support`, which returns a tuple of two `pl.Expr`.
 
 | Method | Continuous | Discrete | Meaning |
 |---|---|---|---|
