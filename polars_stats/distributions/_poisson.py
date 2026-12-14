@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
@@ -38,6 +39,9 @@ class Poisson(DiscreteDistribution):
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._rate,)
+
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        return (0.0, math.inf)
 
     @property
     def _validated_params(self) -> pl.Expr:

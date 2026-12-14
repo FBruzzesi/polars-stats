@@ -36,6 +36,8 @@ _CASES: list[Case[Geometric]] = [
     Case("std", "scalar", lambda g, _: g.std(), "std"),
     Case("median", "scalar", lambda g, _: g.median(), "median"),
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda g, _: g.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda g, _: g.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 

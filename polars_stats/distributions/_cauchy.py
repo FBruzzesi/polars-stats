@@ -51,6 +51,9 @@ class Cauchy(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._loc, self._scale)
 
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        return (-math.inf, math.inf)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("scale", self._scale)

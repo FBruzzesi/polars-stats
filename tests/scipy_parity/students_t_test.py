@@ -36,6 +36,8 @@ _VALUE_KEYED_CASES: list[Case[StudentsT]] = [
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf", tol=_INVERSE_TOL),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 _MEAN = Case[StudentsT]("mean", "scalar", lambda d, _: d.mean(), "mean")
 

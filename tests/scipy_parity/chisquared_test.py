@@ -33,6 +33,8 @@ _CASES: list[Case[ChiSquared]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 _PROBABILITIES = (0.001, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999)

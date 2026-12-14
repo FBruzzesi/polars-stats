@@ -49,6 +49,9 @@ class DiscreteUniform(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._min, self._max)
 
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        return (self._min, self._max)
+
     @property
     def support_size(self) -> pl.Expr:
         """Support count ``N = max - min + 1``, as ``Float64``, validated in Rust; rounded above ``2**53``."""

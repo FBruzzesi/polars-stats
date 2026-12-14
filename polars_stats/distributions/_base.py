@@ -475,7 +475,7 @@ class _UnivariateDistribution(ABC):
             return self._param_plugin(function)
         return pl.when(self._param_plugin(function).is_not_null()).then(quantity)
 
-    def _moment(self, formula: pl.Expr) -> pl.Expr:
+    def _moment(self, formula: pl.Expr | float) -> pl.Expr:
         """`formula` gated on `_validated_params`, so it raises on an invalid parameterisation and nulls on a null one.
 
         `formula` reads the raw parameter exprs: the gate is the one validator mention, so a moment
@@ -554,6 +554,43 @@ class _UnivariateDistribution(ABC):
     @abstractmethod
     def entropy(self) -> pl.Expr:
         """Differential or Shannon entropy, in nats."""
+
+    def support(self) -> tuple[pl.Expr, pl.Expr]:
+        """Bounds of the support, as two `Float64` expressions named `support_lower` and `support_upper`.
+
+        An unbounded side is `-inf` / `inf`, never null, and a discrete distribution's bounds are `Float64` too. An
+        invalid parameterisation raises and a null parameter nulls both bounds on its row, as for the moments.
+        Constant parameters give length-1 expressions that broadcast; column-valued ones give one pair per row.
+
+        The bounds do not say whether an endpoint belongs to the support (`Gamma`'s density at `0` is `rate` when
+        `shape = 1` and diverges below it), so the closure is the caller's choice, e.g. `is_between(..., closed=...)`.
+
+        Examples:
+            Keep each reading that lies inside its own row's range:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"x": [0.5, 3.0, 9.0], "lo": [0.0, 1.0, 2.0], "hi": [1.0, 2.0, 10.0]})
+            >>> df.filter(pl.col("x").is_between(*ps.Uniform(min="lo", max="hi").support()))
+            shape: (2, 3)
+            ┌─────┬─────┬──────┐
+            │ x   ┆ lo  ┆ hi   │
+            │ --- ┆ --- ┆ ---  │
+            │ f64 ┆ f64 ┆ f64  │
+            ╞═════╪═════╪══════╡
+            │ 0.5 ┆ 0.0 ┆ 1.0  │
+            │ 9.0 ┆ 2.0 ┆ 10.0 │
+            └─────┴─────┴──────┘
+        """
+        lower, upper = self._support()
+        return (
+            self._moment(lower).cast(pl.Float64).alias("support_lower"),
+            self._moment(upper).cast(pl.Float64).alias("support_upper"),
+        )
+
+    @abstractmethod
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
 
 
 class DiscreteDistribution(_UnivariateDistribution, ABC):

@@ -34,6 +34,8 @@ _CASES: list[Case[Bernoulli]] = [
     Case("std", "scalar", lambda b, _: b.std(), "std"),
     Case("median", "scalar", lambda b, _: b.median(), "median"),
     Case("entropy", "scalar", lambda b, _: b.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda b, _: b.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda b, _: b.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 

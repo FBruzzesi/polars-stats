@@ -34,6 +34,8 @@ _CASES: list[Case[Gamma]] = [
     Case("std", "scalar", lambda g, _: g.std(), "std"),
     Case("median", "scalar", lambda g, _: g.median(), "median"),
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda g, _: g.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda g, _: g.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 _PROBABILITIES = (0.001, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999)

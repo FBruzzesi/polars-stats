@@ -29,6 +29,8 @@ _CASES: list[Case[Pareto]] = [
     Case("std", "scalar", lambda p, _: p.std(), "std"),
     Case("median", "scalar", lambda p, _: p.median(), "median"),
     Case("entropy", "scalar", lambda p, _: p.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda p, _: p.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda p, _: p.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 
@@ -56,6 +58,15 @@ def test_method_matches_scipy(case: Case[Pareto], scale: float, shape: float) ->
         value_grid=_value_grid(scale),
         quantiles=_QUANTILES,
     )
+
+
+def test_support_follows_a_scale_column() -> None:
+    """With a `scale` column, each row's lower bound is its own `scale`, as scipy's array-valued `support()` gives."""
+    scales = [0.5, 1.0, 2.5, 1e-3, 1e10]
+    got = pl.DataFrame({"scale": scales}).select(*Pareto(scale="scale", shape=2.0).support())
+    lower, upper = scipy_pareto(b=2.0, scale=scales).support()
+    assert got["support_lower"].to_list() == lower.tolist()
+    assert got["support_upper"].to_list() == upper.tolist()
 
 
 # A subnormal `scale` under a normal answer: at `shape = 1e-3`, `t ~ 1435` and `q^(-1 / shape)` alone

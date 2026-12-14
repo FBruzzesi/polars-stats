@@ -37,6 +37,8 @@ _CASES: list[Case[Binomial]] = [
     Case("std", "scalar", lambda b, _: b.std(), "std"),
     Case("median", "scalar", lambda b, _: b.median(), "median"),
     Case("entropy", "scalar", lambda b, _: b.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda b, _: b.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda b, _: b.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 
@@ -58,6 +60,15 @@ def test_method_matches_scipy(case: Case[Binomial], n: int, p: float) -> None:
         value_grid=_VALUE_GRID,
         quantiles=_QUANTILES,
     )
+
+
+def test_support_follows_a_trial_count_column() -> None:
+    """With an `n` column, each row's upper bound is its own `n`, as scipy's array-valued `support()` gives."""
+    ns = [0, 1, 7, 1000]
+    got = pl.DataFrame({"n": ns}).select(*Binomial("n", 0.3).support())
+    lower, upper = scipy_binom(ns, 0.3).support()
+    assert got["support_lower"].to_list() == lower.tolist()
+    assert got["support_upper"].to_list() == upper.tolist()
 
 
 # Regressions from `make audit`, in a regime `_QUANTILES` / `_VALUE_GRID` above never reach.

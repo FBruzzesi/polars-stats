@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
@@ -44,6 +45,9 @@ class Weibull(ContinuousDistribution):
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._shape, self._scale)
+
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        return (0.0, math.inf)
 
     @property
     def _validated_params(self) -> pl.Expr:

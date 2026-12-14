@@ -29,6 +29,8 @@ _CASES: list[Case[Uniform]] = [
     Case("std", "scalar", lambda u, _: u.std(), "std"),
     Case("median", "scalar", lambda u, _: u.median(), "median"),
     Case("entropy", "scalar", lambda u, _: u.entropy(), "entropy"),
+    Case("support_lower", "scalar", lambda u, _: u.support()[0], lambda f, _: f.support()[0], 0.0),
+    Case("support_upper", "scalar", lambda u, _: u.support()[1], lambda f, _: f.support()[1], 0.0),
 ]
 
 
@@ -53,6 +55,12 @@ def test_method_matches_scipy(case: Case[Uniform], mn: float, mx: float) -> None
         value_grid=_value_grid(mn, mx),
         quantiles=_QUANTILES,
     )
+
+
+def test_support_ends_at_max_where_scipy_rounds_loc_plus_scale() -> None:
+    """`support()` returns `max` itself; scipy forms `loc + scale` from `scale = max - min`, one ulp below here."""
+    assert pl.select(*Uniform(min=6.2, max=15.22).support()).row(0) == (6.2, 15.22)
+    assert scipy_uniform(loc=6.2, scale=15.22 - 6.2).support() == (6.2, 15.219999999999999)
 
 
 # Regressions from `make audit`: the near-certain side of the log methods, which `_QUANTILES` and
