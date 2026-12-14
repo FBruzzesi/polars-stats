@@ -26,13 +26,34 @@
   lockFileMaintenance: {
     enabled: true,
   },
+  // One PR per ecosystem. The two crate groups below come later and override theirs; majors still get their own PR.
   packageRules: [
     {
       // Every Python range is a deliberate floor (`polars>=1.15.0` is the tested minimum): move uv.lock, never the floor.
+      groupName: 'Python dependencies',
       matchManagers: [
         'pep621',
       ],
       rangeStrategy: 'update-lockfile',
+    },
+    {
+      groupName: 'Rust dependencies',
+      matchManagers: [
+        'cargo',
+        'rust-toolchain',
+      ],
+    },
+    {
+      groupName: 'GitHub Actions',
+      matchManagers: [
+        'github-actions',
+      ],
+    },
+    {
+      groupName: 'pre-commit hooks',
+      matchManagers: [
+        'pre-commit',
+      ],
     },
     {
       // Interpreter versions passed to setup actions are choices, not dependencies: the wheel build runs on 3.10,
