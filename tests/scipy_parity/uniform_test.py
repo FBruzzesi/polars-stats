@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import uniform as scipy_uniform
 
 from polars_stats import Uniform
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (-2.0, 3.0), (2.0, 5.0), (-5.0, -1.0), (0.0, 1e-3)]
@@ -24,8 +24,8 @@ _CASES: list[Case[Uniform]] = [
     Case("log_sf", "value", lambda u, c: u.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda u, c: u.ppf(c), "ppf"),
     Case("isf", "quantile", lambda u, c: u.isf(c), "isf"),
-    Case("interval_lower", "confidence", lambda u, c: u.interval(c)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda u, c: u.interval(c)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda u, c: u.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda u, c: u.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda u, _: u.mean(), "mean"),
     Case("variance", "scalar", lambda u, _: u.variance(), "var"),
     Case("std", "scalar", lambda u, _: u.std(), "std"),

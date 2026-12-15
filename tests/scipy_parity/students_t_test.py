@@ -10,7 +10,7 @@ from scipy.stats import t as scipy_t
 
 from polars_stats import StudentsT
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # `dof` spans the moment regimes (no mean up to `1`, a divergent variance up to `2`), the closed-form quantiles at `1`
 # and `2`, the solver between and beyond them, and the near-normal bulk at `1e3` and `1e6`.
@@ -34,8 +34,8 @@ _VALUE_KEYED_CASES: list[Case[StudentsT]] = [
     Case("log_sf", "value", lambda d, x: d.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda d, x: d.ppf(x), "ppf", tol=_INVERSE_TOL),
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf", tol=_INVERSE_TOL),
-    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], scipy_interval_lower, tol=_INVERSE_TOL),
-    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], scipy_interval_upper, tol=_INVERSE_TOL),
+    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], "ppf", tol=_INVERSE_TOL),
+    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], "isf", tol=_INVERSE_TOL),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
 ]

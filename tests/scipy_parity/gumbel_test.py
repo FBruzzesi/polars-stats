@@ -4,7 +4,7 @@ import pytest
 from scipy.stats import gumbel_r as scipy_gumbel
 
 from polars_stats import Gumbel
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (1.5, 2.0), (-3.0, 0.5), (100.0, 1e-3)]
@@ -21,8 +21,8 @@ _CASES: list[Case[Gumbel]] = [
     Case("log_sf", "value", lambda d, x: d.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda d, x: d.ppf(x), "ppf"),
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf"),
-    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

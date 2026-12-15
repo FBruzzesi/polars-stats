@@ -8,7 +8,7 @@ from scipy.stats import invgamma as scipy_invgamma
 
 from polars_stats import InverseGamma
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # `shape` spans the moment regimes (no mean up to `1`, no variance up to `2`) and both sides of the incomplete gamma's
 # Stirling prefactor at `shape = 10`.
@@ -22,9 +22,8 @@ _QUANTILES = [0.1, 0.25, 0.5, 0.75, 0.9]
 
 # `pdf` is the `exp` of the log density, whose relative error is the log's absolute error, as `Gamma`'s.
 _EXP_OF_LOG_DENSITY_TOL = 1e-11
-# At `shape = 0.5` the upper bound of the `0.99` interval is `isf(0.005) = 5.1e4`, where an ulp is `7.3e-12`: past
-# the default absolute tolerance. It holds `4.7e-15` relative there; `test_inverses_match_scipy_in_both_tails` below
-# pins the tails at `1e-12` relative.
+# At `shape = 0.5`, `isf(0.005)` is `5.1e4`, where one ulp (`7.3e-12`) is past the default absolute tolerance.
+# `test_inverses_match_scipy_in_both_tails` pins the same tails to `1e-12` relative.
 _INTERVAL_UPPER_TOL = 1e-9
 
 _CASES: list[Case[InverseGamma]] = [
@@ -36,8 +35,8 @@ _CASES: list[Case[InverseGamma]] = [
     Case("log_sf", "value", lambda g, x: g.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda g, x: g.ppf(x), "ppf"),
     Case("isf", "quantile", lambda g, x: g.isf(x), "isf"),
-    Case("interval_lower", "confidence", lambda g, x: g.interval(x)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda g, x: g.interval(x)[1], scipy_interval_upper, _INTERVAL_UPPER_TOL),
+    Case("interval_lower", "confidence", lambda g, x: g.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda g, x: g.interval(x)[1], "isf", _INTERVAL_UPPER_TOL),
     Case("mean", "scalar", lambda g, _: g.mean(), "mean"),
     Case("variance", "scalar", lambda g, _: g.variance(), "var"),
     Case("std", "scalar", lambda g, _: g.std(), "std"),

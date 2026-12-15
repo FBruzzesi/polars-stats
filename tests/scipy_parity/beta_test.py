@@ -9,7 +9,7 @@ from scipy import special as scipy_special
 from scipy.stats import beta as scipy_beta
 
 from polars_stats import Beta
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep, owned by this test category. The grid covers
 # the distinct shape regimes: unimodal, U-shaped (both shapes < 1), uniform (1, 1), J-shaped, skewed, and the
@@ -37,8 +37,8 @@ _CASES: list[Case[Beta]] = [
     Case("log_sf", "value", lambda d, c: d.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda d, c: d.ppf(c), "ppf"),
     Case("isf", "quantile", lambda d, c: d.isf(c), "isf"),
-    Case("interval_lower", "confidence", lambda d, c: d.interval(c)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda d, c: d.interval(c)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda d, c: d.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, c: d.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

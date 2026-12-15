@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import nbinom as scipy_nbinom
 
 from polars_stats import NegativeBinomial
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 if TYPE_CHECKING:
     from tests._registry import Method
@@ -48,8 +48,8 @@ _CASES: list[Case[NegativeBinomial]] = [
     Case("log_sf", "value", lambda d, c: d.log_sf(c), "logsf", _TOL_LOG),
     Case("ppf", "quantile", lambda d, c: d.ppf(c), "ppf", 0.0),
     Case("isf", "quantile", lambda d, c: d.isf(c), "isf", 0.0),
-    Case("interval_lower", "confidence", lambda d, c: d.interval(c)[0], scipy_interval_lower, 0.0),
-    Case("interval_upper", "confidence", lambda d, c: d.interval(c)[1], scipy_interval_upper, 0.0),
+    Case("interval_lower", "confidence", lambda d, c: d.interval(c)[0], "ppf", 0.0),
+    Case("interval_upper", "confidence", lambda d, c: d.interval(c)[1], "isf", 0.0),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

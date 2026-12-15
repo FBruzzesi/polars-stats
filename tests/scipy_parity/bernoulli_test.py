@@ -7,7 +7,7 @@ import pytest
 from scipy.stats import bernoulli as scipy_bernoulli
 
 from polars_stats import Bernoulli
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent
 # of the shared behavioural contracts under `tests/distributions/`.
@@ -29,8 +29,8 @@ _CASES: list[Case[Bernoulli]] = [
     Case("log_sf", "value", lambda b, c: b.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda b, c: b.ppf(c), "ppf"),
     Case("isf", "quantile", lambda b, c: b.isf(c), "isf"),
-    Case("interval_lower", "confidence", lambda b, c: b.interval(c)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda b, c: b.interval(c)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda b, c: b.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda b, c: b.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda b, _: b.mean(), "mean"),
     Case("variance", "scalar", lambda b, _: b.variance(), "var"),
     Case("std", "scalar", lambda b, _: b.std(), "std"),

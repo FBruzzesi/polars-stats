@@ -11,7 +11,7 @@ from scipy.stats import poisson as scipy_poisson
 from polars_stats import Poisson
 from tests._polars_compat import assert_series_equal
 from tests._registry import poisson_support_limit
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy, scipy_interval_lower, scipy_interval_upper
+from tests.scipy_parity._harness import Case, assert_case_matches_scipy
 
 # `rate` spans the mass piling onto `0` (`1e-3`), the unit rate, an interior mode, and both sides of the incomplete
 # gamma's Temme switch at shape `100`. It stops at `200`: scipy's `logpmf` is `-rate + k ln(rate) - ln(k!)`, which
@@ -29,8 +29,8 @@ _CASES: list[Case[Poisson]] = [
     Case("log_sf", "value", lambda d, k: d.log_sf(k), "logsf"),
     Case("ppf", "quantile", lambda d, q: d.ppf(q), "ppf"),
     Case("isf", "quantile", lambda d, q: d.isf(q), "isf"),
-    Case("interval_lower", "confidence", lambda d, q: d.interval(q)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda d, q: d.interval(q)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda d, q: d.interval(q)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, q: d.interval(q)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

@@ -23,8 +23,7 @@ if TYPE_CHECKING:
     from polars_stats.distributions._base import _UnivariateDistribution
     from tests._registry import DistSpec, FamilyAgnosticMethod, Moment
 
-_IntervalBound: TypeAlias = Literal["interval_lower", "interval_upper"]
-_ValueMethod: TypeAlias = "FamilyAgnosticMethod | _IntervalBound"
+_ValueMethod: TypeAlias = "FamilyAgnosticMethod | Literal['interval_lower', 'interval_upper']"
 
 _ROWS = 4096
 _GROUPS = 4
@@ -42,8 +41,7 @@ _VALUE_METHODS: tuple[tuple[_ValueMethod, str], ...] = (
     ("interval_lower", "q"),
     ("interval_upper", "q"),
 )
-"""Every value-keyed method and both interval bounds, with the column whose domain they accept (`x` a support point,
-`q` a quantile or a confidence)."""
+"""Every value-keyed method and interval bound, with the column it reads (`x` a support point, `q` in `[0, 1]`)."""
 
 _SAMPLERS: tuple[tuple[SamplerFunction, None], ...] = (("sample", None), ("samples", None))
 """The two sampler funnels. `None` marks "no value argument", which is also the bit-exact axis."""
@@ -83,9 +81,10 @@ def _call(
         return density(dist, value)
     if method == "log_density":
         return log_density(dist, value)
-    if method in ("interval_lower", "interval_upper"):
-        lower, upper = dist.interval(value)
-        return lower if method == "interval_lower" else upper
+    if method == "interval_lower":
+        return dist.interval(value)[0]
+    if method == "interval_upper":
+        return dist.interval(value)[1]
     call: Callable[[pl.Expr | float], pl.Expr] = getattr(dist, method)
     return call(value)
 

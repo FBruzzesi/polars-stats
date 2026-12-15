@@ -7,14 +7,7 @@ from scipy import special as scipy_special
 from scipy.stats import norm as scipy_norm
 
 from polars_stats import Normal
-from tests.scipy_parity._harness import (
-    CONFIDENCES,
-    DEFAULT_TOL,
-    Case,
-    assert_case_matches_scipy,
-    scipy_interval_lower,
-    scipy_interval_upper,
-)
+from tests.scipy_parity._harness import DEFAULT_TOL, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (1.0, 2.0), (-3.0, 0.5), (10.0, 5.0), (0.0, 1e-3)]
@@ -37,8 +30,8 @@ _CASES: list[Case[Normal]] = [
     Case("log_sf", "value", lambda n, c: n.log_sf(c), "logsf", _TOL_ERF),
     Case("ppf", "quantile", lambda n, c: n.ppf(c), "ppf"),
     Case("isf", "quantile", lambda n, c: n.isf(c), "isf"),
-    Case("interval_lower", "confidence", lambda n, c: n.interval(c)[0], scipy_interval_lower),
-    Case("interval_upper", "confidence", lambda n, c: n.interval(c)[1], scipy_interval_upper),
+    Case("interval_lower", "confidence", lambda n, c: n.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda n, c: n.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda n, _: n.mean(), "mean"),
     Case("variance", "scalar", lambda n, _: n.variance(), "var"),
     Case("std", "scalar", lambda n, _: n.std(), "std"),
@@ -70,18 +63,13 @@ def test_method_matches_scipy(case: Case[Normal], mean: float, std: float) -> No
 
 
 def test_interval_with_column_parameters_matches_scipy() -> None:
-    """Column `mu`, `sigma` and `confidence` give per-row bounds, against scipy's array-valued oracles."""
-    frame = pl.DataFrame({"mu": [0.0, 1.0, -3.0, 10.0], "sigma": [1.0, 2.0, 0.5, 5.0], "confidence": CONFIDENCES})
-    frozen = scipy_norm(loc=frame["mu"].to_numpy(), scale=frame["sigma"].to_numpy())
+    """Against scipy's own `interval`, where the `Case` rows compare each bound with its quantile."""
+    frame = pl.DataFrame({"mu": [0.0, 1.0, -3.0, 10.0], "sigma": [1.0, 2.0, 0.5, 5.0]})
+    got = frame.select(*Normal(mu="mu", sigma="sigma").interval(0.95))
+    lower, upper = scipy_norm(loc=frame["mu"].to_numpy(), scale=frame["sigma"].to_numpy()).interval(0.95)
 
-    got = frame.select(*Normal(mu="mu", sigma="sigma").interval("confidence"))
-
-    np.testing.assert_allclose(
-        got["interval_lower"], scipy_interval_lower(frozen, CONFIDENCES), rtol=0, atol=DEFAULT_TOL
-    )
-    np.testing.assert_allclose(
-        got["interval_upper"], scipy_interval_upper(frozen, CONFIDENCES), rtol=0, atol=DEFAULT_TOL
-    )
+    np.testing.assert_allclose(got["interval_lower"], lower, rtol=0, atol=DEFAULT_TOL)
+    np.testing.assert_allclose(got["interval_upper"], upper, rtol=0, atol=DEFAULT_TOL)
 
 
 # Deviations (in sigma units) spanning the direct-erfc band, the `ln_erfc` branch crossover
