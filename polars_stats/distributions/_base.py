@@ -538,18 +538,14 @@ class _UnivariateDistribution(ABC):
         return self._value_plugin("isf", quantile)
 
     def interval(self, confidence: float | IntoExprColumn) -> tuple[pl.Expr, pl.Expr]:
-        """The equal-tailed interval holding `confidence` of the mass, as `(lower, upper)`.
+        """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
 
-        With `tail = (1 - confidence) / 2`, `lower` is `ppf(tail)` and `upper` is `isf(tail)`. As
-        `confidence` approaches `1`, `ppf((1 + confidence) / 2)` rounds its argument to `1` and answers `inf`;
-        `isf(tail)` stays finite wherever `isf` is solved against the tail itself, which is every family but
-        `Beta` and `Binomial` (their `isf` forms the complement).
+        The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
+        the mass, or at least that much for a discrete distribution, whose bounds are support points.
 
-        `interval(1)` is the support's bounds and `interval(0)` is `(ppf(0.5), isf(0.5))`, the median from
-        both sides. A `confidence` outside `[0, 1]` yields null in both bounds, nulls propagate and a `NaN`
-        `confidence` yields `NaN`.
-
-        The two expressions are named `interval_lower` and `interval_upper`.
+        `interval(1)` is the support's bounds. `interval(0)` is `(ppf(0.5), isf(0.5))`, equal up to rounding, so
+        `lower` can land just above `upper`. A `confidence` outside `[0, 1]` yields null in both bounds, nulls
+        propagate and `NaN` yields `NaN`.
 
         Examples:
             >>> import polars as pl
@@ -568,10 +564,14 @@ class _UnivariateDistribution(ABC):
             │ 4.0     ┆ 6.080072       ┆ 13.919928      ┆ false  │
             └─────────┴────────────────┴────────────────┴────────┘
         """
-        # The standard uniform's `ppf` is the identity on `[0, 1]` and null outside it, behind the plugin dtype
-        # gate: polars arithmetic on `confidence` itself would read a `Boolean` as `0` / `1`.
-        level = register_plugin("uniform", "ppf", (as_expr(confidence),), kwargs={"min": 0.0, "max": 1.0}, scalar=True)
-        tail = (1 - level) / 2
+        if (constant := scalar_float(confidence)) is not None:
+            # A negative `confidence` has a tail both inverses would answer; `-1.0` is one they null.
+            tail = pl.lit(-1.0 if constant < 0 else (1 - constant) / 2)
+        else:
+            # `(1 - confidence) / 2` is the `isf` of `Uniform(0, 0.5)`, whose plugin nulls a `confidence` outside
+            # `[0, 1]` and refuses a non-numeric column. Polars arithmetic would read a `Boolean` as `0` / `1`.
+            kwargs = {"min": 0.0, "max": 0.5}
+            tail = register_plugin("uniform", "isf", (as_expr(confidence),), kwargs=kwargs, scalar=True)
         return self._ppf(tail).alias("interval_lower"), self._isf(tail).alias("interval_upper")
 
     @abstractmethod

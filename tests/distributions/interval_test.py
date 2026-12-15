@@ -1,7 +1,6 @@
-"""`interval(confidence)`: its domain, its edges, and the near-one regime where scipy's upper bound saturates.
+"""`interval(confidence)`: its coverage, domain and edges, and the near-one regime where scipy's upper bound is `inf`.
 
-The interior values are `tests/scipy_parity`'s. The invalid-parameter, null-parameter and dtype claims run
-through `validation_test.py`'s probes, which carry both bounds.
+The invalid-parameter, null-parameter and dtype contracts run through `validation_test.py`'s probes.
 """
 
 from __future__ import annotations
@@ -39,13 +38,22 @@ def test_interval_is_two_named_float64_expressions() -> None:
     assert got["inside"].to_list() == [True, False]
 
 
+def test_the_interval_covers_at_least_its_confidence(spec: DistSpec) -> None:
+    """Exactly `confidence` for a continuous distribution; a discrete one has only its support points to stop at."""
+    dist = spec.build("scalar")
+    frame = pl.DataFrame({"c": [0.0, 0.05, 0.5, 0.9, 0.95, 0.99]}).with_columns(*dist.interval("c"))
+    below_lower = pl.col("interval_lower") - (0 if spec.continuous else 1)
+    coverage = frame.select(r=dist.cdf("interval_upper") - dist.cdf(below_lower))["r"]
+
+    if spec.continuous:
+        assert_series_equal(coverage, frame["c"], rel_tol=0.0, abs_tol=1e-9, check_names=False)
+    else:
+        assert (coverage >= frame["c"] - 1e-12).all(), f"{spec.name} covers {coverage.to_list()}"
+
+
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_a_confidence_outside_the_unit_interval_nulls_both_bounds(spec: DistSpec, regime: Regime) -> None:
-    """`1.5` is a negative tail, which the inverses null; the other two need `confidence` itself judged.
-
-    As tails, `-0.5` is `0.75`, a valid-looking inverted pair, and `-1e-300` is `0.5`, since `1 + 1e-300` rounds
-    to `1`: the median twice. The valid first row stops a check that nulls the whole column.
-    """
+    """`confidence` itself is judged: the tail of `-0.5` is `0.75` and that of `-1e-300` rounds to `0.5`, both valid."""
     lower, upper = _bounds(spec, regime, [0.95, -0.5, 1.5, -1e-300])
 
     assert None not in (lower[0], upper[0]), f"{spec.name} nulled the valid row"
@@ -72,12 +80,7 @@ def test_full_confidence_is_the_support(spec: DistSpec, regime: Regime) -> None:
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_zero_confidence_is_the_median_from_both_sides(spec: DistSpec, regime: Regime) -> None:
-    """Exactly `(ppf(0.5), isf(0.5))`, at `0.0` and at `-0.0` alike; within an ulp of `median()`.
-
-    Several families compute `median()` in closed form, which can differ from the inverse by an ulp.
-    `DiscreteUniform.median()` is the midpoint of the bounds, not always a support point, so it is not
-    compared there.
-    """
+    """A closed-form `median()` can be an ulp off the inverse, and `DiscreteUniform`'s can miss the support."""
     dist = spec.build(regime)
     lower, upper = _bounds(spec, regime, [0.0, -0.0])
     ppf_half, isf_half, median = (
@@ -91,29 +94,34 @@ def test_zero_confidence_is_the_median_from_both_sides(spec: DistSpec, regime: R
         assert upper[0] == pytest.approx(median, rel=1e-12, abs=0.0)
 
 
-def test_the_upper_bound_stays_finite_where_scipy_saturates() -> None:
-    """At `1 - 2**-53` the tail is `2**-54`: `isf` of it is finite, while `ppf((1 + c) / 2)` is `ppf(1) = inf`.
-
-    The scipy assertion documents the divergence, and fails if scipy changes its composition.
-    """
-    confidence = 1 - 2**-53
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_a_near_one_confidence_is_solved_on_its_tail(spec: DistSpec, regime: Regime) -> None:
+    """`(1 + c) / 2` rounds to `1` here, so an upper bound of `ppf((1 + c) / 2)` is the support's."""
     tail = 2**-54
-    got = pl.DataFrame({"_": [0]}).select(
-        *Normal().interval(confidence), ppf=Normal().ppf(tail), isf=Normal().isf(tail)
-    )
+    dist = spec.build(regime)
+    lower, upper = _bounds(spec, regime, [1 - 2 * tail])
+    ppf_tail, isf_tail = pl.DataFrame({"_": [0]}).select(ppf=dist.ppf(tail), isf=dist.isf(tail)).row(0)
 
-    assert math.isfinite(got["interval_upper"].item())
-    assert got["interval_upper"].item() == got["isf"].item()
-    assert got["interval_lower"].item() == got["ppf"].item()
+    assert (lower[0], upper[0]) == (ppf_tail, isf_tail)
+
+
+def test_the_upper_bound_stays_finite_where_scipy_answers_inf() -> None:
+    confidence = 1 - 2**-53
+    upper = pl.select(Normal().interval(confidence)[1]).item()
+
+    assert upper == pytest.approx(8.292361075813595, rel=1e-12, abs=0.0)
     assert scipy_norm(0, 1).interval(confidence)[1] == math.inf
 
 
+@pytest.mark.parametrize("confidence", [0.95, 0.0, 1.0, -0.5, -1e-300, 1.5, math.nan])
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_every_spelling_of_a_constant_confidence_computes_the_same_bits(spec: DistSpec, regime: Regime) -> None:
-    frame = pl.DataFrame({"c": [0.95] * 3})
+def test_every_spelling_of_a_constant_confidence_computes_the_same_bits(
+    spec: DistSpec, regime: Regime, confidence: float
+) -> None:
+    frame = pl.DataFrame({"c": [confidence] * 3})
     dist = spec.build(regime)
-    spellings: list[float | IntoExprColumn] = [0.95, pl.lit(0.95), "c"]
-    answers = [frame.with_columns(*dist.interval(confidence)) for confidence in spellings]
+    spellings: list[float | IntoExprColumn] = [confidence, pl.lit(confidence), "c"]
+    answers = [frame.with_columns(*dist.interval(spelling)) for spelling in spellings]
 
     for answer in answers[1:]:
         for name in ("interval_lower", "interval_upper"):
@@ -134,14 +142,18 @@ def test_a_decimal_confidence_computes_as_its_float64_cast(spec: DistSpec, regim
     )
 
 
+def test_a_number_confidence_runs_per_partition_with_column_parameters() -> None:
+    """polars < 1.34 panics in a partition on a plugin call whose inputs are all length 1."""
+    frame = pl.DataFrame({"g": [1, 1, 2], "mu": [0.0, 1.0, 2.0], "sigma": [1.0, 2.0, 3.0]})
+    bounds = Normal(mu="mu", sigma="sigma").interval(0.95)
+
+    assert frame.select(*(bound.over("g") for bound in bounds)).rows() == frame.select(*bounds).rows()
+
+
 @pytest.mark.parametrize("engine", ["in-memory", "streaming"])
 @pytest.mark.parametrize("sigma", [-1.0, "sigma"], ids=["scalar", "column"])
 def test_an_invalid_parameter_raises_beside_an_out_of_range_confidence(sigma: float | str, engine: Engine) -> None:
-    """The row whose `confidence` is out of range still has its parameters validated, on either engine.
-
-    A `when` mask on the confidence would hide that row from the inverses, and the streaming engine skips a
-    plugin on a masked row where the in-memory one does not.
-    """
+    """A `when` mask on `confidence` would hide the invalid row from the inverses under the streaming engine."""
     frame = pl.DataFrame({"sigma": [1.0, -1.0], "c": [0.95, -0.5]})
 
     with pytest.raises(pl.exceptions.ComputeError, match="sigma must be"):
@@ -150,10 +162,7 @@ def test_an_invalid_parameter_raises_beside_an_out_of_range_confidence(sigma: fl
 
 @pytest.mark.parametrize("engine", ["in-memory", "streaming"])
 def test_a_null_parameter_row_nulls_only_that_row_across_chunks(spec: DistSpec, engine: Engine) -> None:
-    """A null last parameter in the second chunk nulls that row's bounds; every other row is the null-free call's.
-
-    `pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk.
-    """
+    """`pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk."""
     null_free = pl.DataFrame(
         {
             **{p.column: [p.cast(v)] * 4 for p, v in spec.pairs()},
