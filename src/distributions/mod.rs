@@ -44,7 +44,9 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::f64::consts::SQRT_2;
 
-use polars::prelude::arity::{ternary_elementwise, try_binary_elementwise, unary_elementwise};
+use polars::prelude::arity::{
+    binary_elementwise, ternary_elementwise, try_binary_elementwise, unary_elementwise,
+};
 use polars::prelude::*;
 use polars_arrow::array::{Array as _, PrimitiveArray};
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
@@ -278,8 +280,8 @@ pub(crate) fn validated_param(inputs: &[Series], domain: &ParamDomain) -> Polars
 }
 
 /// Two parameters and no evaluation point: `body(a, b)` per row, null where either is null, after
-/// `check_params`'s pass over both columns. Backs the two-parameter validators and the moments with
-/// no closed form (`entropy`). The output is named after the first input.
+/// `check_params`'s pass over both columns. Backs the two-parameter moments with no closed form
+/// (`entropy`). The output is named after the first input.
 pub(crate) fn param_keyed<A, B, CoerceA, CoerceB, Check, Body>(
     inputs: &[Series],
     coerce_a: CoerceA,
@@ -343,7 +345,17 @@ where
     CoerceA: Fn(&Series) -> PolarsResult<ChunkedArray<A>>,
     Check: Fn(&ChunkedArray<A>, &Float64Chunked) -> PolarsResult<()>,
 {
-    param_keyed(inputs, coerce_a, coerce_f64, check_params, |_, b| Ok(b))
+    let inputs = align_inputs(inputs)?;
+    let a = coerce_a(&inputs[0])?;
+    let b = coerce_f64(&inputs[1])?;
+    check_params(&a, &b)?;
+
+    // Nothing to null: hand back `b`'s own buffers instead of copying them row by row.
+    if a.null_count() == 0 {
+        return Ok(b.with_name(a.name().clone()).into_series());
+    }
+    let out: Float64Chunked = binary_elementwise(&a, &b, |a, b| a.and(b));
+    Ok(out.into_series())
 }
 
 /// The constant-parameter value-keyed path: `body(state, value)` over the evaluation column, with
@@ -767,10 +779,10 @@ where
     let c = coerce_f64(&inputs[2])?;
     check_params(&a, &b, &c)?;
 
-    let out: Float64Chunked = ternary_elementwise(&a, &b, &c, |a, b, c| match (a, b, c) {
-        (Some(_), Some(_), Some(c)) => Some(c),
-        _ => None,
-    });
+    if a.null_count() == 0 && b.null_count() == 0 {
+        return Ok(c.with_name(a.name().clone()).into_series());
+    }
+    let out: Float64Chunked = ternary_elementwise(&a, &b, &c, |a, b, c| a.and(b).and(c));
     Ok(out.into_series())
 }
 
