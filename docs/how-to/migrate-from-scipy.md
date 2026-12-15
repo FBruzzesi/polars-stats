@@ -155,8 +155,8 @@ Polars defaults to `ddof=1`.
 | Accuracy | reference implementation | matched to `1e-12` absolute in the parity suite, relaxed to `1e-9` / `1e-6` for erf-based and search-based `ppf` methods |
 | `DiscreteUniform.median()` | `randint.median()` is `ppf(0.5)`, a support point | the midpoint `(min + max) / 2`, which for an even support size is not a support point |
 | Discrete `ppf(0)` / `isf(1)` | the point below the support, `a - 1` (`geom.ppf(0)` is `0`, `binom.ppf(0)` is `-1`); continuous families answer the support bound | the smallest support point for every family (`Geometric.ppf(0)` is `1`), the value `ppf(q)` gives for every `q > 0` |
-| Upper bound of `interval(c)` | `ppf((1 + c) / 2)`, which is `inf` once `(1 + c) / 2` rounds to `1`: `norm.interval(1 - 2**-53)` is `(-8.29, inf)` | `isf((1 - c) / 2)`, the same quantile solved against the tail: `Normal().interval(1 - 2**-53)` is `(-8.29, 8.29)`; see [Numerical accuracy](../explanation/accuracy.md) for the families whose `isf` forms the complement |
-| Discrete `ppf` / `isf` exactly on a cdf step | `geom(0.3).ppf(0.51)` is `2`, the answer for the decimal `0.51` | `3`, the answer for the stored double; on a step the two can differ by one support point, see [Numerical accuracy](../explanation/accuracy.md#structural) |
+| Upper bound of `interval(c)` | `ppf((1 + c) / 2)`, which is the support's upper bound once `(1 + c) / 2` rounds to `1`: `norm.interval(1 - 2**-53)` is `(-8.29, inf)` | `isf((1 - c) / 2)`, the same quantile solved against the tail: `Normal().interval(1 - 2**-53)` is `(-8.29, 8.29)`; see [Numerical accuracy](../explanation/accuracy.md) for the families whose `isf` forms the complement |
+| Discrete `ppf` / `isf` / `interval` exactly on a cdf step | `geom(0.3).ppf(0.51)` is `2`, the answer for the decimal `0.51`; `randint(1, 21).interval(0.9)` is `(1, 19)` | `3` and `(1, 20)`, the answers for the stored doubles; on a step the two can differ by one support point, see [Numerical accuracy](../explanation/accuracy.md#structural) |
 
 ## What has no equivalent
 

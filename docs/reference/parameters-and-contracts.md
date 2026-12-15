@@ -199,7 +199,8 @@ any row is read, so `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` 
 parameter column is validated over its values, and an empty column has none, so `Uniform(pl.col("lo"), pl.col("hi"))`
 returns an empty result instead. This applies to a value the strict cast refuses (`Binomial(n=pl.lit(-5))`) as much as
 to one outside its domain. The same once-per-call check runs before the value column's dtype gate, so when both are
-invalid a constant parameterisation reports the parameter and a parameter column reports the value column.
+invalid a constant parameterisation reports the parameter and a parameter column reports the value column. `interval`
+checks a `confidence` column first, so it reports that column either way.
 
 `Cauchy` and `StudentsT` (at `dof <= 1`) are the shipped distributions with a moment that has no value, and `Pareto`,
 `InverseGamma` and `StudentsT` (at `1 < dof <= 2`) the ones with a moment that diverges on part of its parameter range;

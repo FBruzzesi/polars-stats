@@ -60,7 +60,7 @@ which returns a `pl.Series`.
 | `sf(x)` | yes | yes | survival, `P(X > x)`, accurate in the upper tail |
 | `ppf(q)` | yes | yes | inverse cdf, `q` in `[0, 1]` |
 | `isf(q)` | yes | yes | inverse survival, the `x` with `sf(x) = q` |
-| `interval(confidence)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass |
+| `interval(confidence)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass, or at least that much for a discrete distribution |
 | `log_cdf(x)` | yes | yes | log cdf |
 | `log_sf(x)` | yes | yes | log survival |
 | `mean()` | yes | yes | `E[X]` |
