@@ -42,7 +42,7 @@ class Chi(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._dof,)
 
-    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+    def _support(self) -> tuple[float, float]:
         return (0.0, math.inf)
 
     @property

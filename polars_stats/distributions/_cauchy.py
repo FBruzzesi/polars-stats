@@ -51,7 +51,7 @@ class Cauchy(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._loc, self._scale)
 
-    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+    def _support(self) -> tuple[float, float]:
         return (-math.inf, math.inf)
 
     @property

@@ -62,7 +62,7 @@ class Triangular(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._min, self._mode, self._max)
 
-    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+    def _support(self) -> tuple[pl.Expr, pl.Expr]:
         return (self._min, self._max)
 
     @property

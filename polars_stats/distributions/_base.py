@@ -276,7 +276,7 @@ class _UnivariateDistribution(ABC):
 
     A public value-keyed method only coerces its argument; the `_x` hook it calls answers every row,
     null and `NaN` rows included. Every hook defaults to the Rust plugin `<name>_<method>`, so a
-    subclass declares its parameters, its validator, its support bounds and its closed-form moments and nothing else.
+    subclass declares only its parameters, its validator, its support bounds and its closed-form moments.
     """
 
     _distribution_name: ClassVar[DistributionName]
@@ -558,12 +558,15 @@ class _UnivariateDistribution(ABC):
     def support(self) -> tuple[pl.Expr, pl.Expr]:
         """Bounds of the support, as two `Float64` expressions named `support_lower` and `support_upper`.
 
-        An unbounded side is `-inf` / `inf`, never null, and a discrete distribution's bounds are `Float64` too. An
-        invalid parameterisation raises and a null parameter nulls both bounds on its row, as for the moments.
-        Constant parameters give length-1 expressions that broadcast; column-valued ones give one pair per row.
+        An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
+        raises; a null parameter nulls both bounds on its row. Constant parameters give length-1 expressions,
+        column-valued ones one pair per row.
 
-        The bounds do not say whether an endpoint belongs to the support (`Gamma`'s density at `0` is `rate` when
-        `shape = 1` and diverges below it), so the closure is the caller's choice, e.g. `is_between(..., closed=...)`.
+        Whether an endpoint belongs to the support can depend on the parameters (`Gamma`'s density at `0` is finite
+        only for `shape >= 1`), so choose it with `is_between(..., closed=...)`.
+
+        `clip` casts the bounds to the dtype of the column it clips, and no integer holds `inf`: cast an integer column
+        to `Float64` first. It also leaves a row with null bounds unclipped.
 
         Examples:
             Keep each reading that lies inside its own row's range:

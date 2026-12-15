@@ -59,9 +59,6 @@ _NullInput: TypeAlias = Literal["point", "param"]
 _Piece: TypeAlias = slice | _NullInput | Literal["all"]
 """One piece of a `_LAYOUTS` frame: a slice of the null-free frame, or a null row named by what it nulls."""
 
-_SUPPORT_BOUNDS = ("support_lower", "support_upper")
-"""The labels of `support()`'s two bounds in every probe."""
-
 
 @dataclass(frozen=True)
 class _Probe:
@@ -107,8 +104,8 @@ def _frame(spec: DistSpec, overrides: _Overrides, x: float | None) -> pl.DataFra
 
 
 def _support_calls(dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
-    """`(label, expression)` for each bound of `dist.support()`."""
-    return list(zip(_SUPPORT_BOUNDS, dist.support(), strict=True))
+    """`(label, expression)` for each bound of `dist.support()`, labelled by its output name."""
+    return [(bound.meta.output_name(), bound) for bound in dist.support()]
 
 
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:
@@ -461,14 +458,15 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
 def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     """Every method the dtype gate stands in front of, all reading `column` as their evaluation point.
 
-    When `column` is a parameter the samplers join in, since they read parameters but no point. The
-    closed-form moments stay out of the *value* half: they are polars arithmetic on the parameter
-    itself, so their dtype behaviour is polars', not the gate's.
+    When `column` is a parameter the support bounds and the samplers join in, since they read parameters
+    but no point. The closed-form moments stay out: they are polars arithmetic on the parameter itself,
+    so their dtype behaviour is polars', not the gate's.
     """
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
     probes = [_Probe(method, frame, getattr(dist, method)(pl.col("x"))) for method in all_value_keyed(dist)]
     if column != "x":
+        probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
         probes += [_Probe("sample", frame, dist.sample(seed=0)), _Probe("samples", frame, dist.samples(3, seed=0))]
     return probes
 
@@ -491,14 +489,14 @@ _FLOAT_SLOTS = [
 def test_a_non_numeric_parameter_raises_on_every_method(spec: DistSpec, slot: str, dtype: pl.DataType) -> None:
     """Float slots only: `n` and `DiscreteUniform`'s bounds keep their own, stricter integer gate.
 
-    The moments and `support` join the sweep here, since a bad parameter reaches them too; `_accepted`
-    allows polars' own `InvalidOperationError` for the moments, whose arithmetic meets the column first.
+    The moments join the sweep here, since a bad parameter reaches them too; `_accepted` allows
+    polars' own `InvalidOperationError` for those, whose arithmetic meets the column first.
     """
-    dist = spec.build("name")
-    frame = _frame(spec, {}, spec.on_support_point)
     probes = _dtype_probes(spec, slot)
-    probes += [_Probe(m, frame, getattr(dist, m)()) for m in implemented_moments(spec.name)]
-    probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
+    probes += [
+        _Probe(m, _frame(spec, {}, spec.on_support_point), getattr(spec.build("name"), m)())
+        for m in implemented_moments(spec.name)
+    ]
     accepted = _accepted(slot, dtype, probes)
     assert not accepted, f"{spec.name} took a {dtype} `{slot}`: {accepted}"
 

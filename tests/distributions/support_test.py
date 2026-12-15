@@ -6,8 +6,8 @@ above it the reverse, and the density is `0` on both sides. Splitting that by me
 single claim across four files and let three of them drift.
 
 The points come from `spec.bounds`, so a row with a wrong bound fails here rather than passing
-vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally. The same
-`spec.bounds` pins `support()` itself, at the end of the file.
+vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally. `support()`
+itself is checked against them last.
 """
 
 from __future__ import annotations
@@ -162,8 +162,6 @@ def test_the_density_at_a_finite_endpoint_is_the_recorded_value(spec: DistSpec, 
     assert got["ld"].to_list() == pytest.approx([v[1] for v in recorded.values()], rel=1e-14)
 
 
-# `support()` itself, checked against the same `spec.bounds` every off-support test above reads.
-
 _ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
 
 
@@ -177,18 +175,18 @@ def test_support_is_the_recorded_bounds(spec: DistSpec, regime: Regime) -> None:
 
 @pytest.mark.parametrize("engine", _ENGINES)
 def test_a_null_parameter_nulls_only_its_rows_bounds_across_chunks(spec: DistSpec, engine: Engine) -> None:
-    """The second chunk nulls the last parameter on its middle row: that row's bounds are null, the rest unchanged.
+    """The second of two chunks nulls the last parameter on its middle row.
 
     `pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk.
     """
-    slot = spec.parameters[-1].column
+    nulled_column = spec.parameters[-1].column
     valid = pl.DataFrame(
         {p.column: [p.cast(v)] * 3 for p, v in spec.pairs()}, schema={p.column: p.dtype for p in spec.parameters}
     )
-    nulled = valid.with_columns(pl.when(pl.int_range(pl.len()) == 1).then(None).otherwise(pl.col(slot)).alias(slot))
-    pieces = [valid, nulled]
-    combined = pl.concat(pieces, rechunk=False)
-    assert combined[slot].n_chunks() == len(pieces)  # guard against a silent rechunk
+    with_null = valid.with_columns(pl.when(pl.int_range(pl.len()) != 1).then(nulled_column))
+    chunks = [valid, with_null]
+    combined = pl.concat(chunks, rechunk=False)
+    assert combined[nulled_column].n_chunks() == len(chunks)  # guard against a silent rechunk
 
     got = collect_on(combined.lazy().select(*spec.build("name").support(), pl.len()), engine)
     assert got.drop("len").rows() == [spec.bounds] * 4 + [(None, None), spec.bounds]

@@ -45,7 +45,7 @@ class NegativeBinomial(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._r, self._p)
 
-    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+    def _support(self) -> tuple[float, float]:
         return (0.0, math.inf)
 
     @property

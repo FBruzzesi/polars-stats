@@ -42,7 +42,7 @@ class Beta(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._a, self._b)
 
-    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+    def _support(self) -> tuple[float, float]:
         return (0.0, 1.0)
 
     @property

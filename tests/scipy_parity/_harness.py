@@ -39,15 +39,15 @@ class Case(Generic[DistT]):
         kind: Which grid drives the comparison (see `Kind`).
         pl_fn: Builds the polars-stats expression from a distribution instance and an evaluation expr.
             For `kind="scalar"` the expr argument is unused (pass `pl.lit(0.0)`).
-        scipy_attr: Attribute on the frozen scipy distribution producing the reference values, or, for
-            `kind="scalar"`, a callable `frozen -> value` for an oracle no single attribute gives.
+        oracle: Method name on the frozen scipy distribution producing the reference values, or, for
+            `kind="scalar"` only, a callable `frozen -> value`.
         tol: Absolute tolerance for the comparison; defaults to `DEFAULT_TOL`.
     """
 
     name: str
     kind: Kind
     pl_fn: Callable[[DistT, pl.Expr], pl.Expr]
-    scipy_attr: str | Callable[[Any], Any]
+    oracle: str | Callable[[Any], float]
     tol: float = DEFAULT_TOL
 
 
@@ -64,7 +64,7 @@ def assert_case_matches_scipy(
     `value_grid` / `quantiles` are owned by the calling test module because their support spans are
     distribution-specific.
     """
-    oracle = case.scipy_attr
+    oracle = case.oracle
     if case.kind == "scalar":
         result = pl.DataFrame({"_": [0]}).select(r=case.pl_fn(dist, pl.lit(0.0)))["r"]
         expected = [oracle(scipy_frozen) if callable(oracle) else getattr(scipy_frozen, oracle)()]
