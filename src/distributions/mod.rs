@@ -44,9 +44,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::f64::consts::SQRT_2;
 
-use polars::prelude::arity::{
-    binary_elementwise, ternary_elementwise, try_binary_elementwise, unary_elementwise,
-};
+use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
 use polars_arrow::array::{Array as _, PrimitiveArray};
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
@@ -334,6 +332,25 @@ pub(crate) fn single_param_moment(
     Ok(out.into_series())
 }
 
+/// `column` nulled wherever `other` is, over `column`'s own value buffers. Both must have one length.
+fn with_nulls_of<T: PolarsNumericType>(
+    column: Float64Chunked,
+    other: &ChunkedArray<T>,
+) -> Float64Chunked {
+    if other.null_count() == 0 {
+        return column;
+    }
+    let (column, other) = align_chunks_binary(&column, other);
+    let chunks = column
+        .downcast_iter()
+        .zip(other.downcast_iter())
+        .map(|(chunk, other)| {
+            let validity = combine_validities_and(chunk.validity(), other.validity());
+            chunk.clone().with_validity(validity)
+        });
+    Float64Chunked::from_chunk_iter(column.name().clone(), chunks)
+}
+
 /// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
@@ -350,12 +367,8 @@ where
     let b = coerce_f64(&inputs[1])?;
     check_params(&a, &b)?;
 
-    // Nothing to null: hand back `b`'s own buffers instead of copying them row by row.
-    if a.null_count() == 0 {
-        return Ok(b.with_name(a.name().clone()).into_series());
-    }
-    let out: Float64Chunked = binary_elementwise(&a, &b, |a, b| a.and(b));
-    Ok(out.into_series())
+    let validated = with_nulls_of(b, &a);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// The constant-parameter value-keyed path: `body(state, value)` over the evaluation column, with
@@ -779,11 +792,8 @@ where
     let c = coerce_f64(&inputs[2])?;
     check_params(&a, &b, &c)?;
 
-    if a.null_count() == 0 && b.null_count() == 0 {
-        return Ok(c.with_name(a.name().clone()).into_series());
-    }
-    let out: Float64Chunked = ternary_elementwise(&a, &b, &c, |a, b, c| a.and(b).and(c));
-    Ok(out.into_series())
+    let validated = with_nulls_of(with_nulls_of(c, &a), &b);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// `2^-53`, below which `t^2 / 2` is under half an ulp of `t` and `exp(t) - 1` is `t` itself. The
