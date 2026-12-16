@@ -11,7 +11,7 @@ from scipy.stats import poisson as scipy_poisson
 from polars_stats import Poisson
 from tests._polars_compat import assert_series_equal
 from tests._registry import poisson_support_limit
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `rate` spans the mass piling onto `0` (`1e-3`), the unit rate, an interior mode, and both sides of the incomplete
 # gamma's Temme switch at shape `100`. It stops at `200`: scipy's `logpmf` is `-rate + k ln(rate) - ln(k!)`, which
@@ -36,8 +36,7 @@ _CASES: list[Case[Poisson]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 _PROBABILITIES = (0.001, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999)

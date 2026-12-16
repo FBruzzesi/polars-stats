@@ -7,7 +7,7 @@ from scipy import special as scipy_special
 from scipy.stats import norm as scipy_norm
 
 from polars_stats import Normal
-from tests.scipy_parity._harness import DEFAULT_TOL, Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import DEFAULT_TOL, SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (1.0, 2.0), (-3.0, 0.5), (10.0, 5.0), (0.0, 1e-3)]
@@ -37,8 +37,7 @@ _CASES: list[Case[Normal]] = [
     Case("std", "scalar", lambda n, _: n.std(), "std"),
     Case("median", "scalar", lambda n, _: n.median(), "median"),
     Case("entropy", "scalar", lambda n, _: n.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda n, _: n.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda n, _: n.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 

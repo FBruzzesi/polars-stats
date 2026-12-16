@@ -6,8 +6,7 @@ above it the reverse, and the density is `0` on both sides. Splitting that by me
 single claim across four files and let three of them drift.
 
 The points come from `spec.bounds`, so a row with a wrong bound fails here rather than passing
-vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally. `support()`
-itself is checked against them last.
+vacuously; that is the behavioural half of what `registry_test.py` cannot check structurally.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pytest
 
-from tests._polars_compat import collect_on
+from tests._polars_compat import ENGINES, collect_on
 from tests._registry import CONTINUOUS_SPECS, DRIVER_REGIMES, density, log_density
 
 if TYPE_CHECKING:
@@ -162,31 +161,29 @@ def test_the_density_at_a_finite_endpoint_is_the_recorded_value(spec: DistSpec, 
     assert got["ld"].to_list() == pytest.approx([v[1] for v in recorded.values()], rel=1e-14)
 
 
-_ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
-
-
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_support_is_the_recorded_bounds(spec: DistSpec, regime: Regime) -> None:
-    """Both bounds equal `spec.bounds` at `example`, as `Float64`, named `support_lower` and `support_upper`."""
-    got = pl.DataFrame({"x": [0.0]}).select(*spec.build(regime).support())
+    """One pair for constant parameters, one per row for columns, both `spec.bounds` as `Float64`."""
+    frame = pl.DataFrame({"x": [0.0, 1.0]})
+    got = frame.select(*spec.build(regime).support())
     assert got.schema == pl.Schema({"support_lower": pl.Float64, "support_upper": pl.Float64})
-    assert got.rows() == [spec.bounds]
+    assert got.rows() == [spec.bounds] * (1 if regime == "scalar" else frame.height)
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
-def test_a_null_parameter_nulls_only_its_rows_bounds_across_chunks(spec: DistSpec, engine: Engine) -> None:
-    """The second of two chunks nulls the last parameter on its middle row.
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_null_in_any_parameter_nulls_only_its_rows_bounds_across_chunks(spec: DistSpec, engine: Engine) -> None:
+    """Parameter `i` is null on row `i` and split into two chunks after it, so no two parameters share a layout.
 
     `pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk.
     """
-    nulled_column = spec.parameters[-1].column
-    valid = pl.DataFrame(
-        {p.column: [p.cast(v)] * 3 for p, v in spec.pairs()}, schema={p.column: p.dtype for p in spec.parameters}
-    )
-    with_null = valid.with_columns(pl.when(pl.int_range(pl.len()) != 1).then(nulled_column))
-    chunks = [valid, with_null]
-    combined = pl.concat(chunks, rechunk=False)
-    assert combined[nulled_column].n_chunks() == len(chunks)  # guard against a silent rechunk
+    valid_rows = 2
+    columns = []
+    for i, (param, value) in enumerate(spec.pairs()):
+        values = [param.cast(value)] * (len(spec.parameters) + valid_rows)
+        column = pl.Series(param.column, [*values[:i], None, *values[i + 1 :]], dtype=param.dtype)
+        columns.append(pl.concat([column[: i + 1], column[i + 1 :]], rechunk=False))
+    frame = pl.DataFrame(columns)
+    assert {column.n_chunks() for column in frame.get_columns()} == {2}  # guard against a silent rechunk
 
-    got = collect_on(combined.lazy().select(*spec.build("name").support(), pl.len()), engine)
-    assert got.drop("len").rows() == [spec.bounds] * 4 + [(None, None), spec.bounds]
+    got = collect_on(frame.lazy().select(*spec.build("name").support(), pl.len()), engine)
+    assert got.drop("len").rows() == [(None, None)] * len(spec.parameters) + [spec.bounds] * valid_rows

@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import pareto as scipy_pareto
 
 from polars_stats import Pareto
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `shape` crosses both divergence thresholds, so the `+inf` moments are compared against scipy's own.
 _PARAMS = [(1.0, 1.0), (1.5, 3.0), (0.5, 0.75), (2.0, 2.0), (100.0, 10.0)]
@@ -32,8 +32,7 @@ _CASES: list[Case[Pareto]] = [
     Case("std", "scalar", lambda p, _: p.std(), "std"),
     Case("median", "scalar", lambda p, _: p.median(), "median"),
     Case("entropy", "scalar", lambda p, _: p.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda p, _: p.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda p, _: p.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 

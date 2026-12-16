@@ -9,7 +9,7 @@ from scipy import special as scipy_special
 from scipy.stats import beta as scipy_beta
 
 from polars_stats import Beta
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep, owned by this test category. The grid covers
 # the distinct shape regimes: unimodal, U-shaped (both shapes < 1), uniform (1, 1), J-shaped, skewed, and the
@@ -44,8 +44,7 @@ _CASES: list[Case[Beta]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 

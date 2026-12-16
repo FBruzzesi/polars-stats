@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import nbinom as scipy_nbinom
 
 from polars_stats import NegativeBinomial
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 if TYPE_CHECKING:
     from tests._registry import Method
@@ -54,8 +54,7 @@ _CASES: list[Case[NegativeBinomial]] = [
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median", 0.0),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 

@@ -31,7 +31,7 @@ import polars as pl
 import pytest
 
 from polars_stats import Binomial, DiscreteUniform, Uniform
-from tests._polars_compat import assert_series_equal, collect_on
+from tests._polars_compat import ENGINES, assert_series_equal, collect_on
 from tests._registry import (
     ALL_SPECS,
     CONTRACT_FRAME,
@@ -323,8 +323,6 @@ _FILLER_ROW = slice(3, 4)
 """Where a null row copies its other columns from. Every method answers there, so the row is null only because
 of what it nulls."""
 
-_ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
-
 
 def _null_free_frame() -> pl.DataFrame:
     """`CONTRACT_FRAME`'s parameters cycled beside `_POINTS`, each column split into two chunks at its own row.
@@ -347,7 +345,7 @@ _VALUE_KEYED_CASES = [
 ]
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("aligned", [True, False], ids=["aligned-chunks", "staggered-chunks"])
 @pytest.mark.parametrize("layout", _LAYOUTS)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
@@ -404,7 +402,7 @@ _SCATTERED_NULLS: tuple[tuple[_NullInput, tuple[int, ...]], ...] = (("point", (2
 """After the first chunk, one chunk per input, null at these rows of that input and present elsewhere."""
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
 def test_scattered_null_inputs_in_later_chunks_leave_other_rows_unchanged(
     spec: DistSpec, method: Method, engine: Engine

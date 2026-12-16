@@ -13,7 +13,7 @@ import pytest
 from scipy.stats import norm as scipy_norm
 
 from polars_stats import Geometric, Normal
-from tests._polars_compat import assert_series_equal, collect_on
+from tests._polars_compat import ENGINES, assert_series_equal, collect_on
 from tests._registry import DRIVER_REGIMES, INTERVAL_BOUNDS
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ def test_an_invalid_number_confidence_raises_at_the_call(confidence: float) -> N
         Normal().interval(confidence)
 
 
-@pytest.mark.parametrize("engine", ["in-memory", "streaming"])
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("sigma", [1.0, "sigma"], ids=["scalar", "column"])
 @pytest.mark.parametrize("confidence", _INVALID_CONFIDENCES)
 def test_an_invalid_confidence_row_raises_beside_a_null_parameter(
@@ -164,7 +164,7 @@ def test_a_number_confidence_runs_per_partition_with_column_parameters() -> None
     assert frame.select(*(bound.over("g") for bound in bounds)).rows() == frame.select(*bounds).rows()
 
 
-@pytest.mark.parametrize("engine", ["in-memory", "streaming"])
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("sigma", [-1.0, "sigma"], ids=["scalar", "column"])
 def test_an_invalid_parameter_raises_beside_a_null_confidence(sigma: float | str, engine: Engine) -> None:
     """A `when` on `confidence` would hide the invalid row from the inverses under the streaming engine."""
@@ -174,7 +174,7 @@ def test_an_invalid_parameter_raises_beside_a_null_confidence(sigma: float | str
         collect_on(frame.lazy().select(*Normal(sigma=sigma).interval("c")), engine)
 
 
-@pytest.mark.parametrize("engine", ["in-memory", "streaming"])
+@pytest.mark.parametrize("engine", ENGINES)
 def test_a_null_parameter_row_nulls_only_that_row_across_chunks(spec: DistSpec, engine: Engine) -> None:
     """`pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk."""
     null_free = pl.DataFrame(

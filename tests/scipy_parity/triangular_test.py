@@ -5,7 +5,7 @@ import pytest
 from scipy.stats import triang as scipy_triang
 
 from polars_stats import Triangular
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent. `(1, 1, 4)` and
 # `(1, 4, 4)` put the mode on each end, where the density at that end is its one-sided limit `2 / (max - min)`.
@@ -33,8 +33,7 @@ _CASES: list[Case[Triangular]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda d, _: d.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda d, _: d.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 

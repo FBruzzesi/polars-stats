@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import uniform as scipy_uniform
 
 from polars_stats import Uniform
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (-2.0, 3.0), (2.0, 5.0), (-5.0, -1.0), (0.0, 1e-3)]
@@ -31,8 +31,7 @@ _CASES: list[Case[Uniform]] = [
     Case("std", "scalar", lambda u, _: u.std(), "std"),
     Case("median", "scalar", lambda u, _: u.median(), "median"),
     Case("entropy", "scalar", lambda u, _: u.entropy(), "entropy"),
-    Case("support_lower", "scalar", lambda u, _: u.support()[0], lambda f: f.support()[0], 0.0),
-    Case("support_upper", "scalar", lambda u, _: u.support()[1], lambda f: f.support()[1], 0.0),
+    *SUPPORT_CASES,
 ]
 
 
