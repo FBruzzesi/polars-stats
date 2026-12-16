@@ -36,6 +36,7 @@ from tests._registry import (
     ALL_SPECS,
     CONTRACT_FRAME,
     DRIVER_REGIMES,
+    INTERVAL_BOUNDS,
     MOMENTS,
     all_value_keyed,
     implemented_moments,
@@ -103,12 +104,9 @@ def _frame(spec: DistSpec, overrides: _Overrides, x: float | None) -> pl.DataFra
     )
 
 
-_INTERVAL_BOUNDS = ("interval_lower", "interval_upper")
-
-
 def _interval_calls(dist: _UnivariateDistribution, confidence: float | pl.Expr) -> list[tuple[str, pl.Expr]]:
     """`(label, expression)` for both bounds of `interval(confidence)`."""
-    return list(zip(_INTERVAL_BOUNDS, dist.interval(confidence), strict=True))
+    return list(zip(INTERVAL_BOUNDS, dist.interval(confidence), strict=True))
 
 
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:

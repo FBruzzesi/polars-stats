@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import polars as pl
 import pytest
@@ -21,9 +21,9 @@ if TYPE_CHECKING:
 
     from polars_stats._typing import SamplerFunction
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import DistSpec, FamilyAgnosticMethod, Moment
+    from tests._registry import DistSpec, FamilyAgnosticMethod, IntervalBound, Moment
 
-_ValueMethod: TypeAlias = "FamilyAgnosticMethod | Literal['interval_lower', 'interval_upper']"
+_ValueMethod: TypeAlias = "FamilyAgnosticMethod | IntervalBound"
 
 _ROWS = 4096
 _GROUPS = 4

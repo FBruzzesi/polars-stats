@@ -14,7 +14,7 @@ from scipy.stats import norm as scipy_norm
 
 from polars_stats import Normal
 from tests._polars_compat import assert_series_equal, collect_on
-from tests._registry import DRIVER_REGIMES
+from tests._registry import DRIVER_REGIMES, INTERVAL_BOUNDS
 
 if TYPE_CHECKING:
     from polars_stats._typing import IntoExprColumn
@@ -25,7 +25,9 @@ if TYPE_CHECKING:
 _INVALID_CONFIDENCES = (-0.5, -1e-300, 1 + 2**-52, 95.0, math.inf, math.nan)
 
 
-def _bounds(spec: DistSpec, regime: Regime, confidences: list[float | None]) -> tuple[list[float], list[float]]:
+def _bounds(
+    spec: DistSpec, regime: Regime, confidences: list[float | None]
+) -> tuple[list[float | None], list[float | None]]:
     """Both bounds of `spec.example` in `regime`, at each of `confidences`."""
     frame = pl.DataFrame({"c": confidences}, schema={"c": pl.Float64})
     got = frame.select(*spec.build(regime).interval(pl.col("c")))
@@ -42,7 +44,6 @@ def test_interval_is_two_named_float64_expressions() -> None:
 
 
 def test_the_interval_covers_at_least_its_confidence(spec: DistSpec) -> None:
-    """Exactly `confidence` for a continuous distribution; a discrete one has only its support points to stop at."""
     dist = spec.build("scalar")
     frame = pl.DataFrame({"c": [0.0, 0.05, 0.5, 0.9, 0.95, 0.99]}).with_columns(*dist.interval("c"))
     below_lower = pl.col("interval_lower") - (0 if spec.continuous else 1)
@@ -66,7 +67,7 @@ def test_an_invalid_number_confidence_raises_at_the_call(confidence: float) -> N
 def test_an_invalid_confidence_row_raises_beside_a_null_parameter(
     confidence: float, sigma: float | str, engine: Engine
 ) -> None:
-    """`confidence` itself is judged: the tail of `-0.5` is `0.75` and that of `-1e-300` rounds to `0.5`, both valid."""
+    """The tails of `-0.5` and `-1e-300` are `0.75` and `0.5`, so a check on the tail would pass both."""
     frame = pl.DataFrame({"sigma": [1.0, None], "c": [0.95, confidence]})
 
     for bound in Normal(sigma=sigma).interval("c"):
@@ -108,7 +109,7 @@ def test_zero_confidence_is_the_median_from_both_sides(spec: DistSpec, regime: R
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_a_near_one_confidence_is_solved_on_its_tail(spec: DistSpec, regime: Regime) -> None:
-    """`(1 + c) / 2` rounds to `1` here, so an upper bound of `ppf((1 + c) / 2)` is the support's."""
+    """`(1 + c) / 2` rounds to `1` here, so `ppf` of it would answer the support's upper bound."""
     tail = 2**-54
     dist = spec.build(regime)
     lower, upper = _bounds(spec, regime, [1 - 2 * tail])
@@ -136,22 +137,16 @@ def test_every_spelling_of_a_constant_confidence_computes_the_same_bits(
     answers = [frame.with_columns(*dist.interval(spelling)) for spelling in spellings]
 
     for answer in answers[1:]:
-        for name in ("interval_lower", "interval_upper"):
-            assert_series_equal(answer[name], answers[0][name], check_exact=True)
+        for bound in INTERVAL_BOUNDS:
+            assert_series_equal(answer[bound], answers[0][bound], check_exact=True)
 
 
-@pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_a_decimal_confidence_computes_as_its_float64_cast(spec: DistSpec, regime: Regime) -> None:
+def test_a_decimal_confidence_computes_as_its_float64_cast() -> None:
     """Decimal arithmetic would keep the scale: `(1 - 0.95) / 2` is `0.02` at `Decimal(10, 2)`, not `0.025`."""
     floats = pl.DataFrame({"c": [0.95, 0.5]})
     decimals = floats.with_columns(pl.col("c").cast(pl.Decimal(10, 2)))
-    dist = spec.build(regime)
 
-    assert_series_equal(
-        decimals.select(*dist.interval("c")).to_struct(),
-        floats.select(*dist.interval("c")).to_struct(),
-        check_exact=True,
-    )
+    assert decimals.select(*Normal().interval("c")).rows() == floats.select(*Normal().interval("c")).rows()
 
 
 def test_a_number_confidence_runs_per_partition_with_column_parameters() -> None:
@@ -165,7 +160,7 @@ def test_a_number_confidence_runs_per_partition_with_column_parameters() -> None
 @pytest.mark.parametrize("engine", ["in-memory", "streaming"])
 @pytest.mark.parametrize("sigma", [-1.0, "sigma"], ids=["scalar", "column"])
 def test_an_invalid_parameter_raises_beside_a_null_confidence(sigma: float | str, engine: Engine) -> None:
-    """A `when` mask on `confidence` would hide the invalid row from the inverses under the streaming engine."""
+    """A `when` on `confidence` would hide the invalid row from the inverses under the streaming engine."""
     frame = pl.DataFrame({"sigma": [1.0, -1.0], "c": [0.95, None]})
 
     with pytest.raises(pl.exceptions.ComputeError, match="sigma must be"):

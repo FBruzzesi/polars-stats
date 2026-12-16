@@ -56,6 +56,7 @@ polars-stats/
 ├── rust-toolchain.toml
 ├── src/
 │   ├── lib.rs                # pymodule entry + global allocator
+│   ├── interval.rs           # `interval_tail`, the `confidence` column check
 │   ├── rng.rs                # per-row RNG + the sampler drivers every plugin shells over
 │   └── distributions/        # one Rust file per distribution
 ├── polars_stats/

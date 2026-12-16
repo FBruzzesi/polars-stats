@@ -22,8 +22,8 @@ questions, see [Design notes](design.md).
 
 ## Public method surface
 
-The method surface (`pdf`/`pmf`, `cdf`, `sf`, `ppf`, `isf`, `interval`, the `log_*` family, `mean`, `variance`, `std`, `median`,
-`entropy`, `sample`, `samples`) is defined on the abstract base classes `ContinuousDistribution` and
+The method surface (`pdf`/`pmf`, `cdf`, `sf`, `ppf`, `isf`, `interval`, the `log_*` family, `mean`, `variance`, `std`,
+`median`, `entropy`, `sample`, `samples`) is defined on the abstract base classes `ContinuousDistribution` and
 `DiscreteDistribution`. The catalogue and the full table live in the [API reference](../reference/index.md#method-surface).
 
 **Template-method split**: every value-keyed method is *concrete in the base*: it coerces the argument with `as_expr`

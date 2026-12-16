@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar
 
-import numpy as np
 import polars as pl
 
 from tests._polars_compat import assert_series_equal
@@ -23,8 +22,7 @@ Kind = Literal["value", "quantile", "confidence", "scalar"]
 
 * `"value"` evaluates `pl_fn` over the distribution's `value_grid` (pdf/pmf, cdf, sf, and their logs);
 * `"quantile"` evaluates over `quantiles` (ppf, isf);
-* `"confidence"` evaluates over `_CONFIDENCES` (the two bounds of `interval`), and scipy's `ppf` / `isf` over
-  their tails `(1 - c) / 2`;
+* `"confidence"` evaluates over `_CONFIDENCES` (the bounds of `interval`), and scipy over their tails `(1 - c) / 2`;
 * `"scalar"` takes no input and compares a single number (mean, variance, std, median, entropy).
 """
 
@@ -71,14 +69,15 @@ def assert_case_matches_scipy(
     if case.kind == "scalar":
         result = pl.DataFrame({"_": [0]}).select(r=case.pl_fn(dist, pl.lit(0.0)))["r"]
         expected = [getattr(scipy_frozen, case.scipy_attr)()]
+    elif case.kind == "confidence":
+        result = pl.DataFrame({"c": _CONFIDENCES}).select(r=case.pl_fn(dist, pl.col("c")))["r"]
+        expected = getattr(scipy_frozen, case.scipy_attr)([(1 - c) / 2 for c in _CONFIDENCES])
     else:
-        grids = {"value": value_grid, "quantile": quantiles, "confidence": _CONFIDENCES}
-        # scipy propagates a NaN evaluation point as NaN for every method that takes one; appending it here pins
-        # that contract for every method of every distribution. `interval` raises on a NaN `confidence`.
-        xs = [*grids[case.kind], *([] if case.kind == "confidence" else [float("nan")])]
+        # scipy propagates a NaN evaluation point as NaN for every value- and quantile-keyed
+        # method; appending it here pins that contract for every method of every distribution.
+        xs = [*(value_grid if case.kind == "value" else quantiles), float("nan")]
         result = pl.DataFrame({"x": xs}).select(r=case.pl_fn(dist, pl.col("x")))["r"]
-        scipy_xs = (1 - np.asarray(xs)) / 2 if case.kind == "confidence" else xs
-        expected = getattr(scipy_frozen, case.scipy_attr)(scipy_xs)
+        expected = getattr(scipy_frozen, case.scipy_attr)(xs)
 
     assert_series_equal(
         result, pl.Series(values=expected), rel_tol=0.0, abs_tol=case.tol, check_names=False, check_dtypes=False

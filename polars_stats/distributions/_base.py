@@ -541,13 +541,13 @@ class _UnivariateDistribution(ABC):
         """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
 
         The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
-        the mass, or at least that much for a discrete distribution, whose bounds are support points.
+        the mass, or more for a discrete distribution, whose bounds are support points.
 
-        `interval(1)` is `(ppf(0), isf(0))`, the support's bounds unless the parameters put all the mass on one point.
-        `interval(0)` is `(ppf(0.5), isf(0.5))`, equal up to rounding, so `lower` can land just above `upper`.
+        `interval(1)` is the support's bounds, though a point mass such as `Geometric(1.0)` can give its one point.
+        `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
 
-        A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` here for a number, `ComputeError` at evaluation
-        for a column. A null one nulls both bounds on its row.
+        A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
+        evaluation for a column. A null nulls both bounds on its row.
 
         Examples:
             The same reading, judged at two levels:
@@ -568,11 +568,11 @@ class _UnivariateDistribution(ABC):
             │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
             └─────────┴────────────┴────────────────┴────────────────┴────────┘
         """
-        if (constant := scalar_float(confidence)) is not None:
-            if not 0 <= constant <= 1:
-                msg = f"confidence must be in [0, 1], got {constant}"
+        if _is_number(confidence):
+            if not 0 <= confidence <= 1:
+                msg = f"confidence must be in [0, 1], got {confidence}"
                 raise ValueError(msg)
-            tail = pl.lit((1 - constant) / 2)
+            tail = pl.lit((1 - confidence) / 2)
         else:
             tail = register_plugin_function(
                 plugin_path=_LIB,
