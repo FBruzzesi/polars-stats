@@ -290,8 +290,10 @@ the contract at the bottom of this page, a bullet comes out of this list when a 
   `(a, b) = (200, 2)`). And its convergence floor is absolute rather than
   relative, so results **saturate** to one constant across decades: `Beta(0.05, 0.05).ppf(q)` returns
   the same value from `q = 1e-40` all the way down to `1e-160`. `q >= ~1e-40` at ordinary shapes is
-  well-behaved. `isf` composes `ppf(1 - q)`, so it shares all three regimes on top of the complement
-  quantisation above. Filed upstream:
+  well-behaved. At shapes of about `0.1` and below, everyday quantiles can be wrong too:
+  `Beta(0.1, 10.0).ppf(0.005)` returns `1.3e-18` instead of `6.2e-25`, so `interval(0.99)` holds `0.974` of the mass,
+  and `Beta(0.05, 5.0).isf(0.4995)` returns `8.1e-8` instead of `1.25e-7`. `isf` composes `ppf(1 - q)`, so it shares
+  all of this on top of the complement quantisation above. Filed upstream:
   [statrs#435](https://github.com/statrs-dev/statrs/issues/435).
 * **`Beta` and `Binomial` at very large shapes**: `cdf` / `sf`, though not the log pair, run `statrs`' regularized
   incomplete-beta continued fraction

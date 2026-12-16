@@ -29,6 +29,8 @@ _CASES: list[Case[Bernoulli]] = [
     Case("log_sf", "value", lambda b, c: b.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda b, c: b.ppf(c), "ppf"),
     Case("isf", "quantile", lambda b, c: b.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda b, c: b.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda b, c: b.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda b, _: b.mean(), "mean"),
     Case("variance", "scalar", lambda b, _: b.variance(), "var"),
     Case("std", "scalar", lambda b, _: b.std(), "std"),

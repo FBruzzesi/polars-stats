@@ -27,6 +27,8 @@ _CASES: list[Case[Exponential]] = [
     Case("log_sf", "value", lambda e, c: e.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda e, c: e.ppf(c), "ppf"),
     Case("isf", "quantile", lambda e, c: e.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda e, c: e.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda e, c: e.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda e, _: e.mean(), "mean"),
     Case("variance", "scalar", lambda e, _: e.variance(), "var"),
     Case("std", "scalar", lambda e, _: e.std(), "std"),

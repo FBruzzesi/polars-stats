@@ -78,6 +78,10 @@ VALUE_KEYED_METHODS: tuple[Method, ...] = ("cdf", "log_cdf", "sf", "log_sf", "pp
 FamilyAgnosticMethod = Literal["density", "log_density", "cdf", "log_cdf", "sf", "log_sf", "ppf", "isf"]
 """Every value-keyed method with the density pair named for either family; `density` and `log_density` resolve it."""
 
+IntervalBound = Literal["interval_lower", "interval_upper"]
+INTERVAL_BOUNDS: tuple[IntervalBound, ...] = get_args(IntervalBound)
+"""The output names of `interval`, in the order it returns them."""
+
 
 def point_column(method: Method) -> str:
     """The contract-frame column `method` reads.

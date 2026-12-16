@@ -31,6 +31,8 @@ _CASES: list[Case[Geometric]] = [
     Case("log_sf", "value", lambda g, c: g.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda g, c: g.ppf(c), "ppf"),
     Case("isf", "quantile", lambda g, c: g.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda g, c: g.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda g, c: g.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda g, _: g.mean(), "mean"),
     Case("variance", "scalar", lambda g, _: g.variance(), "var"),
     Case("std", "scalar", lambda g, _: g.std(), "std"),

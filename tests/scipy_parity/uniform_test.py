@@ -24,6 +24,8 @@ _CASES: list[Case[Uniform]] = [
     Case("log_sf", "value", lambda u, c: u.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda u, c: u.ppf(c), "ppf"),
     Case("isf", "quantile", lambda u, c: u.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda u, c: u.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda u, c: u.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda u, _: u.mean(), "mean"),
     Case("variance", "scalar", lambda u, _: u.variance(), "var"),
     Case("std", "scalar", lambda u, _: u.std(), "std"),

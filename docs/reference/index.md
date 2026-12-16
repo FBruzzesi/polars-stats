@@ -60,6 +60,7 @@ which returns a `pl.Series`.
 | `sf(x)` | yes | yes | survival, `P(X > x)`, accurate in the upper tail |
 | `ppf(q)` | yes | yes | inverse cdf, `q` in `[0, 1]` |
 | `isf(q)` | yes | yes | inverse survival, the `x` with `sf(x) = q` |
+| `interval(confidence)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass, or at least that much for a discrete distribution |
 | `log_cdf(x)` | yes | yes | log cdf |
 | `log_sf(x)` | yes | yes | log survival |
 | `mean()` | yes | yes | `E[X]` |
@@ -72,7 +73,8 @@ which returns a `pl.Series`.
 
 Every value-keyed method runs in Rust (a native `statrs` binding or a hand-written stable form); `median` is
 `ppf(0.5)` unless a closed form exists, and `std` is `sqrt(variance)` unless a form with a wider representable range
-does.
+does. `interval` is `(ppf(tail), isf(tail))` with `tail = (1 - confidence) / 2`, two expressions named
+`interval_lower` and `interval_upper`.
 
 Argument-free statistics return one value per row of parameters: with column-valued parameters, `mean()` yields the
 mean of a different distribution on every row. A moment the distribution does not have is **null**, one whose

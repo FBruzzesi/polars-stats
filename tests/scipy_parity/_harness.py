@@ -17,13 +17,16 @@ DEFAULT_TOL = 1e-12
 
 DistT = TypeVar("DistT")
 
-Kind = Literal["value", "quantile", "scalar"]
+Kind = Literal["value", "quantile", "confidence", "scalar"]
 """Selects the evaluation grid for a `Case`:
 
 * `"value"` evaluates `pl_fn` over the distribution's `value_grid` (pdf/pmf, cdf, sf, and their logs);
 * `"quantile"` evaluates over `quantiles` (ppf, isf);
+* `"confidence"` evaluates over `_CONFIDENCES` (the bounds of `interval`), and scipy over their tails `(1 - c) / 2`;
 * `"scalar"` takes no input and compares a single number (mean, variance, std, median, entropy).
 """
+
+_CONFIDENCES = (0.5, 0.9, 0.95, 0.99)
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,9 @@ def assert_case_matches_scipy(
     if case.kind == "scalar":
         result = pl.DataFrame({"_": [0]}).select(r=case.pl_fn(dist, pl.lit(0.0)))["r"]
         expected = [getattr(scipy_frozen, case.scipy_attr)()]
+    elif case.kind == "confidence":
+        result = pl.DataFrame({"c": _CONFIDENCES}).select(r=case.pl_fn(dist, pl.col("c")))["r"]
+        expected = getattr(scipy_frozen, case.scipy_attr)([(1 - c) / 2 for c in _CONFIDENCES])
     else:
         # scipy propagates a NaN evaluation point as NaN for every value- and quantile-keyed
         # method; appending it here pins that contract for every method of every distribution.

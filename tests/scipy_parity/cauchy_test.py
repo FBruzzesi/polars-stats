@@ -23,6 +23,8 @@ _CASES: list[Case[Cauchy]] = [
     Case("log_sf", "value", lambda c, x: c.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda c, x: c.ppf(x), "ppf"),
     Case("isf", "quantile", lambda c, x: c.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda c, x: c.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda c, x: c.interval(x)[1], "isf"),
     Case("median", "scalar", lambda c, _: c.median(), "median"),
     Case("entropy", "scalar", lambda c, _: c.entropy(), "entropy"),
 ]

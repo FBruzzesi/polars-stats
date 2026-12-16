@@ -24,6 +24,8 @@ _CASES: list[Case[Pareto]] = [
     Case("log_sf", "value", lambda p, x: p.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda p, x: p.ppf(x), "ppf"),
     Case("isf", "quantile", lambda p, x: p.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda p, x: p.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda p, x: p.interval(x)[1], "isf"),
     Case("mean", "scalar", lambda p, _: p.mean(), "mean"),
     Case("variance", "scalar", lambda p, _: p.variance(), "var"),
     Case("std", "scalar", lambda p, _: p.std(), "std"),

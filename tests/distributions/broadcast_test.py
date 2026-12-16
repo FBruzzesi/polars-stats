@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 import polars as pl
 import pytest
@@ -21,13 +21,15 @@ if TYPE_CHECKING:
 
     from polars_stats._typing import SamplerFunction
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import DistSpec, FamilyAgnosticMethod, Moment
+    from tests._registry import DistSpec, FamilyAgnosticMethod, IntervalBound, Moment
+
+_ValueMethod: TypeAlias = "FamilyAgnosticMethod | IntervalBound"
 
 _ROWS = 4096
 _GROUPS = 4
 """`_ROWS` is divisible by it, so no partition is empty."""
 
-_VALUE_METHODS: tuple[tuple[FamilyAgnosticMethod, str], ...] = (
+_VALUE_METHODS: tuple[tuple[_ValueMethod, str], ...] = (
     ("density", "x"),
     ("log_density", "x"),
     ("cdf", "x"),
@@ -36,8 +38,10 @@ _VALUE_METHODS: tuple[tuple[FamilyAgnosticMethod, str], ...] = (
     ("log_sf", "x"),
     ("ppf", "q"),
     ("isf", "q"),
+    ("interval_lower", "q"),
+    ("interval_upper", "q"),
 )
-"""Every value-keyed method, with the column whose domain it accepts (`x` a support point, `q` a quantile)."""
+"""Every value-keyed method and interval bound, with the column it reads (`x` a support point, `q` in `[0, 1]`)."""
 
 _SAMPLERS: tuple[tuple[SamplerFunction, None], ...] = (("sample", None), ("samples", None))
 """The two sampler funnels. `None` marks "no value argument", which is also the bit-exact axis."""
@@ -68,7 +72,7 @@ _needs_partitioned_broadcast = pytest.mark.skipif(
 
 
 def _call(
-    dist: _UnivariateDistribution, method: FamilyAgnosticMethod | SamplerFunction, value: pl.Expr | float | None
+    dist: _UnivariateDistribution, method: _ValueMethod | SamplerFunction, value: pl.Expr | float | None
 ) -> pl.Expr:
     """One public method by name: a value-keyed call on `value`, or a seeded draw when `value` is `None`."""
     if value is None:
@@ -77,6 +81,10 @@ def _call(
         return density(dist, value)
     if method == "log_density":
         return log_density(dist, value)
+    if method == "interval_lower":
+        return dist.interval(value)[0]
+    if method == "interval_upper":
+        return dist.interval(value)[1]
     call: Callable[[pl.Expr | float], pl.Expr] = getattr(dist, method)
     return call(value)
 
@@ -106,7 +114,7 @@ def _assert_same_partitions(frame: pl.DataFrame, got: pl.Expr, want: pl.Expr, *,
 
 @pytest.mark.parametrize(("method", "column"), _ALL_METHODS)
 def test_length_one_parameters_broadcast(
-    spec: DistSpec, method: FamilyAgnosticMethod | SamplerFunction, column: str | None
+    spec: DistSpec, method: _ValueMethod | SamplerFunction, column: str | None
 ) -> None:
     """Length-1 parameters give the same rows as the same constants at full length, on every method."""
     frame = _FRAMES[spec.name]
@@ -123,7 +131,7 @@ def test_length_one_parameters_broadcast(
 
 
 @pytest.mark.parametrize(("method", "column"), _VALUE_METHODS)
-def test_length_one_value_broadcasts(spec: DistSpec, method: FamilyAgnosticMethod, column: str) -> None:
+def test_length_one_value_broadcasts(spec: DistSpec, method: _ValueMethod, column: str) -> None:
     """A length-1 *value* gives the same rows as the same value at full length, on every method."""
     frame = _FRAMES[spec.name]
     dist = spec.build("column", spec.example)
@@ -138,9 +146,7 @@ def test_length_one_value_broadcasts(spec: DistSpec, method: FamilyAgnosticMetho
 
 
 @pytest.mark.parametrize(("method", "column"), _VALUE_METHODS)
-def test_a_scalar_point_broadcasts_to_the_frame_height(
-    spec: DistSpec, method: FamilyAgnosticMethod, column: str
-) -> None:
+def test_a_scalar_point_broadcasts_to_the_frame_height(spec: DistSpec, method: _ValueMethod, column: str) -> None:
     """A Python scalar point with all-scalar parameters is full height under `with_columns`, as `Float64`.
 
     Nothing else in this file reaches that shape: every other case keeps one full-length input, so the
@@ -273,9 +279,7 @@ def test_length_one_parameter_beside_a_column_moment(moment: Moment) -> None:
 
 
 @pytest.mark.parametrize(("method", "column"), _ALL_METHODS)
-def test_zero_row_frame_stays_empty(
-    spec: DistSpec, method: FamilyAgnosticMethod | SamplerFunction, column: str | None
-) -> None:
+def test_zero_row_frame_stays_empty(spec: DistSpec, method: _ValueMethod | SamplerFunction, column: str | None) -> None:
     """A length-1 input over a 0-row frame yields 0 rows, not 1.
 
     Every method here keeps one full-length input (the value column, or the sampler's row index), so this is

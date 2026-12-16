@@ -34,6 +34,8 @@ _VALUE_KEYED_CASES: list[Case[StudentsT]] = [
     Case("log_sf", "value", lambda d, x: d.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda d, x: d.ppf(x), "ppf", tol=_INVERSE_TOL),
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf", tol=_INVERSE_TOL),
+    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], "ppf", tol=_INVERSE_TOL),
+    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], "isf", tol=_INVERSE_TOL),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
 ]
@@ -69,7 +71,7 @@ def _cases(dof: float) -> list[Case[StudentsT]]:
             case,
             dof,
             id=f"{case.name}-dof={dof}",
-            marks=_INVERSES_NEED_SCIPY_1_17 if case.name in ("ppf", "isf") else (),
+            marks=_INVERSES_NEED_SCIPY_1_17 if case.kind in ("quantile", "confidence") else (),
         )
         for dof in _DOFS
         for case in _cases(dof)

@@ -29,6 +29,8 @@ _CASES: list[Case[Gamma]] = [
     Case("log_sf", "value", lambda g, x: g.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda g, x: g.ppf(x), "ppf"),
     Case("isf", "quantile", lambda g, x: g.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda g, x: g.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda g, x: g.interval(x)[1], "isf"),
     Case("mean", "scalar", lambda g, _: g.mean(), "mean"),
     Case("variance", "scalar", lambda g, _: g.variance(), "var"),
     Case("std", "scalar", lambda g, _: g.std(), "std"),
