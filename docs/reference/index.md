@@ -77,11 +77,8 @@ Every value-keyed method runs in Rust (a native `statrs` binding or a hand-writt
 does. `interval` is `(ppf(tail), isf(tail))` with `tail = (1 - confidence) / 2`, two expressions named
 `interval_lower` and `interval_upper`.
 
-`support` and `interval` both return a lower and an upper bound. `support()` is the whole range the distribution can
-take, read from its parameters, so a side can be infinite. `interval(confidence)` is the part of that range holding
-`confidence` of the mass, and `interval(1)` is `support()` again, though a point mass can give its one point
-(`Geometric(1.0)` gives `(1, 1)` against a support of `(1, inf)`). Use `support` to check that a value is possible, and
-`interval` to check that it is likely.
+Use `support` to check that a value is possible, and `interval` to check that it is likely: `support()` is the whole
+range the distribution can take, `interval(confidence)` the part of it holding `confidence` of the mass.
 
 Argument-free statistics return one value per row of parameters: with column-valued parameters, `mean()` yields the
 mean of a different distribution on every row. A moment the distribution does not have is **null**, one whose
