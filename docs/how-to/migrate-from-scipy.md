@@ -22,7 +22,7 @@ The `scipy` snippets on this page are shown for comparison and are not executed 
 | `cdf` / `logcdf` | `cdf` / `log_cdf` | underscore |
 | `sf` / `logsf` | `sf` / `log_sf` | underscore |
 | `ppf` / `isf` | `ppf` / `isf` | same |
-| `interval(confidence)` | `interval(confidence)` | a tuple of two expressions, `interval_lower` and `interval_upper` |
+| `interval(confidence)` | `interval(confidence)` | two `Float64` expressions, `interval_lower` and `interval_upper`; unpack with `*` |
 | `mean()` / `median()` / `std()` | `mean()` / `median()` / `std()` | same |
 | `var()` | `variance()` | renamed |
 | `entropy()` | `entropy()` | same, in nats |

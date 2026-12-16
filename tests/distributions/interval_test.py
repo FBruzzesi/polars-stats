@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 from scipy.stats import norm as scipy_norm
 
-from polars_stats import Normal
+from polars_stats import Geometric, Normal
 from tests._polars_compat import assert_series_equal, collect_on
 from tests._registry import DRIVER_REGIMES, INTERVAL_BOUNDS
 
@@ -89,6 +89,13 @@ def test_full_confidence_is_the_support(spec: DistSpec, regime: Regime) -> None:
     lower, upper = _bounds(spec, regime, [1.0])
 
     assert (lower[0], upper[0]) == spec.bounds
+
+
+def test_full_confidence_on_a_point_mass_is_narrower_than_the_support() -> None:
+    dist = Geometric(1.0)
+
+    assert pl.select(*dist.interval(1)).row(0) == (1.0, 1.0)
+    assert pl.select(*dist.support()).row(0) == (1.0, math.inf)
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)

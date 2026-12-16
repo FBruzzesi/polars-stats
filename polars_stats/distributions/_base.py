@@ -541,7 +541,9 @@ class _UnivariateDistribution(ABC):
         The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
         the mass, or more for a discrete distribution, whose bounds are support points.
 
-        `interval(1)` is the support's bounds, though a point mass such as `Geometric(1.0)` can give its one point.
+        The interval never leaves `support()`, and `interval(1)` equals it, though a point mass can give its one point:
+        `Geometric(1.0)` gives `(1, 1)`, where `support()` gives `(1, inf)`.
+
         `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
 
         A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
@@ -606,6 +608,9 @@ class _UnivariateDistribution(ABC):
         An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
         raises; a null parameter nulls both bounds on its row. Constant parameters give length-1 expressions,
         column-valued ones one pair per row.
+
+        These are the limits of what the distribution can take; `interval(confidence)` is the range inside them holding
+        `confidence` of the mass. `interval(1)` gives the same bounds, though a point mass can give its one point.
 
         Whether an endpoint belongs to the support can depend on the parameters (`Gamma`'s density at `0` is finite
         only for `shape >= 1`), so choose it with `is_between(..., closed=...)`.
