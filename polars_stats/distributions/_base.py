@@ -543,35 +543,43 @@ class _UnivariateDistribution(ABC):
         The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
         the mass, or at least that much for a discrete distribution, whose bounds are support points.
 
-        `interval(1)` is the support's bounds. `interval(0)` is `(ppf(0.5), isf(0.5))`, equal up to rounding, so
-        `lower` can land just above `upper`. A `confidence` outside `[0, 1]` yields null in both bounds, nulls
-        propagate and `NaN` yields `NaN`.
+        `interval(1)` is `(ppf(0), isf(0))`, the support's bounds unless the parameters put all the mass on one point.
+        `interval(0)` is `(ppf(0.5), isf(0.5))`, equal up to rounding, so `lower` can land just above `upper`.
+
+        A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` here for a number, `ComputeError` at evaluation
+        for a column. A null one nulls both bounds on its row.
 
         Examples:
+            The same reading, judged at two levels:
+
             >>> import polars as pl
             >>> import polars_stats as ps
-            >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval(0.95)
-            >>> df = pl.DataFrame({"reading": [9.0, 14.5, 4.0]})
+            >>> df = pl.DataFrame({"reading": [9.0, 14.5, 14.5], "confidence": [0.5, 0.95, 0.99]})
+            >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval("confidence")
             >>> df.with_columns(lower, upper, inside=pl.col("reading").is_between(lower, upper))
-            shape: (3, 4)
-            ┌─────────┬────────────────┬────────────────┬────────┐
-            │ reading ┆ interval_lower ┆ interval_upper ┆ inside │
-            │ ---     ┆ ---            ┆ ---            ┆ ---    │
-            │ f64     ┆ f64            ┆ f64            ┆ bool   │
-            ╞═════════╪════════════════╪════════════════╪════════╡
-            │ 9.0     ┆ 6.080072       ┆ 13.919928      ┆ true   │
-            │ 14.5    ┆ 6.080072       ┆ 13.919928      ┆ false  │
-            │ 4.0     ┆ 6.080072       ┆ 13.919928      ┆ false  │
-            └─────────┴────────────────┴────────────────┴────────┘
+            shape: (3, 5)
+            ┌─────────┬────────────┬────────────────┬────────────────┬────────┐
+            │ reading ┆ confidence ┆ interval_lower ┆ interval_upper ┆ inside │
+            │ ---     ┆ ---        ┆ ---            ┆ ---            ┆ ---    │
+            │ f64     ┆ f64        ┆ f64            ┆ f64            ┆ bool   │
+            ╞═════════╪════════════╪════════════════╪════════════════╪════════╡
+            │ 9.0     ┆ 0.5        ┆ 8.65102        ┆ 11.34898       ┆ true   │
+            │ 14.5    ┆ 0.95       ┆ 6.080072       ┆ 13.919928      ┆ false  │
+            │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
+            └─────────┴────────────┴────────────────┴────────────────┴────────┘
         """
         if (constant := scalar_float(confidence)) is not None:
-            # A negative `confidence` has a tail both inverses would answer; `-1.0` is one they null.
-            tail = pl.lit(-1.0 if constant < 0 else (1 - constant) / 2)
+            if not 0 <= constant <= 1:
+                msg = f"confidence must be in [0, 1], got {constant}"
+                raise ValueError(msg)
+            tail = pl.lit((1 - constant) / 2)
         else:
-            # `(1 - confidence) / 2` is the `isf` of `Uniform(0, 0.5)`, whose plugin nulls a `confidence` outside
-            # `[0, 1]` and refuses a non-numeric column. Polars arithmetic would read a `Boolean` as `0` / `1`.
-            kwargs = {"min": 0.0, "max": 0.5}
-            tail = register_plugin("uniform", "isf", (as_expr(confidence),), kwargs=kwargs, scalar=True)
+            tail = register_plugin_function(
+                plugin_path=_LIB,
+                function_name="interval_tail",
+                args=(coerce_float(confidence, name="confidence"),),
+                is_elementwise=True,
+            )
         return self._ppf(tail).alias("interval_lower"), self._isf(tail).alias("interval_upper")
 
     @abstractmethod

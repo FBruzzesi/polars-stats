@@ -91,6 +91,9 @@ raises on `max <= min` for `Uniform`'s five moments, as `bernoulli_proba`, `expo
 `Bernoulli`'s, `Exponential`'s and `Geometric`'s. Either way a pure-math `mean` makes one FFI round-trip and reports an
 invalid parameterisation consistently, trading a little throughput for a uniform error surface.
 
+A `confidence` column takes the same route through `interval_tail`, the one plugin that belongs to no distribution: it
+raises outside `[0, 1]` and returns the tail mass that `interval` passes to `_ppf` and `_isf`.
+
 ## Sampling
 
 `sample(seed)` returns one draw per row from the row-specific distribution; `samples(size, seed)` returns an

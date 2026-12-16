@@ -148,6 +148,7 @@ Polars defaults to `ddof=1`.
 |---|---|---|
 | Missing data | no null type; `nan` in, `nan` out | `null` in, `null` out, and `NaN` in, `NaN` out |
 | Invalid parameter (`scale=-1`) | returns `nan` silently | raises `ComputeError` and fails the query |
+| `interval` with a `nan` confidence | `(nan, nan)` | raises, as it does outside `[0, 1]` in both libraries |
 | Undefined moment (`cauchy.mean()`) | `nan` | `null`, which a downstream `.mean()` / `.sum()` / `.drop_nulls()` absorbs silently |
 | Divergent moment (`pareto(b=1).mean()`) | `inf` | `inf`, the same |
 | Return type | NumPy array | `pl.Expr` |

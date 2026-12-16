@@ -469,7 +469,8 @@ def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
     probes = [_Probe(method, frame, getattr(dist, method)(pl.col("x"))) for method in all_value_keyed(dist)]
-    probes += [_Probe(label, frame, expr) for label, expr in _interval_calls(dist, pl.col("x"))]
+    in_unit_interval = _frame(spec, {}, 0.5)  # `interval` raises on a support point outside `[0, 1]`
+    probes += [_Probe(label, in_unit_interval, expr) for label, expr in _interval_calls(dist, pl.col("x"))]
     if column != "x":
         probes += [_Probe("sample", frame, dist.sample(seed=0)), _Probe("samples", frame, dist.samples(3, seed=0))]
     return probes

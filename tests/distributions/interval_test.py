@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from tests._registry import DistSpec, Regime
 
 
+_INVALID_CONFIDENCES = (-0.5, -1e-300, 1 + 2**-52, 95.0, math.inf, math.nan)
+
+
 def _bounds(spec: DistSpec, regime: Regime, confidences: list[float | None]) -> tuple[list[float], list[float]]:
     """Both bounds of `spec.example` in `regime`, at each of `confidences`."""
     frame = pl.DataFrame({"c": confidences}, schema={"c": pl.Float64})
@@ -51,24 +54,33 @@ def test_the_interval_covers_at_least_its_confidence(spec: DistSpec) -> None:
         assert (coverage >= frame["c"] - 1e-12).all(), f"{spec.name} covers {coverage.to_list()}"
 
 
-@pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_a_confidence_outside_the_unit_interval_nulls_both_bounds(spec: DistSpec, regime: Regime) -> None:
+@pytest.mark.parametrize("confidence", _INVALID_CONFIDENCES)
+def test_an_invalid_number_confidence_raises_at_the_call(confidence: float) -> None:
+    with pytest.raises(ValueError, match=r"confidence must be in \[0, 1\], got"):
+        Normal().interval(confidence)
+
+
+@pytest.mark.parametrize("engine", ["in-memory", "streaming"])
+@pytest.mark.parametrize("sigma", [1.0, "sigma"], ids=["scalar", "column"])
+@pytest.mark.parametrize("confidence", _INVALID_CONFIDENCES)
+def test_an_invalid_confidence_row_raises_beside_a_null_parameter(
+    confidence: float, sigma: float | str, engine: Engine
+) -> None:
     """`confidence` itself is judged: the tail of `-0.5` is `0.75` and that of `-1e-300` rounds to `0.5`, both valid."""
-    lower, upper = _bounds(spec, regime, [0.95, -0.5, 1.5, -1e-300])
+    frame = pl.DataFrame({"sigma": [1.0, None], "c": [0.95, confidence]})
+
+    for bound in Normal(sigma=sigma).interval("c"):
+        with pytest.raises(pl.exceptions.ComputeError, match=r"confidence must be in \[0, 1\], got"):
+            collect_on(frame.lazy().select(bound), engine)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_a_null_confidence_nulls_both_bounds(spec: DistSpec, regime: Regime) -> None:
+    lower, upper = _bounds(spec, regime, [0.95, None])
 
     assert None not in (lower[0], upper[0]), f"{spec.name} nulled the valid row"
-    assert lower[1:] == [None] * 3, f"{spec.name} lower bound answered out of range: {lower}"
-    assert upper[1:] == [None] * 3, f"{spec.name} upper bound answered out of range: {upper}"
-
-
-@pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_a_nan_confidence_propagates_and_a_null_one_nulls(spec: DistSpec, regime: Regime) -> None:
-    lower, upper = _bounds(spec, regime, [0.95, math.nan, None])
-
-    for name, bound in (("lower", lower), ("upper", upper)):
-        assert math.isfinite(bound[0]), f"{spec.name} {name} at 0.95 is {bound[0]}"
-        assert math.isnan(bound[1]), f"{spec.name} {name} at NaN is {bound[1]}"
-        assert bound[2] is None, f"{spec.name} {name} at null is {bound[2]}"
+    assert lower[1] is None, f"{spec.name} lower bound answered {lower[1]}"
+    assert upper[1] is None, f"{spec.name} upper bound answered {upper[1]}"
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
@@ -113,7 +125,7 @@ def test_the_upper_bound_stays_finite_where_scipy_answers_inf() -> None:
     assert scipy_norm(0, 1).interval(confidence)[1] == math.inf
 
 
-@pytest.mark.parametrize("confidence", [0.95, 0.0, 1.0, -0.5, -1e-300, 1.5, math.nan])
+@pytest.mark.parametrize("confidence", [0.95, 0.9, 0.0, 1.0])
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_every_spelling_of_a_constant_confidence_computes_the_same_bits(
     spec: DistSpec, regime: Regime, confidence: float
@@ -152,9 +164,9 @@ def test_a_number_confidence_runs_per_partition_with_column_parameters() -> None
 
 @pytest.mark.parametrize("engine", ["in-memory", "streaming"])
 @pytest.mark.parametrize("sigma", [-1.0, "sigma"], ids=["scalar", "column"])
-def test_an_invalid_parameter_raises_beside_an_out_of_range_confidence(sigma: float | str, engine: Engine) -> None:
+def test_an_invalid_parameter_raises_beside_a_null_confidence(sigma: float | str, engine: Engine) -> None:
     """A `when` mask on `confidence` would hide the invalid row from the inverses under the streaming engine."""
-    frame = pl.DataFrame({"sigma": [1.0, -1.0], "c": [0.95, -0.5]})
+    frame = pl.DataFrame({"sigma": [1.0, -1.0], "c": [0.95, None]})
 
     with pytest.raises(pl.exceptions.ComputeError, match="sigma must be"):
         collect_on(frame.lazy().select(*Normal(sigma=sigma).interval("c")), engine)
