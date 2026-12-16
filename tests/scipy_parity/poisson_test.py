@@ -29,6 +29,8 @@ _CASES: list[Case[Poisson]] = [
     Case("log_sf", "value", lambda d, k: d.log_sf(k), "logsf"),
     Case("ppf", "quantile", lambda d, q: d.ppf(q), "ppf"),
     Case("isf", "quantile", lambda d, q: d.isf(q), "isf"),
+    Case("interval_lower", "confidence", lambda d, q: d.interval(q)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, q: d.interval(q)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

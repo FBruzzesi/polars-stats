@@ -36,6 +36,7 @@ from tests._registry import (
     ALL_SPECS,
     CONTRACT_FRAME,
     DRIVER_REGIMES,
+    INTERVAL_BOUNDS,
     MOMENTS,
     all_value_keyed,
     implemented_moments,
@@ -108,8 +109,13 @@ def _support_calls(dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
     return [(bound.meta.output_name(), bound) for bound in dist.support()]
 
 
+def _interval_calls(dist: _UnivariateDistribution, confidence: float | pl.Expr) -> list[tuple[str, pl.Expr]]:
+    """`(label, expression)` for both bounds of `interval(confidence)`."""
+    return list(zip(INTERVAL_BOUNDS, dist.interval(confidence), strict=True))
+
+
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:
-    """Every value-keyed method at every point, then the moments, both support bounds and both samplers."""
+    """Every value-keyed method at every point, then `interval(0.95)`, the moments, `support` and both samplers."""
     dist = spec.build("name")
     probes = [
         _Probe(
@@ -122,6 +128,7 @@ def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, .
         for method in all_value_keyed(dist)
     ]
     row = _frame(spec, overrides, spec.on_support_point)
+    probes += [_Probe(label, row, expr) for label, expr in _interval_calls(dist, 0.95)]
     probes += [
         _Probe(method, row, getattr(dist, method)(), not moment_is_undefined(spec.name, method))
         for method in implemented_moments(spec.name)
@@ -132,12 +139,13 @@ def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, .
 
 
 def _every_call(spec: DistSpec, dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
-    """`(label, expression)` for every public method: the value-keyed ones, the moments, `support`, both samplers.
+    """`(label, expression)` for every public method: value-keyed, `interval`, moments, `support`, both samplers.
 
     The label is what a failure names, so a refusal that only some methods make points at the method
     rather than at the distribution.
     """
     calls: list[tuple[str, pl.Expr]] = [(m, getattr(dist, m)(pl.col(point_column(m)))) for m in all_value_keyed(dist)]
+    calls += _interval_calls(dist, 0.95)
     calls += [(m, getattr(dist, m)()) for m in implemented_moments(spec.name)]
     return [*calls, *_support_calls(dist), ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
 
@@ -465,6 +473,8 @@ def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
     probes = [_Probe(method, frame, getattr(dist, method)(pl.col("x"))) for method in all_value_keyed(dist)]
+    in_unit_interval = _frame(spec, {}, 0.5)  # `interval` raises on a support point outside `[0, 1]`
+    probes += [_Probe(label, in_unit_interval, expr) for label, expr in _interval_calls(dist, pl.col("x"))]
     if column != "x":
         probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
         probes += [_Probe("sample", frame, dist.sample(seed=0)), _Probe("samples", frame, dist.samples(3, seed=0))]

@@ -22,6 +22,10 @@ _QUANTILES = [0.1, 0.25, 0.5, 0.75, 0.9]
 
 # `pdf` is the `exp` of the log density, whose relative error is the log's absolute error, as `Gamma`'s.
 _EXP_OF_LOG_DENSITY_TOL = 1e-11
+# At `shape = 0.5`, `isf(0.005)` is `5.1e4`, where one ulp (`7.3e-12`) is past the default absolute tolerance.
+# `test_inverses_match_scipy_in_both_tails` pins the same tails to `1e-12` relative.
+_INTERVAL_UPPER_TOL = 1e-9
+
 _CASES: list[Case[InverseGamma]] = [
     Case("pdf", "value", lambda g, x: g.pdf(x), "pdf", tol=_EXP_OF_LOG_DENSITY_TOL),
     Case("log_pdf", "value", lambda g, x: g.log_pdf(x), "logpdf"),
@@ -31,6 +35,8 @@ _CASES: list[Case[InverseGamma]] = [
     Case("log_sf", "value", lambda g, x: g.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda g, x: g.ppf(x), "ppf"),
     Case("isf", "quantile", lambda g, x: g.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda g, x: g.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda g, x: g.interval(x)[1], "isf", _INTERVAL_UPPER_TOL),
     Case("mean", "scalar", lambda g, _: g.mean(), "mean"),
     Case("variance", "scalar", lambda g, _: g.variance(), "var"),
     Case("std", "scalar", lambda g, _: g.std(), "std"),

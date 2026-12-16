@@ -26,6 +26,8 @@ _CASES: list[Case[Triangular]] = [
     Case("log_sf", "value", lambda d, x: d.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda d, x: d.ppf(x), "ppf"),
     Case("isf", "quantile", lambda d, x: d.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda d, x: d.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, x: d.interval(x)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),

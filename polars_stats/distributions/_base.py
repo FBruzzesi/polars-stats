@@ -535,6 +535,51 @@ class _UnivariateDistribution(ABC):
         """`<name>_isf`, solved against `quantile` itself: `ppf(1 - quantile)` quantises a small quantile first."""
         return self._value_plugin("isf", quantile)
 
+    def interval(self, confidence: float | IntoExprColumn) -> tuple[pl.Expr, pl.Expr]:
+        """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
+
+        The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
+        the mass, or more for a discrete distribution, whose bounds are support points.
+
+        `interval(1)` is the support's bounds, though a point mass such as `Geometric(1.0)` can give its one point.
+        `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
+
+        A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
+        evaluation for a column. A null nulls both bounds on its row.
+
+        Examples:
+            The same reading, judged at two levels:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"reading": [9.0, 14.5, 14.5], "confidence": [0.5, 0.95, 0.99]})
+            >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval("confidence")
+            >>> df.with_columns(lower, upper, inside=pl.col("reading").is_between(lower, upper))
+            shape: (3, 5)
+            ┌─────────┬────────────┬────────────────┬────────────────┬────────┐
+            │ reading ┆ confidence ┆ interval_lower ┆ interval_upper ┆ inside │
+            │ ---     ┆ ---        ┆ ---            ┆ ---            ┆ ---    │
+            │ f64     ┆ f64        ┆ f64            ┆ f64            ┆ bool   │
+            ╞═════════╪════════════╪════════════════╪════════════════╪════════╡
+            │ 9.0     ┆ 0.5        ┆ 8.65102        ┆ 11.34898       ┆ true   │
+            │ 14.5    ┆ 0.95       ┆ 6.080072       ┆ 13.919928      ┆ false  │
+            │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
+            └─────────┴────────────┴────────────────┴────────────────┴────────┘
+        """
+        if _is_number(confidence):
+            if not 0 <= confidence <= 1:
+                msg = f"confidence must be in [0, 1], got {confidence}"
+                raise ValueError(msg)
+            tail = pl.lit((1 - confidence) / 2)
+        else:
+            tail = register_plugin_function(
+                plugin_path=_LIB,
+                function_name="interval_tail",
+                args=(coerce_float(confidence, name="confidence"),),
+                is_elementwise=True,
+            )
+        return self._ppf(tail).alias("interval_lower"), self._isf(tail).alias("interval_upper")
+
     @abstractmethod
     def mean(self) -> pl.Expr:
         """Expected value `E[X]`."""

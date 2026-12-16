@@ -22,8 +22,8 @@ questions, see [Design notes](design.md).
 
 ## Public method surface
 
-The method surface (`pdf`/`pmf`, `cdf`, `sf`, `ppf`, `isf`, the `log_*` family, `mean`, `variance`, `std`, `median`,
-`entropy`, `sample`, `samples`) is defined on the abstract base classes `ContinuousDistribution` and
+The method surface (`pdf`/`pmf`, `cdf`, `sf`, `ppf`, `isf`, `interval`, the `log_*` family, `mean`, `variance`, `std`,
+`median`, `entropy`, `sample`, `samples`) is defined on the abstract base classes `ContinuousDistribution` and
 `DiscreteDistribution`. The catalogue and the full table live in the [API reference](../reference/index.md#method-surface).
 
 **Template-method split**: every value-keyed method is *concrete in the base*: it coerces the argument with `as_expr`
@@ -90,6 +90,9 @@ closed-form moments, since the value-keyed methods already validate inside their
 raises on `max <= min` for `Uniform`'s five moments, as `bernoulli_proba`, `exponential_rate` and `geometric_p` do for
 `Bernoulli`'s, `Exponential`'s and `Geometric`'s. Either way a pure-math `mean` makes one FFI round-trip and reports an
 invalid parameterisation consistently, trading a little throughput for a uniform error surface.
+
+A `confidence` column takes the same route through `interval_tail`, the one plugin that belongs to no distribution: it
+raises outside `[0, 1]` and returns the tail mass that `interval` passes to `_ppf` and `_isf`.
 
 ## Sampling
 

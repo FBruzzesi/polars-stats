@@ -178,6 +178,10 @@ because a scalar and a column pass through the same domain check. Construction r
 *types*. A closed-form distribution cannot raise from a bare `pl.Expr`, so it routes parameters through one small
 validating plugin (see [Architecture / Plugin granularity](architecture.md#plugin-granularity)).
 
+The `confidence` of `interval` follows the same rule, though it is a method argument: it says which interval to compute,
+so `interval(95)` is a mistake rather than a data point with no answer. A `q` outside `[0, 1]` is data, and `ppf` /
+`isf` answer null there. scipy splits them the same way: `norm.ppf(1.5)` is `nan` and `norm.interval(1.5)` raises.
+
 ### Moments that are undefined return null; divergent ones return `+inf`
 
 `Cauchy` bites one half, `Pareto` and `InverseGamma` the other: `Cauchy`'s `mean()`, `variance()` and `std()` are
