@@ -12,7 +12,7 @@ use rand::distr::Distribution as RandDistribution;
 use rand_distr::Poisson as PoissonSampler;
 use statrs::distribution::Gamma;
 
-use crate::distributions::beta::IncompleteBeta;
+use crate::distributions::beta::{ln_complements, IncompleteBeta};
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
     discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, moment, validated_pair,
@@ -84,12 +84,13 @@ struct NegativeBinomial {
 impl NegativeBinomial {
     fn new(r: f64, p: f64) -> Self {
         let q = 1.0 - p;
+        let (ln_p, ln_q) = ln_complements(p, q);
         Self {
             r,
             p,
             q,
-            ln_p: if p <= q { p.ln() } else { (-q).ln_1p() },
-            ln_q: if q <= p { q.ln() } else { (-p).ln_1p() },
+            ln_p,
+            ln_q,
         }
     }
 }

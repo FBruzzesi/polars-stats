@@ -942,7 +942,7 @@ def test_gumbel_log_sf_reads_the_exponent_past_the_underflow() -> None:
 # mirror images.
 # --------------------------------------------------------------------------------------------------
 
-# No `0.5`: there the log density of `Beta(1, 2)` is `3.7e-15` where the truth is `ln 1 = 0`.
+# No `0.5`: there the log density of `Beta(1, 2)` is `3.3e-16` where the truth is `ln 1 = 0`.
 _TRIANGULAR_XS = [-0.5, 0.0, 1e-300, 1e-10, 0.1, 0.25, 0.75, 0.9, 1.0 - 1e-10, 1.0, 1.5]
 # No `1e-300`: `Beta.ppf` panics there, inside statrs' inverse.
 _TRIANGULAR_QS = [0.0, 1e-10, 0.1, 0.5, 0.9, 1.0 - 1e-10, 1.0]

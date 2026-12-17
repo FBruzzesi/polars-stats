@@ -1,14 +1,15 @@
-//! The regularized incomplete beta `I_x(a, b)` behind `log_cdf` / `log_sf` is evaluated here in log space, not
+//! The regularized incomplete beta `I_x(a, b)` behind the density and both tails is evaluated here in log space, not
 //! through statrs' `beta_reg`: its continued fraction stops at 141 terms, which truncates silently from shapes of
 //! about `1e4`, its prefactor sums `ln_gamma` terms that cancel to `4.7e-9` absolute in the log at `a = b = 1e6`,
-//! and its linear result underflows where the log is still representable.
+//! and its linear result underflows where the log is still representable. `ppf`, `isf`, `entropy` and the samplers
+//! run statrs.
 
 use std::cell::OnceCell;
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Beta, Continuous, ContinuousCDF};
+use statrs::distribution::{Beta, ContinuousCDF};
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::gamma::{
@@ -120,6 +121,11 @@ enum LnPrefactor {
 ///
 /// Every evaluation takes the point twice, as `x` and as its complement `y = 1 - x`, and reads each logarithm
 /// off whichever of the two is the smaller, so a caller holding only `y` exactly never forms `1 - y`.
+// TODO(FBruzzesi): Drop the series and the continued fraction for statrs' once one release has both the fix for the
+// truncated fraction, https://github.com/statrs-dev/statrs/issues/434, and log-space tails,
+// https://github.com/statrs-dev/statrs/issues/338. The first alone frees only the linear `cdf` / `sf`, which removes
+// no code: the log tails, `NegativeBinomial` and `StudentsT` need the second, and the densities keep the prefactor.
+// The precision tests are the bar.
 #[derive(Clone)]
 pub(super) struct IncompleteBeta {
     a: f64,
@@ -151,6 +157,14 @@ fn excess_term(shape: f64, excess: f64, ln_ratio: f64) -> f64 {
     } else {
         shape * (ln_ratio - excess)
     }
+}
+
+/// `(ln x, ln y)` for `x + y = 1`, each read off the smaller of the two: the larger one has rounded.
+pub(super) fn ln_complements(x: f64, y: f64) -> (f64, f64) {
+    (
+        if x <= y { x.ln() } else { (-y).ln_1p() },
+        if y <= x { y.ln() } else { (-x).ln_1p() },
+    )
 }
 
 impl IncompleteBeta {
@@ -241,6 +255,16 @@ impl IncompleteBeta {
         }
     }
 
+    /// `ln(x^(a - 1) y^(b - 1) / B(a, b))` at an interior point, the prefactor over `x y`. Below [`STIRLING_FROM`] the
+    /// exponents are reduced first, so a shape of `1` drops its logarithm exactly.
+    fn ln_density(&self, x: f64, y: f64) -> f64 {
+        let (ln_x, ln_y) = ln_complements(x, y);
+        match self.prefactor {
+            LnPrefactor::LnBeta(ln_beta) => (self.a - 1.0) * ln_x + (self.b - 1.0) * ln_y - ln_beta,
+            LnPrefactor::Stirling { .. } => self.ln_prefactor(x, y, ln_x, ln_y) - ln_x - ln_y,
+        }
+    }
+
     /// Both tails at the point `(x, y)`, `x + y = 1`: `I_x(a, b)` is [`Tail::Lower`], its complement
     /// `I_y(b, a)` [`Tail::Upper`].
     ///
@@ -260,8 +284,7 @@ impl IncompleteBeta {
                 ln_smaller: f64::NEG_INFINITY,
             };
         }
-        let ln_x = if x <= y { x.ln() } else { (-y).ln_1p() };
-        let ln_y = if y <= x { y.ln() } else { (-x).ln_1p() };
+        let (ln_x, ln_y) = ln_complements(x, y);
         let ln_prefactor = self.ln_prefactor(x, y, ln_x, ln_y);
         let series = if x < (a + 1.0) / (a + b + 2.0) {
             self.series_offset_on(Tail::Lower)
@@ -426,42 +449,72 @@ fn beta_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series
     )
 }
 
-fn pdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.pdf(v))
-}
-
-fn ln_pdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.ln_pdf(v))
-}
-
-// The regularized incomplete beta behind `cdf` / `sf` panics on a `NaN` point; the drivers'
-// short-circuit is what keeps it out.
-
-fn cdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.cdf(v))
-}
-
-fn sf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.sf(v))
-}
-
-fn ln_cdf_value(beta: &IncompleteBeta, v: f64) -> Option<f64> {
-    Some(if v <= 0.0 {
-        f64::NEG_INFINITY
-    } else if v >= 1.0 {
-        0.0
+/// The density outside the open interval: `0` past either end, and at an end the one-sided limit its shape sets,
+/// `+inf` below `1`, the other shape at `1`, `0` above. `None` inside.
+fn boundary_density(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    let limit = |shape: f64, other_shape: f64| {
+        if shape < 1.0 {
+            f64::INFINITY
+        } else if shape == 1.0 {
+            other_shape
+        } else {
+            0.0
+        }
+    };
+    if x == 0.0 {
+        Some(limit(beta.a, beta.b))
+    } else if x == 1.0 {
+        Some(limit(beta.b, beta.a))
     } else {
-        beta.tails(v, 1.0 - v).ln_probability(Tail::Lower)
+        (!(0.0..=1.0).contains(&x)).then_some(0.0)
+    }
+}
+
+fn pdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(boundary_density(beta, x).unwrap_or_else(|| beta.ln_density(x, 1.0 - x).exp()))
+}
+
+fn ln_pdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(boundary_density(beta, x).map_or_else(|| beta.ln_density(x, 1.0 - x), f64::ln))
+}
+
+fn cdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        0.0
+    } else if x >= 1.0 {
+        1.0
+    } else {
+        beta.tails(x, 1.0 - x).probability(Tail::Lower)
     })
 }
 
-fn ln_sf_value(beta: &IncompleteBeta, v: f64) -> Option<f64> {
-    Some(if v <= 0.0 {
+fn sf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        1.0
+    } else if x >= 1.0 {
         0.0
-    } else if v >= 1.0 {
+    } else {
+        beta.tails(x, 1.0 - x).probability(Tail::Upper)
+    })
+}
+
+fn ln_cdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        f64::NEG_INFINITY
+    } else if x >= 1.0 {
+        0.0
+    } else {
+        beta.tails(x, 1.0 - x).ln_probability(Tail::Lower)
+    })
+}
+
+fn ln_sf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        0.0
+    } else if x >= 1.0 {
         f64::NEG_INFINITY
     } else {
-        beta.tails(v, 1.0 - v).ln_probability(Tail::Upper)
+        beta.tails(x, 1.0 - x).ln_probability(Tail::Upper)
     })
 }
 
@@ -480,17 +533,17 @@ fn isf_value(dist: &Beta, q: f64) -> Option<f64> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -500,7 +553,7 @@ fn beta_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, sf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -520,17 +573,17 @@ fn beta_isf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, pdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, cdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -540,7 +593,7 @@ fn beta_ln_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Ser
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, sf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]

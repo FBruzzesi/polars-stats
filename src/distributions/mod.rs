@@ -9,8 +9,8 @@
 //!
 //! * A null in any input nulls the row before the body runs.
 //! * A `NaN` evaluation point is `NaN`, for every method including `ppf`, and never reaches a body:
-//!   the regularized incomplete beta behind `Beta::cdf` panics on `NaN`, and `NaN.floor() as u64` is
-//!   `0`, which would make Binomial answer a confident `P(X <= 0)`.
+//!   `NaN < 0.0` is false and `NaN.floor() as u64` is `0`, which would make Binomial answer a confident
+//!   `P(X <= 0)`.
 //! * An invalid parameter raises `ComputeError` from a pass over the whole column, before any row is
 //!   built, so it raises beside a null or `NaN` point too.
 //! * When every parameter is length 1 ([`params_are_constant`]) it is checked and built once and the

@@ -285,9 +285,8 @@ def test_a_nan_evaluation_point_propagates_as_nan(spec: DistSpec, regime: Regime
     """`NaN` in, `NaN` out: not null, and not a confident constant.
 
     The short-circuit is repeated in each Rust driver rather than shared, so both parameter regimes
-    run. Two things go wrong without it: statrs' regularized incomplete beta *panics* on a `NaN`
-    point and takes the whole query down, and `NaN < 0.0` is false while `NaN.floor() as u64`
-    saturates to `0`, so an unguarded `Binomial` body returns a confident `P(X <= 0)`.
+    run. Without it, `NaN < 0.0` is false while `NaN.floor() as u64` saturates to `0`, so an unguarded
+    `Binomial` body returns a confident `P(X <= 0)`.
     """
     frame = pl.DataFrame(
         {"x": [spec.on_support_point, math.nan], "q": [0.5, math.nan]},

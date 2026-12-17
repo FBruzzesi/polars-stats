@@ -106,6 +106,30 @@ def test_beta_log_pdf_is_finite_in_the_upper_1e9_band() -> None:
         assert result == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
+@pytest.mark.parametrize("shape", [1e4, 1e6, 1e8], ids=lambda s: f"s={s:.0e}")
+def test_beta_tails_are_one_half_at_the_centre_of_large_equal_shapes(shape: float) -> None:
+    """`I_0.5(s, s) = 1/2` by symmetry, at shapes where a continued fraction needs hundreds of terms."""
+    dist = Beta(a=shape, b=shape)
+    got = pl.DataFrame({"x": [0.5]}).select(cdf=dist.cdf(pl.col("x")), sf=dist.sf(pl.col("x"))).row(0)
+    assert got == pytest.approx((0.5, 0.5), rel=1e-12, abs=0.0)
+
+
+def test_beta_cdf_at_large_unequal_shapes_matches_the_oracle() -> None:
+    """The mean of `Beta(3e5, 9.7e6)`, against a 50-digit mpmath value."""
+    got = pl.DataFrame({"x": [0.03]}).select(r=Beta(a=300_000.0, b=9_700_000.0).cdf(pl.col("x")))["r"].item()
+    assert got == pytest.approx(0.50023172355574788, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"), [(1e4, 112.8365062444084), (1e6, 1128.3790260481255), (1e8, 11283.791656850386)]
+)
+def test_beta_density_keeps_its_digits_at_large_shapes(shape: float, expected: float) -> None:
+    """The peak of `Beta(s, s)`, where `ln B(s, s)` as a difference of `ln_gamma` values cancels."""
+    dist = Beta(a=shape, b=shape)
+    got = pl.DataFrame({"x": [0.5]}).select(pdf=dist.pdf(pl.col("x")), log_pdf=dist.log_pdf(pl.col("x"))).row(0)
+    assert got == pytest.approx((expected, math.log(expected)), rel=1e-12, abs=0.0)
+
+
 def test_binomial_pmf_does_not_round_a_near_one_p_to_the_degenerate_case() -> None:
     """`p = 1 - 1e-10` at `n = 10**6`: `pmf(n)` is below `1`, not the `p == 1` point mass."""
     n, p = 10**6, 1 - 1e-10
