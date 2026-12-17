@@ -1,3 +1,4 @@
+mod bounds;
 mod distributions;
 mod interval;
 mod rng;

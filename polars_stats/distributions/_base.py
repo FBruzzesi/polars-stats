@@ -4,7 +4,7 @@ import inspect
 import math
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, TypeGuard
+from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, overload
 
 import polars as pl
 from polars.exceptions import PolarsError
@@ -265,6 +265,17 @@ def log_abs_expm1(t: pl.Expr) -> pl.Expr:
     """
     half = t / 2
     return math.log(2.0) + half + half.sinh().abs().log()
+
+
+def _pair_or_struct(
+    method: Literal["interval", "support"], lower: pl.Expr, upper: pl.Expr, *, as_struct: bool
+) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+    """The pair `<method>_lower`, `<method>_upper`, or one struct `method`, null where the bounds are null."""
+    if as_struct:
+        return register_plugin_function(
+            plugin_path=_LIB, function_name="bounds_struct", args=(lower, upper), is_elementwise=True
+        ).alias(method)
+    return lower.alias(f"{method}_lower"), upper.alias(f"{method}_upper")
 
 
 class _UnivariateDistribution(ABC):
@@ -535,8 +546,23 @@ class _UnivariateDistribution(ABC):
         """`<name>_isf`, solved against `quantile` itself: `ppf(1 - quantile)` quantises a small quantile first."""
         return self._value_plugin("isf", quantile)
 
-    def interval(self, confidence: float | IntoExprColumn) -> tuple[pl.Expr, pl.Expr]:
+    @overload
+    def interval(
+        self, confidence: float | IntoExprColumn, *, as_struct: Literal[False] = False
+    ) -> tuple[pl.Expr, pl.Expr]: ...
+
+    @overload
+    def interval(self, confidence: float | IntoExprColumn, *, as_struct: Literal[True]) -> pl.Expr: ...
+
+    @overload
+    def interval(self, confidence: float | IntoExprColumn, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
+
+    def interval(
+        self, confidence: float | IntoExprColumn, *, as_struct: bool = False
+    ) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
         """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
+
+        With `as_struct=True`, one struct expression named `interval`, with fields `lower` and `upper`.
 
         The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
         the mass, or more for a discrete distribution, whose bounds are support points.
@@ -545,7 +571,7 @@ class _UnivariateDistribution(ABC):
         `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
 
         A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
-        evaluation for a column. A null nulls both bounds on its row.
+        evaluation for a column. A null nulls both bounds on its row, or the whole struct.
 
         Examples:
             The same reading, judged at two levels:
@@ -565,6 +591,19 @@ class _UnivariateDistribution(ABC):
             │ 14.5    ┆ 0.95       ┆ 6.080072       ┆ 13.919928      ┆ false  │
             │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
             └─────────┴────────────┴────────────────┴────────────────┴────────┘
+
+            Two levels side by side:
+
+            >>> norm = ps.Normal(mu=10.0, sigma=2.0)
+            >>> pl.select(ci50=norm.interval(0.5, as_struct=True), ci95=norm.interval(0.95, as_struct=True))
+            shape: (1, 2)
+            ┌────────────────────┬──────────────────────┐
+            │ ci50               ┆ ci95                 │
+            │ ---                ┆ ---                  │
+            │ struct[2]          ┆ struct[2]            │
+            ╞════════════════════╪══════════════════════╡
+            │ {8.65102,11.34898} ┆ {6.080072,13.919928} │
+            └────────────────────┴──────────────────────┘
         """
         if _is_number(confidence):
             if not 0 <= confidence <= 1:
@@ -578,7 +617,7 @@ class _UnivariateDistribution(ABC):
                 args=(coerce_float(confidence, name="confidence"),),
                 is_elementwise=True,
             )
-        return self._ppf(tail).alias("interval_lower"), self._isf(tail).alias("interval_upper")
+        return _pair_or_struct("interval", self._ppf(tail), self._isf(tail), as_struct=as_struct)
 
     @abstractmethod
     def mean(self) -> pl.Expr:
@@ -600,11 +639,23 @@ class _UnivariateDistribution(ABC):
     def entropy(self) -> pl.Expr:
         """Differential or Shannon entropy, in nats."""
 
-    def support(self) -> tuple[pl.Expr, pl.Expr]:
+    @overload
+    def support(self, *, as_struct: Literal[False] = False) -> tuple[pl.Expr, pl.Expr]: ...
+
+    @overload
+    def support(self, *, as_struct: Literal[True]) -> pl.Expr: ...
+
+    @overload
+    def support(self, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
+
+    def support(self, *, as_struct: bool = False) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
         """Bounds of the support, as two `Float64` expressions named `support_lower` and `support_upper`.
 
+        With `as_struct=True`, one struct expression named `support`, with fields `lower` and `upper`.
+
         An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
-        raises; a null parameter nulls both bounds on its row. Constant parameters give length-1 expressions.
+        raises; a null parameter nulls both bounds on its row, or the whole struct. Constant parameters give length-1
+        expressions.
 
         Whether an endpoint belongs to the support is left to `is_between(..., closed=...)`: `Gamma`'s density at `0`
         is finite only for `shape >= 1`.
@@ -630,9 +681,11 @@ class _UnivariateDistribution(ABC):
             └─────┴─────┴──────┘
         """
         lower, upper = self._support()
-        return (
-            self._moment(lower).cast(pl.Float64).alias("support_lower"),
-            self._moment(upper).cast(pl.Float64).alias("support_upper"),
+        return _pair_or_struct(
+            "support",
+            self._moment(lower).cast(pl.Float64),
+            self._moment(upper).cast(pl.Float64),
+            as_struct=as_struct,
         )
 
     @abstractmethod
