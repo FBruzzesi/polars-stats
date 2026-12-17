@@ -60,6 +60,19 @@ def test_a_constant_struct_broadcasts_per_partition(spec: DistSpec, method: Meth
     assert got.unnest(method).rows() == frame.with_columns(*_pair(dist, method, 0.95)).drop("g").rows()
 
 
+@pytest.mark.parametrize("method", METHODS)
+def test_nulls_stay_on_their_rows_across_chunks(spec: DistSpec, method: Method) -> None:
+    """Older supported polars put the nulls of a `when(...).then(struct)` on the wrong rows of a chunked frame."""
+    valid = pl.DataFrame([pl.Series(param.column, [value], dtype=param.dtype) for param, value in spec.pairs()])
+    null = valid.clear(1)
+    frame = pl.concat([null, valid, null], rechunk=False).with_columns(c=pl.lit(0.95))
+    dist = spec.build("name")
+    got = frame.select(_struct(dist, method))[method]
+
+    assert got.is_null().to_list() == [True, False, True]
+    assert got.struct.unnest().rows() == frame.select(*_pair(dist, method)).rows()
+
+
 def test_two_confidence_levels_fit_in_one_call() -> None:
     frame = pl.DataFrame({"mu": [0.0, 1.0], "sigma": [1.0, 2.0]})
     dist = Normal(mu="mu", sigma="sigma")

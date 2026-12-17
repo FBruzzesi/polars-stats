@@ -268,12 +268,11 @@ def log_abs_expm1(t: pl.Expr) -> pl.Expr:
 
 
 def _bounds(name: str, lower: pl.Expr, upper: pl.Expr, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
-    """The pair as `<name>_lower` and `<name>_upper`, or as one struct `name`, null where the bounds are null.
-
-    The mask reads a computed bound, never an input: a mask on an input can hide an invalid parameter on its row.
-    """
+    """The pair as `<name>_lower` and `<name>_upper`, or as one struct `name`, null where the bounds are null."""
     if as_struct:
-        return pl.when(lower.is_not_null()).then(pl.struct(lower=lower, upper=upper)).alias(name)
+        return register_plugin_function(
+            plugin_path=_LIB, function_name="bounds_struct", args=(lower, upper), is_elementwise=True
+        ).alias(name)
     return lower.alias(f"{name}_lower"), upper.alias(f"{name}_upper")
 
 
