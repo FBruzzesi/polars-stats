@@ -3,12 +3,13 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import binom as scipy_binom
 
 from polars_stats import Beta, Binomial
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 if TYPE_CHECKING:
     from tests._registry import Method, Moment
@@ -39,6 +40,7 @@ _CASES: list[Case[Binomial]] = [
     Case("std", "scalar", lambda b, _: b.std(), "std"),
     Case("median", "scalar", lambda b, _: b.median(), "median"),
     Case("entropy", "scalar", lambda b, _: b.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 
@@ -60,6 +62,15 @@ def test_method_matches_scipy(case: Case[Binomial], n: int, p: float) -> None:
         value_grid=_VALUE_GRID,
         quantiles=_QUANTILES,
     )
+
+
+def test_support_follows_a_trial_count_column() -> None:
+    """With an `n` column, each row's upper bound is its own `n`, as scipy's array-valued `support()` gives."""
+    ns = [0, 1, 7, 1000]
+    got = pl.DataFrame({"n": ns}).select(*Binomial("n", 0.3).support())
+    lower, upper = scipy_binom(ns, 0.3).support()
+    assert got["support_lower"].to_list() == np.asarray(lower).tolist()
+    assert got["support_upper"].to_list() == np.asarray(upper).tolist()
 
 
 # Regressions from `make audit`, in a regime `_QUANTILES` / `_VALUE_GRID` above never reach.

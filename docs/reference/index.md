@@ -48,7 +48,7 @@ Parameter values are validated at evaluation, not at construction.
 
 Every distribution exposes the same surface, defined on the base classes. Value-keyed methods take a scalar, a column
 name (`str`), or a `pl.Expr`; argument-free statistics take none. All return a `pl.Expr`, except `sample_series`,
-which returns a `pl.Series`.
+which returns a `pl.Series`, and `interval` and `support`, which return a tuple of two `pl.Expr`.
 
 | Method | Continuous | Discrete | Meaning |
 |---|---|---|---|
@@ -67,6 +67,7 @@ which returns a `pl.Series`.
 | `variance()` / `std()` | yes | yes | variance and its square root |
 | `median()` | yes | yes | `ppf(0.5)`, or a closed form when available |
 | `entropy()` | yes | yes | differential / Shannon entropy, in nats |
+| `support()` | yes | yes | the support's bounds as two `Float64` expressions, `inf` on an unbounded side |
 | `sample(seed=None)` | yes | yes | one variate per row |
 | `samples(size, seed=None)` | yes | yes | a width-`size` `Array` per row |
 | `sample_series(size, seed=None)` | yes | yes | `size` variates as a `pl.Series`, constant parameters only |
@@ -75,6 +76,9 @@ Every value-keyed method runs in Rust (a native `statrs` binding or a hand-writt
 `ppf(0.5)` unless a closed form exists, and `std` is `sqrt(variance)` unless a form with a wider representable range
 does. `interval` is `(ppf(tail), isf(tail))` with `tail = (1 - confidence) / 2`, two expressions named
 `interval_lower` and `interval_upper`.
+
+Use `support` to check that a value is possible, and `interval` to check that it is likely: `support()` is the whole
+range the distribution can take, `interval(confidence)` the part of it holding `confidence` of the mass.
 
 Argument-free statistics return one value per row of parameters: with column-valued parameters, `mean()` yields the
 mean of a different distribution on every row. A moment the distribution does not have is **null**, one whose

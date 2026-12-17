@@ -39,6 +39,9 @@ class Exponential(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._rate,)
 
+    def _support(self) -> tuple[float, float]:
+        return (0.0, math.inf)
+
     @property
     def _validated_params(self) -> pl.Expr:
         """``rate`` validated in Rust to be strictly positive; every moment names it once."""

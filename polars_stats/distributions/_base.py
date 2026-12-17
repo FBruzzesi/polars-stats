@@ -276,7 +276,7 @@ class _UnivariateDistribution(ABC):
 
     A public value-keyed method only coerces its argument; the `_x` hook it calls answers every row,
     null and `NaN` rows included. Every hook defaults to the Rust plugin `<name>_<method>`, so a
-    subclass declares its parameters, its validator and its closed-form moments and nothing else.
+    subclass declares only its parameters, its validator, its support bounds and its closed-form moments.
     """
 
     _distribution_name: ClassVar[DistributionName]
@@ -300,16 +300,14 @@ class _UnivariateDistribution(ABC):
         """
 
     @property
+    @abstractmethod
     def _validated_params(self) -> pl.Expr:
-        """The validating plugin call that `_moment` gates on, defined by every distribution that calls `_moment`.
+        """The validating plugin call that `_moment` gates on.
 
         A Rust plugin expr that raises on an invalid parameterisation and is null when any parameter
         is null; every validator returns non-null only when all its parameters are. Built with
-        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output). A distribution
-        whose moments are all their own plugins validates inside them and has none.
+        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output).
         """
-        msg = f"{type(self).__name__} validates its moments inside their own plugins and has no `_validated_params`"
-        raise NotImplementedError(msg)
 
     def __repr__(self) -> str:
         """One line shaped like the constructor call, e.g. `Normal(mu=0.0, sigma=col("s"))`.
@@ -477,7 +475,7 @@ class _UnivariateDistribution(ABC):
             return self._param_plugin(function)
         return pl.when(self._param_plugin(function).is_not_null()).then(quantity)
 
-    def _moment(self, formula: pl.Expr) -> pl.Expr:
+    def _moment(self, formula: pl.Expr | float) -> pl.Expr:
         """`formula` gated on `_validated_params`, so it raises on an invalid parameterisation and nulls on a null one.
 
         `formula` reads the raw parameter exprs: the gate is the one validator mention, so a moment
@@ -543,7 +541,7 @@ class _UnivariateDistribution(ABC):
         The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
         the mass, or more for a discrete distribution, whose bounds are support points.
 
-        `interval(1)` is the support's bounds, though a point mass such as `Geometric(1.0)` can give its one point.
+        `interval(1)` equals `support()`, though a point mass such as `Geometric(1.0)` can give its one point.
         `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
 
         A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
@@ -601,6 +599,45 @@ class _UnivariateDistribution(ABC):
     @abstractmethod
     def entropy(self) -> pl.Expr:
         """Differential or Shannon entropy, in nats."""
+
+    def support(self) -> tuple[pl.Expr, pl.Expr]:
+        """Bounds of the support, as two `Float64` expressions named `support_lower` and `support_upper`.
+
+        An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
+        raises; a null parameter nulls both bounds on its row. Constant parameters give length-1 expressions.
+
+        Whether an endpoint belongs to the support is left to `is_between(..., closed=...)`: `Gamma`'s density at `0`
+        is finite only for `shape >= 1`.
+
+        `clip` casts the bounds to the column's dtype and no integer holds `inf`, so cast an integer column to `Float64`
+        first. It leaves a row with null bounds unclipped.
+
+        Examples:
+            Keep each reading that lies inside its own row's range:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"x": [0.5, 3.0, 9.0], "lo": [0.0, 1.0, 2.0], "hi": [1.0, 2.0, 10.0]})
+            >>> df.filter(pl.col("x").is_between(*ps.Uniform(min="lo", max="hi").support()))
+            shape: (2, 3)
+            ┌─────┬─────┬──────┐
+            │ x   ┆ lo  ┆ hi   │
+            │ --- ┆ --- ┆ ---  │
+            │ f64 ┆ f64 ┆ f64  │
+            ╞═════╪═════╪══════╡
+            │ 0.5 ┆ 0.0 ┆ 1.0  │
+            │ 9.0 ┆ 2.0 ┆ 10.0 │
+            └─────┴─────┴──────┘
+        """
+        lower, upper = self._support()
+        return (
+            self._moment(lower).cast(pl.Float64).alias("support_lower"),
+            self._moment(upper).cast(pl.Float64).alias("support_upper"),
+        )
+
+    @abstractmethod
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
 
 
 class DiscreteDistribution(_UnivariateDistribution, ABC):

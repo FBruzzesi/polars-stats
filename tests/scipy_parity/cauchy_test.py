@@ -4,7 +4,7 @@ import pytest
 from scipy.stats import cauchy as scipy_cauchy
 
 from polars_stats import Cauchy
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (1.5, 2.0), (-3.0, 0.5), (100.0, 1e-3)]
@@ -27,6 +27,7 @@ _CASES: list[Case[Cauchy]] = [
     Case("interval_upper", "confidence", lambda c, x: c.interval(x)[1], "isf"),
     Case("median", "scalar", lambda c, _: c.median(), "median"),
     Case("entropy", "scalar", lambda c, _: c.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

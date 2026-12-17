@@ -52,6 +52,9 @@ class Binomial(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._n, self._p)
 
+    def _support(self) -> tuple[float, pl.Expr]:
+        return (0.0, self._n)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("params", self._p)

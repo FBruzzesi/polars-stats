@@ -8,7 +8,7 @@ from scipy.stats import gamma as scipy_gamma
 
 from polars_stats import Gamma
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `shape` spans the density regimes (diverging at `0` below `1`, the exponential at `1`, an interior
 # mode above it) and both sides of the Stirling prefactor's switch at `shape = 10`; `rate` rescales the points.
@@ -36,6 +36,7 @@ _CASES: list[Case[Gamma]] = [
     Case("std", "scalar", lambda g, _: g.std(), "std"),
     Case("median", "scalar", lambda g, _: g.median(), "median"),
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 _PROBABILITIES = (0.001, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999)

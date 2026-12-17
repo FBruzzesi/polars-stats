@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias, get_args
 
 import polars as pl
 from packaging.version import Version
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from polars import DataFrame, LazyFrame, Series
 
 __all__ = (
+    "ENGINES",
     "LITERAL_DISPLAYS_AS_VALUE",
     "PARTITIONED_BROADCAST_AVAILABLE",
     "Engine",
@@ -23,6 +24,7 @@ __all__ = (
 )
 
 Engine: TypeAlias = Literal["in-memory", "streaming"]
+ENGINES: tuple[Engine, ...] = get_args(Engine)
 
 PL_VERSION = Version(pl.__version__)
 _NEEDS_RENAMING = Version("1.32.3") > PL_VERSION

@@ -8,7 +8,7 @@ from scipy.stats import chi2 as scipy_chi2
 
 from polars_stats import ChiSquared
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `dof` spans the density regimes (diverging at `0` below `2`, the exponential at `2`, an interior mode above it) and
 # both sides of the incomplete gamma's Stirling switch at shape `10` (`dof = 20`) and its Temme switch at `100`. It
@@ -35,6 +35,7 @@ _CASES: list[Case[ChiSquared]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 _PROBABILITIES = (0.001, 0.05, 0.3, 0.5, 0.7, 0.95, 0.999)

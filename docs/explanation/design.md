@@ -104,14 +104,14 @@ path is selected only when the parameters are known scalars, so nothing column-v
 
 ### Constant parameters validate once, not per row
 
-The moments (`mean`, `variance`, `std`, `entropy`) do not build a distribution; they compute a Polars expression. But
-they still route their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`, `bernoulli_proba`,
-`binomial_params`, `lognormal_sigma`, `exponential_rate`, `geometric_p`, `beta_params`, `cauchy_scale`,
-`gumbel_scale`, `laplace_scale`, `pareto_shape`, `weibull_scale`, `poisson_rate`, `chisquared_dof`,
-`studentst_scale`, `triangular_max`) so an invalid parameterisation
-raises the same `ComputeError` as the sampler and value-keyed methods rather than silently producing a nonsense moment
-(see "Invalid parameters raise"). With column parameters that plugin checks each parameter column once, over the whole
-column, before any row is built.
+The moments (`mean`, `variance`, `std`, `entropy`) and `support` do not build a distribution; they compute a Polars
+expression. But they still route their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`,
+`bernoulli_proba`, `binomial_params`, `lognormal_sigma`, `exponential_rate`, `geometric_p`, `beta_params`,
+`cauchy_scale`, `gumbel_scale`, `laplace_scale`, `pareto_shape`, `weibull_scale`, `poisson_rate`, `chisquared_dof`,
+`studentst_scale`, `triangular_max`, `chi_dof`, `gamma_params`, `inversegamma_params`, `negativebinomial_params`) so
+an invalid parameterisation raises the same `ComputeError` as the sampler and value-keyed methods rather than silently
+producing a nonsense moment (see "Invalid parameters raise"). With column parameters that plugin checks each parameter
+column once, over the whole column, before any row is built.
 
 For all-scalar parameters the same plugin is called on length-1 `pl.lit` inputs, so its elementwise closure runs once.
 The validated quantity is returned behind a `pl.when(...)` validity gate, except for the `entropy` of `Beta`,

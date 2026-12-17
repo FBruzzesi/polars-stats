@@ -8,7 +8,7 @@ from scipy.stats import invgamma as scipy_invgamma
 
 from polars_stats import InverseGamma
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `shape` spans the moment regimes (no mean up to `1`, no variance up to `2`) and both sides of the incomplete gamma's
 # Stirling prefactor at `shape = 10`.
@@ -42,6 +42,7 @@ _CASES: list[Case[InverseGamma]] = [
     Case("std", "scalar", lambda g, _: g.std(), "std"),
     Case("median", "scalar", lambda g, _: g.median(), "median"),
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 # At `shape = 1e3` scipy's `pdf` is `1.2e-11` absolute off an mpmath oracle at the mode, and at `1e6` its `pdf`,

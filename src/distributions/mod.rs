@@ -44,7 +44,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::f64::consts::SQRT_2;
 
-use polars::prelude::arity::{ternary_elementwise, try_binary_elementwise, unary_elementwise};
+use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
 use polars_arrow::array::{Array as _, PrimitiveArray};
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
@@ -278,8 +278,8 @@ pub(crate) fn validated_param(inputs: &[Series], domain: &ParamDomain) -> Polars
 }
 
 /// Two parameters and no evaluation point: `body(a, b)` per row, null where either is null, after
-/// `check_params`'s pass over both columns. Backs the two-parameter validators and the moments with
-/// no closed form (`entropy`). The output is named after the first input.
+/// `check_params`'s pass over both columns. Backs the two-parameter moments with no closed form
+/// (`entropy`). The output is named after the first input.
 pub(crate) fn param_keyed<A, B, CoerceA, CoerceB, Check, Body>(
     inputs: &[Series],
     coerce_a: CoerceA,
@@ -332,6 +332,25 @@ pub(crate) fn single_param_moment(
     Ok(out.into_series())
 }
 
+/// `column` nulled wherever `other` is, over `column`'s own value buffers. Both must have one length.
+fn with_nulls_of<T: PolarsNumericType>(
+    column: Float64Chunked,
+    other: &ChunkedArray<T>,
+) -> Float64Chunked {
+    if other.null_count() == 0 {
+        return column;
+    }
+    let (column, other) = align_chunks_binary(&column, other);
+    let chunks = column
+        .downcast_iter()
+        .zip(other.downcast_iter())
+        .map(|(chunk, other)| {
+            let validity = combine_validities_and(chunk.validity(), other.validity());
+            chunk.clone().with_validity(validity)
+        });
+    Float64Chunked::from_chunk_iter(column.name().clone(), chunks)
+}
+
 /// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
@@ -343,7 +362,13 @@ where
     CoerceA: Fn(&Series) -> PolarsResult<ChunkedArray<A>>,
     Check: Fn(&ChunkedArray<A>, &Float64Chunked) -> PolarsResult<()>,
 {
-    param_keyed(inputs, coerce_a, coerce_f64, check_params, |_, b| Ok(b))
+    let inputs = align_inputs(inputs)?;
+    let a = coerce_a(&inputs[0])?;
+    let b = coerce_f64(&inputs[1])?;
+    check_params(&a, &b)?;
+
+    let validated = with_nulls_of(b, &a);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// The constant-parameter value-keyed path: `body(state, value)` over the evaluation column, with
@@ -767,11 +792,8 @@ where
     let c = coerce_f64(&inputs[2])?;
     check_params(&a, &b, &c)?;
 
-    let out: Float64Chunked = ternary_elementwise(&a, &b, &c, |a, b, c| match (a, b, c) {
-        (Some(_), Some(_), Some(c)) => Some(c),
-        _ => None,
-    });
-    Ok(out.into_series())
+    let validated = with_nulls_of(with_nulls_of(c, &a), &b);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// `2^-53`, below which `t^2 / 2` is under half an ulp of `t` and `exp(t) - 1` is `t` itself. The

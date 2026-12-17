@@ -4,7 +4,7 @@ import pytest
 from scipy.stats import gumbel_r as scipy_gumbel
 
 from polars_stats import Gumbel
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (1.5, 2.0), (-3.0, 0.5), (100.0, 1e-3)]
@@ -28,6 +28,7 @@ _CASES: list[Case[Gumbel]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

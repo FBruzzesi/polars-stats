@@ -8,7 +8,7 @@ import pytest
 from scipy.stats import uniform as scipy_uniform
 
 from polars_stats import Uniform
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [(0.0, 1.0), (-2.0, 3.0), (2.0, 5.0), (-5.0, -1.0), (0.0, 1e-3)]
@@ -31,6 +31,7 @@ _CASES: list[Case[Uniform]] = [
     Case("std", "scalar", lambda u, _: u.std(), "std"),
     Case("median", "scalar", lambda u, _: u.median(), "median"),
     Case("entropy", "scalar", lambda u, _: u.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 
@@ -55,6 +56,12 @@ def test_method_matches_scipy(case: Case[Uniform], mn: float, mx: float) -> None
         value_grid=_value_grid(mn, mx),
         quantiles=_QUANTILES,
     )
+
+
+def test_support_ends_at_max_where_scipy_rounds_loc_plus_scale() -> None:
+    """`support()` returns `max` itself; scipy forms `loc + scale` from `scale = max - min`, one ulp below here."""
+    assert pl.select(*Uniform(min=6.2, max=15.22).support()).row(0) == (6.2, 15.22)
+    assert scipy_uniform(loc=6.2, scale=15.22 - 6.2).support() == (6.2, 15.219999999999999)
 
 
 # Regressions from `make audit`: the near-certain side of the log methods, which `_QUANTILES` and

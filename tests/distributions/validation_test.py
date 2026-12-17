@@ -31,7 +31,7 @@ import polars as pl
 import pytest
 
 from polars_stats import Binomial, DiscreteUniform, Uniform
-from tests._polars_compat import assert_series_equal, collect_on
+from tests._polars_compat import ENGINES, assert_series_equal, collect_on
 from tests._registry import (
     ALL_SPECS,
     CONTRACT_FRAME,
@@ -104,13 +104,18 @@ def _frame(spec: DistSpec, overrides: _Overrides, x: float | None) -> pl.DataFra
     )
 
 
+def _support_calls(dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
+    """`(label, expression)` for each bound of `dist.support()`, labelled by its output name."""
+    return [(bound.meta.output_name(), bound) for bound in dist.support()]
+
+
 def _interval_calls(dist: _UnivariateDistribution, confidence: float | pl.Expr) -> list[tuple[str, pl.Expr]]:
     """`(label, expression)` for both bounds of `interval(confidence)`."""
     return list(zip(INTERVAL_BOUNDS, dist.interval(confidence), strict=True))
 
 
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:
-    """Every value-keyed method at every point, both interval bounds at `0.95`, then the moments and both samplers."""
+    """Every value-keyed method at every point, then `interval(0.95)`, the moments, `support` and both samplers."""
     dist = spec.build("name")
     probes = [
         _Probe(
@@ -128,12 +133,13 @@ def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, .
         _Probe(method, row, getattr(dist, method)(), not moment_is_undefined(spec.name, method))
         for method in implemented_moments(spec.name)
     ]
+    probes += [_Probe(label, row, expr) for label, expr in _support_calls(dist)]
     probes += [_Probe("sample", row, dist.sample(seed=0)), _Probe("samples", row, dist.samples(3, seed=0))]
     return probes
 
 
 def _every_call(spec: DistSpec, dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
-    """`(label, expression)` for every public method: the value-keyed ones, interval, the moments, both samplers.
+    """`(label, expression)` for every public method: value-keyed, `interval`, moments, `support`, both samplers.
 
     The label is what a failure names, so a refusal that only some methods make points at the method
     rather than at the distribution.
@@ -141,7 +147,7 @@ def _every_call(spec: DistSpec, dist: _UnivariateDistribution) -> list[tuple[str
     calls: list[tuple[str, pl.Expr]] = [(m, getattr(dist, m)(pl.col(point_column(m)))) for m in all_value_keyed(dist)]
     calls += _interval_calls(dist, 0.95)
     calls += [(m, getattr(dist, m)()) for m in implemented_moments(spec.name)]
-    return [*calls, ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
+    return [*calls, *_support_calls(dist), ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
 
 
 def _unreported(spec: DistSpec, overrides: _Overrides, case: InvalidCase) -> list[tuple[str, str | None]]:
@@ -317,8 +323,6 @@ _FILLER_ROW = slice(3, 4)
 """Where a null row copies its other columns from. Every method answers there, so the row is null only because
 of what it nulls."""
 
-_ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
-
 
 def _null_free_frame() -> pl.DataFrame:
     """`CONTRACT_FRAME`'s parameters cycled beside `_POINTS`, each column split into two chunks at its own row.
@@ -341,7 +345,7 @@ _VALUE_KEYED_CASES = [
 ]
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("aligned", [True, False], ids=["aligned-chunks", "staggered-chunks"])
 @pytest.mark.parametrize("layout", _LAYOUTS)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
@@ -398,7 +402,7 @@ _SCATTERED_NULLS: tuple[tuple[_NullInput, tuple[int, ...]], ...] = (("point", (2
 """After the first chunk, one chunk per input, null at these rows of that input and present elsewhere."""
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
 def test_scattered_null_inputs_in_later_chunks_leave_other_rows_unchanged(
     spec: DistSpec, method: Method, engine: Engine
@@ -441,8 +445,8 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
     """Every probe that computes, or raises without naming `column`, with `column` recast to `dtype`.
 
     A moment may refuse with polars' own `InvalidOperationError` instead: its closed-form arithmetic
-    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods and
-    samplers reach the plugin first.
+    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods, the
+    support bounds and samplers reach the plugin first.
     """
     fragment = f"'{column}' must be a numeric column"
     refusals = [
@@ -460,9 +464,9 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
 def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     """Every method the dtype gate stands in front of, all reading `column` as their evaluation point.
 
-    When `column` is a parameter the samplers join in, since they read parameters but no point. The
-    closed-form moments stay out of the *value* half: they are polars arithmetic on the parameter
-    itself, so their dtype behaviour is polars', not the gate's.
+    When `column` is a parameter the support bounds and the samplers join in, since they read parameters
+    but no point. The closed-form moments stay out: they are polars arithmetic on the parameter itself,
+    so their dtype behaviour is polars', not the gate's.
     """
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
@@ -470,6 +474,7 @@ def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     in_unit_interval = _frame(spec, {}, 0.5)  # `interval` raises on a support point outside `[0, 1]`
     probes += [_Probe(label, in_unit_interval, expr) for label, expr in _interval_calls(dist, pl.col("x"))]
     if column != "x":
+        probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
         probes += [_Probe("sample", frame, dist.sample(seed=0)), _Probe("samples", frame, dist.samples(3, seed=0))]
     return probes
 

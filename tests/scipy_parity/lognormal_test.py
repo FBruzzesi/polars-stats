@@ -11,7 +11,7 @@ from scipy import special as scipy_special
 from scipy.stats import lognorm as scipy_lognorm
 
 from polars_stats import LogNormal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep.
 # Owned by this test category and independent of the shared behavioural contracts under
@@ -50,6 +50,7 @@ _CASES: list[Case[LogNormal]] = [
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("median", "scalar", lambda d, _: d.median(), "median"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

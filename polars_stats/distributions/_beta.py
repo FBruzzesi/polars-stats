@@ -42,6 +42,9 @@ class Beta(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._a, self._b)
 
+    def _support(self) -> tuple[float, float]:
+        return (0.0, 1.0)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("params", self._b)
