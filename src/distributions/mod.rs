@@ -984,17 +984,16 @@ impl Tails {
     }
 }
 
-/// Relative slack on the discrete inverses' step comparison, as `binomial.rs`'s `PPF_CDF_TOL`. The tails are
-/// compared as logs, where it is an absolute slack, so `cdf(k)` or `sf(k)` itself inverts to `k` whichever way its
-/// last ulp rounded. Once the tail compared is `1 - q` below about `5e-5`, the rounding of `q` exceeds the slack and
-/// the answer can be `k + 1`.
+/// Relative slack on the discrete inverses' step comparison. The tails are compared as logs, where it is an absolute
+/// slack, so `cdf(k)` or `sf(k)` itself inverts to `k` whichever way its last ulp rounded. Once the tail compared is
+/// `1 - q` below about `5e-5`, the rounding of `q` exceeds the slack and the answer can be `k + 1`.
 const STEP_TOLERANCE: f64 = 1e-12;
 
 /// The smallest support point `k` with `P(X <= k) >= level` when `tail` is `cdf`, or with `P(X > k) <= level`
-/// otherwise, for `level` in `[0, 1]` and `tails_at(k)` the two tails at `k` (`None` at `+inf`, which holds the
-/// whole mass below it). Past `level = 1/2` it compares the other tail at `ln(1 - level)`, exact by Sterbenz, so the
-/// comparison is always on the smaller tail. A target of `ln 0` is the support edge: `ppf(0)` and `isf(1)` are `0`,
-/// `ppf(1)` and `isf(0)` are `+inf`. `seed_at(z)`, `z` the normal quantile of the cdf level, starts the search; a
+/// otherwise, for `level` in `[0, 1]` and `tails_at(k)` the two tails at `k` (`None` where the whole mass is at or
+/// below `k`, `+inf` included). Past `level = 1/2` it compares the other tail at `ln(1 - level)`, exact by Sterbenz,
+/// so the comparison is always on the smaller tail. A target of `ln 0` is the support edge: `ppf(0)` and `isf(1)` are
+/// `0`, `ppf(1)` and `isf(0)` are `+inf`. `seed_at(z)`, `z` the normal quantile of the cdf level, starts the search; a
 /// `NaN` seed starts it at `0`. A tail that evaluates to `NaN` makes the answer `NaN`.
 fn discrete_quantile(
     tails_at: impl Fn(f64) -> Option<Tails>,
@@ -1091,7 +1090,7 @@ trait DiscreteTails {
     /// The tail that is `P(X <= k)`; its complement is `P(X > k)`.
     const CDF: Tail;
 
-    /// Both tails at a point `k >= 0`, or `None` at `k = +inf`, which has the whole mass below it.
+    /// Both tails at a point `k >= 0`, or `None` where the whole mass is at or below `k`, `+inf` included.
     fn tails_at(&self, k: f64) -> Option<Tails>;
 
     /// `ln P(X = k)` at a support point.

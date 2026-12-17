@@ -721,8 +721,7 @@ def test_negative_binomial_log_tails_are_the_beta_tails_at_p(r: float, p: float,
 def test_negative_binomial_cdf_is_the_binomial_tail_at_integer_r(r: int, p: float) -> None:
     """`P(NB <= k) = P(Binomial(r + k, p) >= r)`: the `r`-th success comes within `r + k` trials.
 
-    Bit for bit on the log scale, where both read `I_p(r, k + 1)`; `1e-12` on the linear scale, where `Binomial.sf`
-    is statrs' own incomplete beta.
+    Bit for bit on both scales, where both read `I_p(r, k + 1)`.
     """
     frame = pl.DataFrame({"n": [r + int(k) for k in _NB_POINTS]})
     binomial = Binomial(n=pl.col("n"), p=p)
@@ -730,7 +729,7 @@ def test_negative_binomial_cdf_is_the_binomial_tail_at_integer_r(r: int, p: floa
     log_cdf = _negative_binomial_at_points(float(r), p, "log_cdf")
     assert_series_equal(log_cdf, via_binomial["ls"], rel_tol=0.0, abs_tol=0.0, check_names=False)
     cdf = _negative_binomial_at_points(float(r), p, "cdf")
-    assert_series_equal(cdf, via_binomial["sf"], rel_tol=1e-12, abs_tol=1e-300, check_names=False)
+    assert_series_equal(cdf, via_binomial["sf"], rel_tol=0.0, abs_tol=0.0, check_names=False)
 
 
 @pytest.mark.parametrize("p", [1e-6, 0.3, 0.9, 1.0])
