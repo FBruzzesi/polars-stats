@@ -116,29 +116,36 @@ pub(super) fn stirling_remainder(z: f64) -> f64 {
     polynomial(&STIRLING_REMAINDER_SERIES, (z * z).recip()) / z
 }
 
-/// `ln(1 + s) - s`, scipy's `log1pmx`. Below `|s| = 1/2` it is
-/// `-s^2 / (2 + s) + 2 (w^3 / 3 + w^5 / 5 + ...)` with `w = s / (2 + s)`, the `atanh` series of
-/// `ln(1 + s)` with the linear term cancelled exactly: the literal difference keeps only `~ulp / s`
-/// relative.
+/// `1/3, 1/5, ..., 1/33`, the `atanh` series of [`ln_1p_mx`] past its linear term.
+const ATANH_SERIES: [f64; 16] = [
+    1.0 / 3.0,
+    1.0 / 5.0,
+    1.0 / 7.0,
+    1.0 / 9.0,
+    1.0 / 11.0,
+    1.0 / 13.0,
+    1.0 / 15.0,
+    1.0 / 17.0,
+    1.0 / 19.0,
+    1.0 / 21.0,
+    1.0 / 23.0,
+    1.0 / 25.0,
+    1.0 / 27.0,
+    1.0 / 29.0,
+    1.0 / 31.0,
+    1.0 / 33.0,
+];
+
+/// `ln(1 + s) - s`, scipy's `log1pmx`. Below `|s| = 1/2` it is `-s w + 2 (w^3 / 3 + w^5 / 5 + ...)` with
+/// `w = s / (2 + s)`, the `atanh` series of `ln(1 + s)` with the linear term cancelled exactly: the literal
+/// difference keeps only `~ulp / s` relative. There `w^2 < 1/9`, so the terms left out are below `1e-16` of the sum.
 pub(super) fn ln_1p_mx(s: f64) -> f64 {
     if s.abs() >= 0.5 {
         return s.ln_1p() - s;
     }
-    let lead = -s * s / (2.0 + s);
     let w = s / (2.0 + s);
     let w_squared = w * w;
-    let mut power = w * w_squared;
-    let mut odd = 3.0;
-    let mut sum = 0.0;
-    loop {
-        let term = power / odd;
-        sum += term;
-        if term.abs() <= CONVERGENCE_EPS * lead.abs() {
-            return lead + 2.0 * sum;
-        }
-        power *= w_squared;
-        odd += 2.0;
-    }
+    2.0 * w * w_squared * polynomial(&ATANH_SERIES, w_squared) - s * w
 }
 
 /// Relative convergence target of the incomplete gamma and incomplete beta series and continued fractions.
