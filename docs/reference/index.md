@@ -61,14 +61,14 @@ which returns a `pl.Series`, and `interval` and `support`, which return a tuple 
 | `sf(x)` | yes | yes | survival, `P(X > x)`, accurate in the upper tail |
 | `ppf(q)` | yes | yes | inverse cdf, `q` in `[0, 1]` |
 | `isf(q)` | yes | yes | inverse survival, the `x` with `sf(x) = q` |
-| `interval(confidence, as_struct=False)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass, or at least that much for a discrete distribution |
+| `interval(confidence, *, as_struct=False)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass, or at least that much for a discrete distribution |
 | `log_cdf(x)` | yes | yes | log cdf |
 | `log_sf(x)` | yes | yes | log survival |
 | `mean()` | yes | yes | `E[X]` |
 | `variance()` / `std()` | yes | yes | variance and its square root |
 | `median()` | yes | yes | `ppf(0.5)`, or a closed form when available |
 | `entropy()` | yes | yes | differential / Shannon entropy, in nats |
-| `support(as_struct=False)` | yes | yes | the support's bounds as two `Float64` expressions, `inf` on an unbounded side |
+| `support(*, as_struct=False)` | yes | yes | the support's bounds as two `Float64` expressions, `inf` on an unbounded side |
 | `sample(seed=None)` | yes | yes | one variate per row |
 | `samples(size, seed=None)` | yes | yes | a width-`size` `Array` per row |
 | `sample_series(size, seed=None)` | yes | yes | `size` variates as a `pl.Series`, constant parameters only |

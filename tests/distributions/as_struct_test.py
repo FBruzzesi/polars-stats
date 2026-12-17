@@ -80,22 +80,24 @@ def test_a_null_parameter_nulls_the_struct(method: Method, engine: Engine) -> No
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("field", ["lower", "upper"])
+@pytest.mark.parametrize("field", [None, "lower", "upper"])
 @pytest.mark.parametrize("method", METHODS)
-def test_an_invalid_parameter_raises_through_either_field(method: Method, field: str, engine: Engine) -> None:
+def test_an_invalid_parameter_raises_through_the_struct_and_either_field(
+    method: Method, field: str | None, engine: Engine
+) -> None:
     """The invalid `sigma` shares its row with a null `mu`, so a null mask that skipped the row would hide it."""
     frame = pl.DataFrame({"mu": [0.0, None], "sigma": [1.0, -1.0], "c": [0.95, 0.95]})
-    bound = _struct(Normal(mu="mu", sigma="sigma"), method).struct.field(field)
+    struct = _struct(Normal(mu="mu", sigma="sigma"), method)
 
     with pytest.raises(pl.exceptions.ComputeError, match="sigma must be"):
-        collect_on(frame.lazy().select(bound), engine)
+        collect_on(frame.lazy().select(struct if field is None else struct.struct.field(field)), engine)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("field", ["lower", "upper"])
-def test_an_invalid_confidence_raises_through_either_field(field: str, engine: Engine) -> None:
+@pytest.mark.parametrize("field", [None, "lower", "upper"])
+def test_an_invalid_confidence_raises_through_the_struct_and_either_field(field: str | None, engine: Engine) -> None:
     frame = pl.DataFrame({"mu": [0.0, None], "c": [0.95, 95.0]})
-    bound = Normal(mu="mu").interval("c", as_struct=True).struct.field(field)
+    struct = Normal(mu="mu").interval("c", as_struct=True)
 
     with pytest.raises(pl.exceptions.ComputeError, match=r"confidence must be in \[0, 1\], got"):
-        collect_on(frame.lazy().select(bound), engine)
+        collect_on(frame.lazy().select(struct if field is None else struct.struct.field(field)), engine)
