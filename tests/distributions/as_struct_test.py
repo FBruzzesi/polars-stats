@@ -5,7 +5,7 @@ The pair is the oracle, so its own values stay pinned by `interval_test.py`, `su
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Literal, TypeAlias, get_args
 
 import polars as pl
 import pytest
@@ -20,23 +20,23 @@ if TYPE_CHECKING:
     from tests._polars_compat import Engine
     from tests._registry import DistSpec, Regime
 
-Method = Literal["interval", "support"]
-METHODS: tuple[Method, ...] = get_args(Method)
+BoundsMethod: TypeAlias = Literal["interval", "support"]
+BOUNDS_METHODS: tuple[BoundsMethod, ...] = get_args(BoundsMethod)
 
 
 def _pair(
-    dist: _UnivariateDistribution, method: Method, confidence: float | IntoExprColumn = "c"
+    dist: _UnivariateDistribution, method: BoundsMethod, confidence: float | IntoExprColumn = "c"
 ) -> tuple[pl.Expr, pl.Expr]:
     return dist.interval(confidence) if method == "interval" else dist.support()
 
 
-def _struct(dist: _UnivariateDistribution, method: Method, confidence: float | IntoExprColumn = "c") -> pl.Expr:
+def _struct(dist: _UnivariateDistribution, method: BoundsMethod, confidence: float | IntoExprColumn = "c") -> pl.Expr:
     return dist.interval(confidence, as_struct=True) if method == "interval" else dist.support(as_struct=True)
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", BOUNDS_METHODS)
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-def test_the_struct_holds_the_bounds_of_the_pair(spec: DistSpec, regime: Regime, method: Method) -> None:
+def test_the_struct_holds_the_bounds_of_the_pair(spec: DistSpec, regime: Regime, method: BoundsMethod) -> None:
     """Constant parameters broadcast to the frame, and a null `confidence` nulls the struct rather than its fields."""
     frame = pl.DataFrame({"c": [0.0, 0.5, 0.95, 1.0, None]})
     dist = spec.build(regime)
@@ -51,8 +51,8 @@ def test_the_struct_holds_the_bounds_of_the_pair(spec: DistSpec, regime: Regime,
     not PARTITIONED_BROADCAST_AVAILABLE,
     reason="polars < 1.34 mishandles a length-1 input inside over / group_by().agg()",
 )
-@pytest.mark.parametrize("method", METHODS)
-def test_a_constant_struct_broadcasts_per_partition(spec: DistSpec, method: Method) -> None:
+@pytest.mark.parametrize("method", BOUNDS_METHODS)
+def test_a_constant_struct_broadcasts_per_partition(spec: DistSpec, method: BoundsMethod) -> None:
     frame = pl.DataFrame({"g": [1, 1, 2]})
     dist = spec.build("scalar")
     got = frame.select(_struct(dist, method, 0.95).over("g"))
@@ -60,8 +60,8 @@ def test_a_constant_struct_broadcasts_per_partition(spec: DistSpec, method: Meth
     assert got.unnest(method).rows() == frame.with_columns(*_pair(dist, method, 0.95)).drop("g").rows()
 
 
-@pytest.mark.parametrize("method", METHODS)
-def test_nulls_stay_on_their_rows_across_chunks(spec: DistSpec, method: Method) -> None:
+@pytest.mark.parametrize("method", BOUNDS_METHODS)
+def test_nulls_stay_on_their_rows_across_chunks(spec: DistSpec, method: BoundsMethod) -> None:
     """Older supported polars put the nulls of a `when(...).then(struct)` on the wrong rows of a chunked frame."""
     valid = pl.DataFrame([pl.Series(param.column, [value], dtype=param.dtype) for param, value in spec.pairs()])
     null = valid.clear(1)
@@ -83,8 +83,8 @@ def test_two_confidence_levels_fit_in_one_call() -> None:
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("method", METHODS)
-def test_a_null_parameter_nulls_the_struct(method: Method, engine: Engine) -> None:
+@pytest.mark.parametrize("method", BOUNDS_METHODS)
+def test_a_null_parameter_nulls_the_struct(method: BoundsMethod, engine: Engine) -> None:
     frame = pl.DataFrame({"mu": [0.0, None, 0.0], "sigma": [1.0, 1.0, None], "c": [0.95, 0.95, 0.95]})
     got = collect_on(frame.lazy().select(_struct(Normal(mu="mu", sigma="sigma"), method)), engine)
 
@@ -94,23 +94,23 @@ def test_a_null_parameter_nulls_the_struct(method: Method, engine: Engine) -> No
 
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("field", [None, "lower", "upper"])
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", BOUNDS_METHODS)
 def test_an_invalid_parameter_raises_through_the_struct_and_either_field(
-    method: Method, field: str | None, engine: Engine
+    method: BoundsMethod, field: str | None, engine: Engine
 ) -> None:
     """The invalid `sigma` shares its row with a null `mu`, so a null mask that skipped the row would hide it."""
     frame = pl.DataFrame({"mu": [0.0, None], "sigma": [1.0, -1.0], "c": [0.95, 0.95]})
-    struct = _struct(Normal(mu="mu", sigma="sigma"), method)
+    bounds = _struct(Normal(mu="mu", sigma="sigma"), method)
 
     with pytest.raises(pl.exceptions.ComputeError, match="sigma must be"):
-        collect_on(frame.lazy().select(struct if field is None else struct.struct.field(field)), engine)
+        collect_on(frame.lazy().select(bounds if field is None else bounds.struct.field(field)), engine)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("field", [None, "lower", "upper"])
 def test_an_invalid_confidence_raises_through_the_struct_and_either_field(field: str | None, engine: Engine) -> None:
     frame = pl.DataFrame({"mu": [0.0, None], "c": [0.95, 95.0]})
-    struct = Normal(mu="mu").interval("c", as_struct=True)
+    bounds = Normal(mu="mu").interval("c", as_struct=True)
 
     with pytest.raises(pl.exceptions.ComputeError, match=r"confidence must be in \[0, 1\], got"):
-        collect_on(frame.lazy().select(struct if field is None else struct.struct.field(field)), engine)
+        collect_on(frame.lazy().select(bounds if field is None else bounds.struct.field(field)), engine)

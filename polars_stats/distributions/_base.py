@@ -267,13 +267,15 @@ def log_abs_expm1(t: pl.Expr) -> pl.Expr:
     return math.log(2.0) + half + half.sinh().abs().log()
 
 
-def _bounds(name: str, lower: pl.Expr, upper: pl.Expr, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
-    """The pair as `<name>_lower` and `<name>_upper`, or as one struct `name`, null where the bounds are null."""
+def _pair_or_struct(
+    method: Literal["interval", "support"], lower: pl.Expr, upper: pl.Expr, *, as_struct: bool
+) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+    """The pair `<method>_lower`, `<method>_upper`, or one struct `method`, null where the bounds are null."""
     if as_struct:
         return register_plugin_function(
             plugin_path=_LIB, function_name="bounds_struct", args=(lower, upper), is_elementwise=True
-        ).alias(name)
-    return lower.alias(f"{name}_lower"), upper.alias(f"{name}_upper")
+        ).alias(method)
+    return lower.alias(f"{method}_lower"), upper.alias(f"{method}_upper")
 
 
 class _UnivariateDistribution(ABC):
@@ -615,7 +617,7 @@ class _UnivariateDistribution(ABC):
                 args=(coerce_float(confidence, name="confidence"),),
                 is_elementwise=True,
             )
-        return _bounds("interval", self._ppf(tail), self._isf(tail), as_struct=as_struct)
+        return _pair_or_struct("interval", self._ppf(tail), self._isf(tail), as_struct=as_struct)
 
     @abstractmethod
     def mean(self) -> pl.Expr:
@@ -679,7 +681,7 @@ class _UnivariateDistribution(ABC):
             └─────┴─────┴──────┘
         """
         lower, upper = self._support()
-        return _bounds(
+        return _pair_or_struct(
             "support",
             self._moment(lower).cast(pl.Float64),
             self._moment(upper).cast(pl.Float64),
