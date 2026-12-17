@@ -571,7 +571,7 @@ class _UnivariateDistribution(ABC):
         `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
 
         A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
-        evaluation for a column. A null nulls both bounds on its row, and the struct itself.
+        evaluation for a column. A null nulls both bounds on its row, or the whole struct.
 
         Examples:
             The same reading, judged at two levels:
@@ -592,7 +592,7 @@ class _UnivariateDistribution(ABC):
             │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
             └─────────┴────────────┴────────────────┴────────────────┴────────┘
 
-            Two levels side by side, one struct column each:
+            Two levels side by side:
 
             >>> norm = ps.Normal(mu=10.0, sigma=2.0)
             >>> pl.select(ci50=norm.interval(0.5, as_struct=True), ci95=norm.interval(0.95, as_struct=True))
@@ -654,7 +654,7 @@ class _UnivariateDistribution(ABC):
         With `as_struct=True`, one struct expression named `support`, with fields `lower` and `upper`.
 
         An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
-        raises; a null parameter nulls both bounds on its row, and the struct itself. Constant parameters give length-1
+        raises; a null parameter nulls both bounds on its row, or the whole struct. Constant parameters give length-1
         expressions.
 
         Whether an endpoint belongs to the support is left to `is_between(..., closed=...)`: `Gamma`'s density at `0`

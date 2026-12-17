@@ -1,6 +1,6 @@
-"""`as_struct=True` on `interval` and `support`: one struct holding the pair's bounds, null where the pair is null.
+"""`as_struct=True` on `interval` and `support`, against the pair as oracle.
 
-The pair is the oracle, so its own values stay pinned by `interval_test.py`, `support_test.py` and the parity suite.
+`interval_test.py`, `support_test.py` and the parity suite pin the pair's own values.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _struct(dist: _UnivariateDistribution, method: BoundsMethod, confidence: flo
 @pytest.mark.parametrize("method", BOUNDS_METHODS)
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_the_struct_holds_the_bounds_of_the_pair(spec: DistSpec, regime: Regime, method: BoundsMethod) -> None:
-    """Constant parameters broadcast to the frame, and a null `confidence` nulls the struct rather than its fields."""
+    """A null `confidence` nulls the struct, not its fields."""
     frame = pl.DataFrame({"c": [0.0, 0.5, 0.95, 1.0, None]})
     dist = spec.build(regime)
     got = frame.with_columns(_struct(dist, method))
@@ -98,7 +98,7 @@ def test_a_null_parameter_nulls_the_struct(method: BoundsMethod, engine: Engine)
 def test_an_invalid_parameter_raises_through_the_struct_and_either_field(
     method: BoundsMethod, field: str | None, engine: Engine
 ) -> None:
-    """The invalid `sigma` shares its row with a null `mu`, so a null mask that skipped the row would hide it."""
+    """The invalid `sigma` shares its row with a null `mu`, so a mask that skips the row would hide it."""
     frame = pl.DataFrame({"mu": [0.0, None], "sigma": [1.0, -1.0], "c": [0.95, 0.95]})
     bounds = _struct(Normal(mu="mu", sigma="sigma"), method)
 

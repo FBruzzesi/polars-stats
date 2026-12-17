@@ -177,7 +177,7 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 | `confidence` outside `[0, 1]` or `NaN` in `interval` | Python call for a number, Rust evaluation for a column | `ValueError` for a number; `ComputeError` for a column, fails the whole evaluation, whatever else is on the row. `1` maps to `(ppf(0), isf(0))`, the bounds of `support()`, though a point mass can give its one point (`Geometric(1.0)` gives `(1, 1)`); `0` maps to `(ppf(0.5), isf(0.5))` |
 | `rows * size` in `samples` too large to address or allocate | Rust evaluation | `ComputeError`, fails the whole evaluation (see [Sampling](#sampling)) |
 | `null` parameter on a row | per row | `null` on that row, on every method and at every evaluation point, `NaN` and off-support included (see below); a null struct, not a struct of nulls, with `as_struct=True` |
-| `null` value, quantile or `confidence` argument on a row | per row | `null` on that row, as above |
+| `null` value, quantile or `confidence` argument on a row | per row | `null` on that row, or a null struct with `as_struct=True` |
 | A moment the distribution does not have (`Cauchy.mean()`, `variance()`, `std()`; `StudentsT`'s at `dof <= 1`) | per row | `null` on every valid row; an invalid parameter on the row still raises |
 | A moment whose integral diverges (`Pareto.mean()` and `InverseGamma.mean()` at `shape <= 1`, `variance()` / `std()` at `shape <= 2`; `StudentsT.variance()` / `std()` at `1 < dof <= 2`) | per row | `+inf`, as scipy returns; a `null` is reserved for a moment with no value at all |
 | `NaN` value or quantile argument on a row | per row | `NaN` on that row, `ppf` / `isf` included (matches scipy) |
