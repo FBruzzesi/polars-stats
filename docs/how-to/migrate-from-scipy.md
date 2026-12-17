@@ -22,11 +22,11 @@ The `scipy` snippets on this page are shown for comparison and are not executed 
 | `cdf` / `logcdf` | `cdf` / `log_cdf` | underscore |
 | `sf` / `logsf` | `sf` / `log_sf` | underscore |
 | `ppf` / `isf` | `ppf` / `isf` | same |
-| `interval(confidence)` | `interval(confidence)` | two `Float64` expressions, `interval_lower` and `interval_upper`; unpack with `*` |
+| `interval(confidence)` | `interval(confidence)` | two `Float64` expressions, `interval_lower` and `interval_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `mean()` / `median()` / `std()` | `mean()` / `median()` / `std()` | same |
 | `var()` | `variance()` | renamed |
 | `entropy()` | `entropy()` | same, in nats |
-| `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*` |
+| `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
 | `fit`, `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
 

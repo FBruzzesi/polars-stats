@@ -66,6 +66,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `support_test.py` | outside the support the answers are saturated constants, and a finite endpoint of a continuous support is already saturated; `support()` returns the recorded bounds, null only on a null-parameter row |
 | `inverse_test.py` | `ppf(0)` / `ppf(1)` are the support bounds, and a discrete inverse is integer-valued |
 | `interval_test.py` | `interval(confidence)` covers at least `confidence`, raises outside `[0, 1]`, and reaches the support at `1` and the median at `0` |
+| `as_struct_test.py` | `interval` and `support` with `as_struct=True` hold the bounds of the pair, null as a whole where the pair is null, and raise through either field |
 | `moments_test.py` | `std` is the square root of `variance`, the mean is inside the support, the variance is non-negative, or both are null where `UNDEFINED_MOMENTS` records them; a divergent `Pareto` or `InverseGamma` moment is `+inf` on both routings, and a `StudentsT` one null, `+inf` or finite by `dof` |
 | `construct_test.py` | the constructor refuses a wrong scalar *type* and defers every *value* to evaluation |
 | `naming_test.py` | output names follow polars' first-input rule; a `str` argument means `pl.col(name)` |
