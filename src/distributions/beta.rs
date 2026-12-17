@@ -130,6 +130,9 @@ enum LnPrefactor {
 pub(super) struct IncompleteBeta {
     a: f64,
     b: f64,
+    sum: f64,
+    /// `a + b` less its rounded [`Self::sum`], exactly.
+    sum_error: f64,
     prefactor: LnPrefactor,
     /// `-ln(s B(a, b))` for the smaller shape `s`, relatively exact, where `s <= 1` and its series reads it.
     small_series: Option<f64>,
@@ -170,12 +173,13 @@ pub(super) fn ln_complements(x: f64, y: f64) -> (f64, f64) {
 impl IncompleteBeta {
     pub(super) fn new(a: f64, b: f64) -> Self {
         let (small, large) = if a <= b { (a, b) } else { (b, a) };
+        let sum = a + b;
         let small_offset = (small < STIRLING_FROM).then(|| series_offset(small, large));
         let prefactor = match small_offset {
             Some(offset) => LnPrefactor::LnBeta(-offset - small.ln()),
             None => {
                 let remainders =
-                    stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(a + b);
+                    stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(sum);
                 LnPrefactor::Stirling {
                     at_mean: 0.5 * (small.ln() - (small / large).ln_1p() - LN_2PI) - remainders,
                     ln_x0: -(b / a).ln_1p(),
@@ -186,6 +190,8 @@ impl IncompleteBeta {
         Self {
             a,
             b,
+            sum,
+            sum_error: small - (sum - large),
             prefactor,
             small_series: small_offset.filter(|_| small <= 1.0),
             large_series: OnceCell::new(),
@@ -225,13 +231,13 @@ impl IncompleteBeta {
     }
 
     /// `lambda = a - (a + b) x = (a + b) y - b`, by `fma` off the smaller of `x` and `y`, which the caller holds
-    /// exactly.
+    /// exactly. The rounding of `a + b` is added back: the mean is `sqrt(a + b)` standard deviations from `0`, so it
+    /// would cost `1e-11` relative at shapes of `1e9`.
     fn excess(&self, x: f64, y: f64) -> f64 {
-        let (a, b) = (self.a, self.b);
         if x <= y {
-            (-(a + b)).mul_add(x, a)
+            (-self.sum).mul_add(x, self.a) - self.sum_error * x
         } else {
-            (a + b).mul_add(y, -b)
+            self.sum.mul_add(y, -self.b) + self.sum_error * y
         }
     }
 
@@ -286,7 +292,7 @@ impl IncompleteBeta {
         }
         let (ln_x, ln_y) = ln_complements(x, y);
         let ln_prefactor = self.ln_prefactor(x, y, ln_x, ln_y);
-        let series = if x < (a + 1.0) / (a + b + 2.0) {
+        let series = if x < (a + 1.0) / (self.sum + 2.0) {
             self.series_offset_on(Tail::Lower)
                 .map(|offset| (Tail::Lower, a, b, x, a * ln_x + offset))
         } else {

@@ -130,6 +130,37 @@ def test_beta_density_keeps_its_digits_at_large_shapes(shape: float, expected: f
     assert got == pytest.approx((expected, math.log(expected)), rel=1e-12, abs=0.0)
 
 
+@pytest.mark.parametrize(
+    ("a", "b", "x", "pdf", "tail", "expected"),
+    [
+        (
+            845314628.3085071,
+            710562481.8864381,
+            0.543254262036979,
+            12.552837982783564734,
+            "cdf",
+            3.7878579295501810941e-5,
+        ),
+        (349694397.63226366, 928005280.0885836, 0.2736261967181508, 0.051804775051560514, "cdf", 1.2087437126362346e-7),
+        (269666009.01005614, 438602697.7996283, 0.3806459806100604, 0.040836932734108588, "cdf", 1.4008477962557401e-7),
+        (996761409.1740303, 160154022.8510352, 0.8616261375245481, 0.0031140346305939624, "sf", 5.3722556539132084e-9),
+    ],
+)
+def test_beta_keeps_the_rounding_of_its_shape_sum(
+    a: float, b: float, x: float, pdf: float, tail: str, expected: float
+) -> None:
+    """`a + b` is not a float here, and its rounding alone moves these by `1e-11`. Values are 60-digit mpmath."""
+    dist = Beta(a=a, b=b)
+    got = pl.DataFrame({"x": [x]}).select(
+        pdf=dist.pdf(pl.col("x")),
+        tail=getattr(dist, tail)(pl.col("x")),
+        log_tail=getattr(dist, f"log_{tail}")(pl.col("x")),
+    )
+    assert got["pdf"].item() == pytest.approx(pdf, rel=1e-12, abs=0.0)
+    assert got["tail"].item() == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert got["log_tail"].item() == pytest.approx(math.log(expected), rel=1e-13, abs=0.0)
+
+
 def test_binomial_pmf_does_not_round_a_near_one_p_to_the_degenerate_case() -> None:
     """`p = 1 - 1e-10` at `n = 10**6`: `pmf(n)` is below `1`, not the `p == 1` point mass."""
     n, p = 10**6, 1 - 1e-10
