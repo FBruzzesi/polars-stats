@@ -148,6 +148,16 @@ pub(super) fn ln_1p_mx(s: f64) -> f64 {
     2.0 * w * w_squared * polynomial(&ATANH_SERIES, w_squared) - s * w
 }
 
+/// `scale (ln(1 + s) - s)`: [`ln_1p_mx`] below `|s| = 1/2`, and past it from `ln(1 + s)` read some other way, where
+/// forming `1 + s` from `s` would round.
+pub(super) fn scaled_ln_1p_mx(scale: f64, s: f64, ln_1p: impl FnOnce() -> f64) -> f64 {
+    if s.abs() < 0.5 {
+        scale * ln_1p_mx(s)
+    } else {
+        scale * (ln_1p() - s)
+    }
+}
+
 /// Relative convergence target of the incomplete gamma and incomplete beta series and continued fractions.
 pub(super) const CONVERGENCE_EPS: f64 = f64::EPSILON / 2.0;
 

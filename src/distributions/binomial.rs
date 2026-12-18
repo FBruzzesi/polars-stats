@@ -10,7 +10,7 @@ use statrs::distribution::Binomial as StatrsBinomial;
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::beta::{ln_complements, IncompleteBeta};
-use crate::distributions::gamma::{ln_1p_mx, stirling_remainder, LN_2PI, STIRLING_FROM};
+use crate::distributions::gamma::{scaled_ln_1p_mx, stirling_remainder, LN_2PI, STIRLING_FROM};
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
     discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, ln_quotient, param_keyed,
@@ -71,16 +71,6 @@ fn split_count(count: u64) -> (f64, f64) {
     ((count - low) as f64, low as f64)
 }
 
-/// `count ln(count / mean) + mean - count >= 0`, half the Poisson deviance (Loader's `bd0`), with
-/// `excess = mean - count` given apart because the difference of the rounded two cancels near the mean.
-fn half_deviance(count: f64, mean: f64, excess: f64) -> f64 {
-    let relative_excess = excess / count;
-    if relative_excess.abs() < 0.5 {
-        return -count * ln_1p_mx(relative_excess);
-    }
-    count * (relative_excess - ln_quotient(mean, count))
-}
-
 impl DiscreteTails for Binomial {
     /// `P(X <= k)`, the complement of `P(X > k) = I_p(k + 1, n - k)`.
     const CDF: Tail = Tail::Upper;
@@ -93,11 +83,12 @@ impl DiscreteTails for Binomial {
     }
 
     /// `ln(C(n, k) p^k q^(n - k))`. Inside the support, Stirling's formula for each factorial with its `n ln n`-sized
-    /// terms cancelled: `ln(n / (2 pi k (n - k))) / 2`, the three remainders, less the half deviances of `k` from `n p`
-    /// and of `n - k` from `n q`. At either end the one power left, with `0 ln 0 = 0` at `p = 0` and `p = 1`.
+    /// terms cancelled: `ln(n / (2 pi k (n - k))) / 2`, the three remainders, less half the Poisson deviances (Loader's
+    /// `bd0`) of `k` from `n p` and of `n - k` from `n q`, each `-count (ln(1 + s) - s)` for `s = (mean - count) /
+    /// count`. At either end the one power left, with `0 ln 0 = 0` at `p = 0` and `p = 1`.
     // TODO(FBruzzesi): Replace with statrs' `ln_pmf` once a release has the same saddle-point form,
-    // https://github.com/statrs-dev/statrs/pull/418, and it passes the precision tests. `half_deviance`,
-    // `split_count` and `stirling_remainder_of_count` then go too.
+    // https://github.com/statrs-dev/statrs/pull/418, and it passes the precision tests. `split_count` and
+    // `stirling_remainder_of_count` then go too.
     fn ln_mass(&self, k: f64) -> f64 {
         let k = k as u64;
         if k > self.n {
@@ -129,9 +120,12 @@ impl DiscreteTails for Binomial {
             -(n_high.mul_add(q, -failures_high) + n_low.mul_add(q, -failures_low))
         };
         let (k, failures) = (k as f64, failures as f64);
-        0.5 * ((n / (k * failures)).ln() - LN_2PI) + remainders
-            - half_deviance(k, n * p, excess)
-            - half_deviance(failures, n * q, -excess)
+        0.5 * ((n / (k * failures)).ln() - LN_2PI)
+            + remainders
+            + scaled_ln_1p_mx(k, excess / k, || ln_quotient(n * p, k))
+            + scaled_ln_1p_mx(failures, -excess / failures, || {
+                ln_quotient(n * q, failures)
+            })
     }
 
     /// Seeded at the continuity-corrected Cornish-Fisher estimate `mean + sd (z + skew (z^2 - 1) / 6) - 1/2`, whose

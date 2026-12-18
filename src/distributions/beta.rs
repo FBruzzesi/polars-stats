@@ -13,7 +13,8 @@ use statrs::distribution::{Beta, ContinuousCDF};
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::gamma::{
-    ln_1p_mx, stirling_remainder, CONVERGENCE_EPS, LN_2PI, STIRLING_FROM, STIRLING_REMAINDER_SERIES,
+    scaled_ln_1p_mx, stirling_remainder, CONVERGENCE_EPS, LN_2PI, STIRLING_FROM,
+    STIRLING_REMAINDER_SERIES,
 };
 use crate::distributions::{
     coerce_f64, expm1, param_keyed, validated_pair, value_keyed_derived_ternary,
@@ -152,16 +153,6 @@ fn series_offset(a: f64, b: f64) -> f64 {
     ln_gamma_increment(b, a) - ln_gamma_increment(1.0, a)
 }
 
-/// `shape (ln(1 + excess) - excess)`: [`ln_1p_mx`] near the mean, and from the logs it was read off where
-/// `1 + excess` is far from `1` and forming it from `excess` would round.
-fn excess_term(shape: f64, excess: f64, ln_ratio: f64) -> f64 {
-    if excess.abs() < 0.5 {
-        shape * ln_1p_mx(excess)
-    } else {
-        shape * (ln_ratio - excess)
-    }
-}
-
 /// `(ln x, ln y)` for `x + y = 1`, each read off the smaller of the two: the larger one has rounded.
 pub(super) fn ln_complements(x: f64, y: f64) -> (f64, f64) {
     (
@@ -254,8 +245,8 @@ impl IncompleteBeta {
                 ln_y0,
             } => {
                 let lambda = self.excess(x, y);
-                excess_term(a, -lambda / a, ln_x - ln_x0)
-                    + excess_term(b, lambda / b, ln_y - ln_y0)
+                scaled_ln_1p_mx(a, -lambda / a, || ln_x - ln_x0)
+                    + scaled_ln_1p_mx(b, lambda / b, || ln_y - ln_y0)
                     + at_mean
             },
         }
