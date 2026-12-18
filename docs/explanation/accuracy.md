@@ -264,8 +264,8 @@ inherited limits below.
   itself. `pmf` is Loader's saddle-point form, Stirling's formula with the `n ln n`-sized terms cancelled: it holds
   `3e-13` relative over random `n` to `1e12`, worst where `pmf` is near `1e-228`. `scipy`'s `binom.cdf` is `9.2e-9`
   relative off at `n = 1e9, p = 0.3`, and its `isf` is `ppf(1 - q)`: `binom(100, 0.5).isf(1e-17)` is `100` there and
-  `90` here. As for `Poisson`, past `n = 2 ** 53` the shapes round to neighbouring floats:
-  `Binomial(10**16, 0.5).median()` is one below `n / 2`.
+  `90` here. As for `Poisson`, past `n = 2 ** 53` the tails' shapes round to neighbouring floats; `pmf`
+  keeps `n` and `n - k` exact.
 * **`NegativeBinomial(r, p)` reads that incomplete beta at `x = p`**: `cdf` is `I_p(r, k + 1)` and `sf` its complement,
   both keyed on `p` itself, and `pmf` is its prefactor at shapes `(r, k)` over `k`. `scipy`'s `logpmf` is a `gammaln`
   difference, `7.3e-11` absolute off at `r = 300, p = 0.01`, so parity against it is looser than the oracle there. As

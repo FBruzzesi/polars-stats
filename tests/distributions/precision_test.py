@@ -222,6 +222,21 @@ def test_binomial_mass_matches_the_oracle(n: int, p: float, k: int, expected: fl
     assert got[1] == pytest.approx(math.log(expected), rel=1e-14, abs=0.0)
 
 
+@pytest.mark.parametrize(
+    ("n", "p", "k", "expected"),
+    [
+        (2**53 + 1, 0.3, 2702159656422297, -22.313493955746049075),
+        (2**56 + 7, 0.7, 50440316226549552, -24.833511906310187294),
+        (2**60 + 127, 0.5, 576460750303423488, -27.959101113970084284),
+    ],
+)
+def test_binomial_mass_keeps_counts_past_the_float_mantissa(n: int, p: float, k: int, expected: float) -> None:
+    """A few standard deviations off the mean, where `n` rounded to a float would move the log by `4e-7`. 60-digit
+    mpmath values."""
+    got = pl.DataFrame({"k": [float(k)]}).select(r=Binomial(n, p).log_pmf(pl.col("k")))["r"].item()
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
 def test_binomial_log_mass_at_a_subnormal_probability() -> None:
     """`n p / k` is subnormal there and has lost digits; the value is mpmath's."""
     got = pl.DataFrame({"k": [2]}).select(r=Binomial(3, 5e-324).log_pmf(pl.col("k")))["r"].item()

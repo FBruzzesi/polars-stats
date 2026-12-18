@@ -64,6 +64,13 @@ fn stirling_remainder_of_count(count: u64) -> f64 {
     }
 }
 
+/// `count` as two floats that sum to it exactly: its top 53 bits and the rest, `0` up to `2^53`.
+fn split_count(count: u64) -> (f64, f64) {
+    let low_bits = (u64::BITS - count.leading_zeros()).saturating_sub(f64::MANTISSA_DIGITS);
+    let low = count & ((1 << low_bits) - 1);
+    ((count - low) as f64, low as f64)
+}
+
 /// `count ln(count / mean) + mean - count >= 0`, half the Poisson deviance (Loader's `bd0`), with
 /// `excess = mean - count` given apart because the difference of the rounded two cancels near the mean.
 fn half_deviance(count: f64, mean: f64, excess: f64) -> f64 {
@@ -89,8 +96,8 @@ impl DiscreteTails for Binomial {
     /// terms cancelled: `ln(n / (2 pi k (n - k))) / 2`, the three remainders, less the half deviances of `k` from `n p`
     /// and of `n - k` from `n q`. At either end the one power left, with `0 ln 0 = 0` at `p = 0` and `p = 1`.
     // TODO(FBruzzesi): Replace with statrs' `ln_pmf` once a release has the same saddle-point form,
-    // https://github.com/statrs-dev/statrs/pull/418, and it passes the precision tests. `half_deviance`
-    // and `stirling_remainder_of_count` then go too.
+    // https://github.com/statrs-dev/statrs/pull/418, and it passes the precision tests. `half_deviance`,
+    // `split_count` and `stirling_remainder_of_count` then go too.
     fn ln_mass(&self, k: f64) -> f64 {
         let k = k as u64;
         if k > self.n {
@@ -112,13 +119,16 @@ impl DiscreteTails for Binomial {
             - stirling_remainder_of_count(k)
             - stirling_remainder_of_count(failures);
         let (n, p, q) = (self.n as f64, self.p, self.q);
-        let (k, failures) = (k as f64, failures as f64);
-        // `n p - k`, by `fma` off the smaller of `p` and `q`, which is exact.
+        // `n p - k`, by `fma` off the smaller of `p` and `q`, which is exact, and with `n` and `n - k` split where a
+        // float would round them: off the mean the deviances are steep in it.
+        let (n_high, n_low) = split_count(self.n);
         let excess = if p <= q {
-            n.mul_add(p, -k)
+            n_high.mul_add(p, -(k as f64)) + n_low * p
         } else {
-            -n.mul_add(q, -failures)
+            let (failures_high, failures_low) = split_count(failures);
+            -(n_high.mul_add(q, -failures_high) + n_low.mul_add(q, -failures_low))
         };
+        let (k, failures) = (k as f64, failures as f64);
         0.5 * ((n / (k * failures)).ln() - LN_2PI) + remainders
             - half_deviance(k, n * p, excess)
             - half_deviance(failures, n * q, -excess)
