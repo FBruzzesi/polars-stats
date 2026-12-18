@@ -1,15 +1,17 @@
 //! The regularized incomplete beta `I_x(a, b)` behind the density and both tails is evaluated here in log space, not
 //! through statrs' `beta_reg`: its continued fraction stops at 141 terms, which truncates silently from shapes of
 //! about `1e4`, its prefactor sums `ln_gamma` terms that cancel to `4.7e-9` absolute in the log at `a = b = 1e6`,
-//! and its linear result underflows where the log is still representable. `ppf`, `isf`, `entropy` and the samplers
-//! run statrs.
+//! and its linear result underflows where the log is still representable. `ppf` and `isf` solve on it, and `entropy`
+//! and the samplers run statrs.
 
 use std::cell::OnceCell;
+use std::f64::consts::SQRT_2;
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Beta, ContinuousCDF};
+use statrs::distribution::Beta;
+use statrs::function::erf::erfc_inv;
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::gamma::{
@@ -17,8 +19,8 @@ use crate::distributions::gamma::{
     STIRLING_REMAINDER_SERIES,
 };
 use crate::distributions::{
-    coerce_f64, expm1, param_keyed, validated_pair, value_keyed_derived_ternary,
-    value_keyed_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, validated_pair,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -318,6 +320,141 @@ impl IncompleteBeta {
             ln_smaller,
         }
     }
+
+    /// `ln x` ([`Tail::Lower`]) or `ln y` where that tail's leading term, `x^a / (a B(a, b))` or `y^b / (b B(a, b))`,
+    /// is `e^ln_mass`. Exact to `O(x)` where the root is small.
+    fn ln_leading_term_root(&self, tail: Tail, ln_mass: f64) -> f64 {
+        let shape = match tail {
+            Tail::Lower => self.a,
+            Tail::Upper => self.b,
+        };
+        let ln_shape_beta = self
+            .series_offset_on(tail)
+            .map_or_else(|| shape.ln() + self.ln_beta(), |offset| -offset);
+        (ln_mass + ln_shape_beta) / shape
+    }
+
+    /// The `x` where `tail` is `level`, for `level` in `[0, 1]`: the support bounds at `0` and `1`, `NaN` where the
+    /// solve does not converge.
+    ///
+    /// The solve matches the log of whichever tail is at most `1/2`; past `level = 1/2` that is the complement, at
+    /// `ln(1 - level)`. A root whose `x` or `y` is below the smallest normal float is the leading term's root, since
+    /// `x` moves there in subnormal steps no solve resolves. That term is accurate unless the other shape is near
+    /// `1 / x`, past `1e290`.
+    // TODO(FBruzzesi): Replace with statrs' `inverse_cdf` once a release fixes all of
+    // https://github.com/statrs-dev/statrs/issues/435: it must always return, never panic, and be
+    // accurate at small shapes and in the far tails. The `Beta` quantile tests are the bar.
+    fn quantile(&self, tail: Tail, level: f64) -> f64 {
+        if level == 0.0 || level == 1.0 {
+            let at_lower_bound = (level == 0.0) == (tail == Tail::Lower);
+            return if at_lower_bound { 0.0 } else { 1.0 };
+        }
+        let (ln_level, ln_complement) = (level.ln(), (-level).ln_1p());
+        let (ln_lower_mass, ln_upper_mass) = match tail {
+            Tail::Lower => (ln_level, ln_complement),
+            Tail::Upper => (ln_complement, ln_level),
+        };
+        let ln_x_leading = self.ln_leading_term_root(Tail::Lower, ln_lower_mass);
+        if ln_x_leading < LN_MIN_POSITIVE {
+            return ln_x_leading.exp();
+        }
+        let ln_y_leading = self.ln_leading_term_root(Tail::Upper, ln_upper_mass);
+        if ln_y_leading < LN_MIN_POSITIVE {
+            return 1.0;
+        }
+        let (solved, solved_level, ln_target) = if level <= 0.5 {
+            (tail, level, ln_level)
+        } else {
+            (tail.complement(), 1.0 - level, ln_complement)
+        };
+        let seed = self.log_odds_seed(solved, solved_level, ln_x_leading, ln_y_leading);
+        let u = bracketed_newton(seed, -MAX_LOG_ODDS, MAX_LOG_ODDS, |u| {
+            let (x, y) = point_at_log_odds(u);
+            let tails = self.tails(x, y);
+            let ln_mass = tails.ln_probability(solved);
+            let residual = log_residual(solved, ln_mass, ln_target);
+            let slope = (tails.ln_prefactor - ln_mass).exp();
+            // Halley's step, as Newton's on `slope (1 - residual s / 2)`, with `s` the derivative of `ln slope`.
+            let ln_slope_derivative = self.a * y - self.b * x
+                + match solved {
+                    Tail::Lower => -slope,
+                    Tail::Upper => slope,
+                };
+            let halley_factor = 1.0 - 0.5 * residual * ln_slope_derivative / slope;
+            if (0.5..=2.0).contains(&halley_factor) {
+                (residual, slope * halley_factor)
+            } else {
+                (residual, slope)
+            }
+        });
+        self.refine(u, solved, ln_target)
+    }
+
+    /// The matched tail's leading-term root while it lies on that tail's side of the mean, else the normal
+    /// approximation to the log-odds, mean `ln(a / b)` and variance `1 / a + 1 / b`, at the level's `z`.
+    fn log_odds_seed(
+        &self,
+        solved: Tail,
+        solved_level: f64,
+        ln_x_leading: f64,
+        ln_y_leading: f64,
+    ) -> f64 {
+        let (a, b) = (self.a, self.b);
+        let (ln_x, ln_y) = (ln_x_leading, ln_y_leading);
+        let leading = match solved {
+            Tail::Lower => (ln_x < -(b / a).ln_1p()).then(|| ln_x - (-ln_x.exp()).ln_1p()),
+            Tail::Upper => (ln_y < -(a / b).ln_1p()).then(|| (-ln_y.exp()).ln_1p() - ln_y),
+        };
+        leading.unwrap_or_else(|| {
+            let z = SQRT_2 * erfc_inv(2.0 * solved_level);
+            let z = if solved == Tail::Lower { -z } else { z };
+            (a / b).ln() + z * (a.recip() + b.recip()).sqrt()
+        })
+    }
+
+    /// `x` at the log-odds `u`, after one Newton step in `x` itself where `x <= 1/2` is a normal float: the solve in
+    /// `u` resolves `x` only to `eps |u|` relative. Above `1/2` the rounding of `x` is the larger error. A step that is
+    /// not finite or leaves `(0, 1)` is dropped.
+    fn refine(&self, u: f64, solved: Tail, ln_target: f64) -> f64 {
+        let (x, y) = point_at_log_odds(u);
+        if !(x <= y && x.is_normal()) {
+            return x;
+        }
+        let ln_mass = self.tails(x, y).ln_probability(solved);
+        let step =
+            log_residual(solved, ln_mass, ln_target) * (ln_mass - self.ln_density(x, y)).exp();
+        let refined = x - step;
+        if refined > 0.0 && refined < 1.0 {
+            refined
+        } else {
+            x
+        }
+    }
+}
+
+/// `ln_mass - ln_target` for the tail `solved`, signed to increase in `x`.
+fn log_residual(solved: Tail, ln_mass: f64, ln_target: f64) -> f64 {
+    match solved {
+        Tail::Lower => ln_mass - ln_target,
+        Tail::Upper => ln_target - ln_mass,
+    }
+}
+
+/// `ln f64::MIN_POSITIVE`, below which `x` or `y` is subnormal.
+const LN_MIN_POSITIVE: f64 = -708.396_418_532_264_1;
+
+/// The log-odds bracket: within it both `x` and `y` are normal floats.
+const MAX_LOG_ODDS: f64 = -LN_MIN_POSITIVE;
+
+/// `(x, y)` at the log-odds `u = ln(x / y)`, the smaller one as `e^-|u| / (1 + e^-|u|)` rather than a complement.
+fn point_at_log_odds(u: f64) -> (f64, f64) {
+    let odds = (-u.abs()).exp();
+    let (small, large) = (odds / (1.0 + odds), (1.0 + odds).recip());
+    if u < 0.0 {
+        (small, large)
+    } else {
+        (large, small)
+    }
 }
 
 /// `(ln I_x(a, b), ln(1 - I_x(a, b)))` for `a <= 1`, by DLMF 8.17.7's hypergeometric series
@@ -381,20 +518,6 @@ fn continued_fraction(a: f64, b: f64, x: f64, y: f64, lambda: f64) -> f64 {
         denominator = 1.0;
     }
     f64::NAN
-}
-
-fn value_keyed<Body>(inputs: &[Series], body: Body) -> PolarsResult<Series>
-where
-    Body: Fn(&Beta, f64) -> Option<f64>,
-{
-    value_keyed_ternary(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        build_dist,
-        body,
-    )
 }
 
 #[polars_expr(output_type=Float64)]
@@ -520,17 +643,13 @@ fn ln_sf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
     })
 }
 
-/// Null outside `[0, 1]`; `statrs` panics there. The endpoints map to the support bounds.
-fn ppf_value(dist: &Beta, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else {
-        Some(dist.inverse_cdf(q))
-    }
+fn ppf_value(beta: &IncompleteBeta, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| beta.quantile(Tail::Lower, q), q)
 }
 
-fn isf_value(dist: &Beta, q: f64) -> Option<f64> {
-    ppf_value(dist, 1.0 - q)
+/// Solved on `q` itself, never on `1 - q`.
+fn isf_value(beta: &IncompleteBeta, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| beta.quantile(Tail::Upper, q), q)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -565,12 +684,12 @@ fn beta_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ppf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, isf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, isf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -605,12 +724,12 @@ fn beta_ln_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Seri
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ppf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, isf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, isf_value)
 }
 
 /// Differential entropy (nats), `ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)`:
