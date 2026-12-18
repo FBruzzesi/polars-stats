@@ -16,7 +16,7 @@ import math
 import subprocess
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, TypedDict, TypeVar
 
 import polars as pl
 import pytest
@@ -106,12 +106,188 @@ def test_beta_log_pdf_is_finite_in_the_upper_1e9_band() -> None:
         assert result == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
+@pytest.mark.parametrize("shape", [1e4, 1e6, 1e8], ids=lambda s: f"s={s:.0e}")
+def test_beta_tails_are_one_half_at_the_centre_of_large_equal_shapes(shape: float) -> None:
+    """`I_0.5(s, s) = 1/2` by symmetry, at shapes where a continued fraction needs hundreds of terms."""
+    dist = Beta(a=shape, b=shape)
+    got = pl.DataFrame({"x": [0.5]}).select(cdf=dist.cdf(pl.col("x")), sf=dist.sf(pl.col("x"))).row(0)
+    assert got == pytest.approx((0.5, 0.5), rel=1e-12, abs=0.0)
+
+
+def test_beta_cdf_at_large_unequal_shapes_matches_the_oracle() -> None:
+    """The mean of `Beta(3e5, 9.7e6)`, against a 50-digit mpmath value."""
+    got = pl.DataFrame({"x": [0.03]}).select(r=Beta(a=300_000.0, b=9_700_000.0).cdf(pl.col("x")))["r"].item()
+    assert got == pytest.approx(0.50023172355574788, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"), [(1e4, 112.8365062444084), (1e6, 1128.3790260481255), (1e8, 11283.791656850386)]
+)
+def test_beta_density_keeps_its_digits_at_large_shapes(shape: float, expected: float) -> None:
+    """The peak of `Beta(s, s)`, where `ln B(s, s)` as a difference of `ln_gamma` values cancels."""
+    dist = Beta(a=shape, b=shape)
+    got = pl.DataFrame({"x": [0.5]}).select(pdf=dist.pdf(pl.col("x")), log_pdf=dist.log_pdf(pl.col("x"))).row(0)
+    assert got == pytest.approx((expected, math.log(expected)), rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "x", "pdf", "tail", "expected"),
+    [
+        (
+            845314628.3085071,
+            710562481.8864381,
+            0.543254262036979,
+            12.552837982783564734,
+            "cdf",
+            3.7878579295501810941e-5,
+        ),
+        (349694397.63226366, 928005280.0885836, 0.2736261967181508, 0.051804775051560514, "cdf", 1.2087437126362346e-7),
+        (269666009.01005614, 438602697.7996283, 0.3806459806100604, 0.040836932734108588, "cdf", 1.4008477962557401e-7),
+        (996761409.1740303, 160154022.8510352, 0.8616261375245481, 0.0031140346305939624, "sf", 5.3722556539132084e-9),
+    ],
+)
+def test_beta_keeps_the_rounding_of_its_shape_sum(
+    a: float, b: float, x: float, pdf: float, tail: Literal["cdf", "sf"], expected: float
+) -> None:
+    """`a + b` is not a float here, and its rounding alone moves these by `1e-11`. Values are 60-digit mpmath."""
+    dist = Beta(a=a, b=b)
+    got = pl.DataFrame({"x": [x]}).select(
+        pdf=dist.pdf(pl.col("x")),
+        tail=getattr(dist, tail)(pl.col("x")),
+        log_tail=getattr(dist, f"log_{tail}")(pl.col("x")),
+    )
+    assert got["pdf"].item() == pytest.approx(pdf, rel=1e-12, abs=0.0)
+    assert got["tail"].item() == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert got["log_tail"].item() == pytest.approx(math.log(expected), rel=1e-13, abs=0.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# Binomial: trial counts past the parity grid, the far upper tail, and the point-mass parameters.
+# --------------------------------------------------------------------------------------------------
+
+
 def test_binomial_pmf_does_not_round_a_near_one_p_to_the_degenerate_case() -> None:
     """`p = 1 - 1e-10` at `n = 10**6`: `pmf(n)` is below `1`, not the `p == 1` point mass."""
     n, p = 10**6, 1 - 1e-10
     result = pl.DataFrame({"_": [0]}).select(v=Binomial(n, p).pmf(float(n))).item(0, "v")
     assert result < 1.0
     assert result == pytest.approx((1 - 1e-10) ** n, rel=1e-14)
+
+
+@pytest.mark.parametrize("n", [10**6, 10**7, 10**8, 10**9])
+def test_binomial_median_is_the_centre_at_large_even_counts(n: int) -> None:
+    """`Binomial(n, 1/2)` is symmetric about `n / 2`, a support point at an even `n`."""
+    got = pl.DataFrame({"_": [0]}).select(v=Binomial(n, 0.5).median()).item(0, "v")
+    assert got == n / 2
+
+
+@pytest.mark.parametrize(
+    ("n", "p", "k", "expected"),
+    [
+        (10**5, 0.3, 30_000, 0.50156000591726729),
+        (10**7, 0.3, 2_998_000, 0.08381985294099624),
+        (10**7, 0.5, 5 * 10**6, 0.50012615662294709),
+        (10**7, 1e-4, 1000, 0.50840936717901861),
+        (10**9, 0.3, 299_980_000, 0.083777808973122564),
+        (10**9, 0.5, 5 * 10**8, 0.50001261566260695),
+    ],
+)
+def test_binomial_tails_match_the_oracle_at_large_counts(n: int, p: float, k: int, expected: float) -> None:
+    """Against 40-digit mpmath values, not scipy, whose own `cdf` is `9.2e-9` off at `(10**9, 0.3)`."""
+    dist = Binomial(n, p)
+    got = pl.DataFrame({"k": [k]}).select(cdf=dist.cdf(pl.col("k")), sf=dist.sf(pl.col("k"))).row(0)
+    assert got == pytest.approx((expected, 1.0 - expected), rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("n", "p", "k", "expected"),
+    [
+        (10**4, 0.5, 5000, 0.0079786461393821538),
+        (10**6, 0.5, 500_000, 0.00079788436133175009),
+        (10**8, 0.5, 5 * 10**7, 7.9788455880815396e-5),
+        (10**9, 0.5, 5 * 10**8, 2.5231325213893769e-5),
+        (14, 0.3, 6, 0.12620227406786998799),
+        (1000, 0.3, 300, 0.027521003821268385527),
+        (1000, 0.3, 450, 5.8531363237781291181e-24),
+        (20_000, 0.001, 25, 0.044587636084938079809),
+        (10**6, 0.9997, 999_710, 0.019789152226049959323),
+        (145_373_342, 6.745992701991171e-06, 2150, 6.4089963751856565771e-228),
+    ],
+)
+def test_binomial_mass_matches_the_oracle(n: int, p: float, k: int, expected: float) -> None:
+    """Against 60-digit mpmath values: the peak, both tails, and a small `p`, where `ln n!`-sized terms would cancel."""
+    dist = Binomial(n, p)
+    got = pl.DataFrame({"k": [k]}).select(pmf=dist.pmf(pl.col("k")), log_pmf=dist.log_pmf(pl.col("k"))).row(0)
+    assert got[0] == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert got[1] == pytest.approx(math.log(expected), rel=1e-14, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("n", "p", "k", "expected"),
+    [
+        (2**53 + 1, 0.3, 2702159656422297, -22.313493955746049075),
+        (2**56 + 7, 0.7, 50440316226549552, -24.833511906310187294),
+        (2**60 + 127, 0.5, 576460750303423488, -27.959101113970084284),
+    ],
+)
+def test_binomial_mass_keeps_counts_past_the_float_mantissa(n: int, p: float, k: int, expected: float) -> None:
+    """A few standard deviations off the mean, where `n` rounded to a float would move the log by `4e-7`. 60-digit
+    mpmath values."""
+    got = pl.DataFrame({"k": [float(k)]}).select(r=Binomial(n, p).log_pmf(pl.col("k")))["r"].item()
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+def test_binomial_log_mass_at_a_subnormal_probability() -> None:
+    """`n p / k` is subnormal there and has lost digits; the value is mpmath's."""
+    got = pl.DataFrame({"k": [2]}).select(r=Binomial(3, 5e-324).log_pmf(pl.col("k")))["r"].item()
+    assert got == pytest.approx(-1487.7815315540944, rel=1e-14, abs=0.0)
+
+
+def test_binomial_isf_resolves_a_level_below_the_float_spacing_at_one() -> None:
+    """`sf(89)` is `1.53e-17` and `sf(90)` is `1.66e-18`. scipy answers `n` here: `1 - 1e-17` is `1`."""
+    got = pl.DataFrame({"q": [1e-17]}).select(r=Binomial(100, 0.5).isf(pl.col("q")))["r"]
+    assert got.to_list() == [90.0]
+
+
+def test_binomial_median_is_nan_not_n_where_the_tails_are_unresolved() -> None:
+    """At `n = 10**17` the tail at the mean is `NaN`, and so is the median, not the support bound `n`."""
+    n = 10**17
+    frame = pl.DataFrame({"n": [n]}, schema={"n": pl.UInt64})
+    got = frame.select(median=Binomial(pl.col("n"), 0.5).median(), log_cdf=Binomial(pl.col("n"), 0.5).log_cdf(n / 2))
+    assert math.isnan(got["log_cdf"].item())
+    assert math.isnan(got["median"].item())
+
+
+@pytest.mark.parametrize(
+    ("n", "p", "mass_at"),
+    [(0, 0.0, 0), (0, 0.3, 0), (0, 1.0, 0), (7, 0.0, 0), (7, 1.0, 7), (100, 0.0, 0), (100, 1.0, 100)],
+)
+def test_binomial_point_masses_answer_exactly(n: int, p: float, mass_at: int) -> None:
+    """`n = 0`, `p = 0` and `p = 1` leave one support point. The outermost quantiles stay the support bounds."""
+    points = [-1.0, 0.0, 0.5, float(n // 2), float(n), n + 1.0]
+    dist = Binomial(n, p)
+    values = pl.DataFrame({"k": points}).select(
+        **{name: getattr(dist, name)(pl.col("k")) for name in ("pmf", "cdf", "sf", "log_pmf", "log_cdf", "log_sf")}
+    )
+    expected = {
+        "pmf": [float(k == mass_at) for k in points],
+        "cdf": [float(k >= mass_at) for k in points],
+        "sf": [float(k < mass_at) for k in points],
+    }
+    for name, linear in expected.items():
+        assert values[name].to_list() == linear
+        assert values[f"log_{name}"].to_list() == [0.0 if v == 1.0 else -math.inf for v in linear]
+
+    quantiles = pl.DataFrame({"q": [0.0, 0.3, 1.0]}).select(ppf=dist.ppf(pl.col("q")), isf=dist.isf(pl.col("q")))
+    assert quantiles["ppf"].to_list() == [0.0, mass_at, n]
+    assert quantiles["isf"].to_list() == [n, mass_at, 0.0]
+
+
+def test_binomial_quantile_never_passes_a_count_that_rounds_down() -> None:
+    """`2**60 + 1` is `2**60` as a float, and no float lies between it and the next one up, which is past `n`."""
+    n = 2**60 + 1
+    got = pl.DataFrame({"q": [0.3, 1.0]}).select(ppf=Binomial(n, 1.0).ppf(pl.col("q")))["ppf"]
+    assert got.to_list() == [2.0**60, 2.0**60]
 
 
 # --------------------------------------------------------------------------------------------------

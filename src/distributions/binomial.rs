@@ -1,14 +1,21 @@
+//! The tails and quantiles of `Binomial(n, p)` read `beta.rs`'s incomplete beta at `x = p`: `P(X > k) = I_p(k + 1, n - k)`
+//! and `P(X <= k)` is its complement. The textbook cdf `I_{1-p}(n - k, k + 1)` rounds `1 - p` to `1` at a tiny `p` and
+//! loses the whole upper tail. The mass is Loader's saddle-point form. Only `entropy` runs statrs.
+
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use rand_distr::Binomial as BinomialSampler;
-use statrs::distribution::{Binomial, Discrete, DiscreteCDF};
+use statrs::distribution::Binomial as StatrsBinomial;
 use statrs::statistics::Distribution as StatrsDistribution;
 
-use crate::distributions::beta::IncompleteBeta;
+use crate::distributions::beta::{ln_complements, IncompleteBeta};
+use crate::distributions::gamma::{scaled_ln_1p_mx, stirling_remainder, LN_2PI, STIRLING_FROM};
 use crate::distributions::{
-    coerce_f64, param_keyed, validated_pair, value_keyed_scalar, value_keyed_ternary, ParamDomain,
-    Tail,
+    coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
+    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, ln_quotient, param_keyed,
+    validated_pair, value_keyed_scalar, value_keyed_ternary, DiscreteTails, ParamDomain, Tail,
+    Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,
@@ -22,9 +29,123 @@ fn check_params(_n: &UInt64Chunked, p: &Float64Chunked) -> PolarsResult<()> {
     P.check_column(p)
 }
 
-/// `statrs::Binomial::new(p, n)` takes the arguments in the opposite order to this crate's `(n, p)`.
-fn build_dist(n: u64, p: f64) -> PolarsResult<Binomial> {
-    Binomial::new(p, n).map_err(|e| polars_err!(ComputeError: "{e}"))
+/// `n` stays a `u64` so `n - k` is exact past `2^53`.
+struct Binomial {
+    n: u64,
+    p: f64,
+    q: f64,
+}
+
+impl Binomial {
+    fn new(n: u64, p: f64) -> Self {
+        Self { n, p, q: 1.0 - p }
+    }
+}
+
+/// [`stirling_remainder`] at `1, 2, ..., 9`, below the reach of its series.
+const SMALL_COUNT_REMAINDERS: [f64; 9] = [
+    0.08106146679532726,
+    0.0413406959554093,
+    0.02767792568499834,
+    0.020790672103765093,
+    0.016644691189821193,
+    0.013876128823070748,
+    0.01189670994589177,
+    0.010411265261972096,
+    0.009255462182712733,
+];
+
+fn stirling_remainder_of_count(count: u64) -> f64 {
+    let z = count as f64;
+    if z < STIRLING_FROM {
+        SMALL_COUNT_REMAINDERS[count as usize - 1]
+    } else {
+        stirling_remainder(z)
+    }
+}
+
+/// `count` as two floats that sum to it exactly: its top 53 bits and the rest, `0` up to `2^53`.
+fn split_count(count: u64) -> (f64, f64) {
+    let low_bits = (u64::BITS - count.leading_zeros()).saturating_sub(f64::MANTISSA_DIGITS);
+    let low = count & ((1 << low_bits) - 1);
+    ((count - low) as f64, low as f64)
+}
+
+impl DiscreteTails for Binomial {
+    /// `P(X <= k)`, the complement of `P(X > k) = I_p(k + 1, n - k)`.
+    const CDF: Tail = Tail::Upper;
+
+    /// `None` from `k = n` up, where the whole mass is at or below `k`.
+    fn tails_at(&self, k: f64) -> Option<Tails> {
+        let k = k.floor() as u64;
+        (k < self.n)
+            .then(|| IncompleteBeta::new((k + 1) as f64, (self.n - k) as f64).tails(self.p, self.q))
+    }
+
+    /// `ln(C(n, k) p^k q^(n - k))`. Inside the support, Stirling's formula for each factorial with its `n ln n`-sized
+    /// terms cancelled: `ln(n / (2 pi k (n - k))) / 2`, the three remainders, less half the Poisson deviances (Loader's
+    /// `bd0`) of `k` from `n p` and of `n - k` from `n q`, each `-count (ln(1 + s) - s)` for `s = (mean - count) /
+    /// count`. At either end the one power left, with `0 ln 0 = 0` at `p = 0` and `p = 1`.
+    // TODO(FBruzzesi): Replace with statrs' `ln_pmf` once a release has the same saddle-point form,
+    // https://github.com/statrs-dev/statrs/pull/418, and it passes the precision tests. `split_count` and
+    // `stirling_remainder_of_count` then go too.
+    fn ln_mass(&self, k: f64) -> f64 {
+        let k = k as u64;
+        if k > self.n {
+            return f64::NEG_INFINITY;
+        }
+        let failures = self.n - k;
+        if k == 0 || failures == 0 {
+            let ln_power = |count: u64, ln_base: f64| {
+                if count == 0 {
+                    0.0
+                } else {
+                    count as f64 * ln_base
+                }
+            };
+            let (ln_p, ln_q) = ln_complements(self.p, self.q);
+            return ln_power(k, ln_p) + ln_power(failures, ln_q);
+        }
+        let remainders = stirling_remainder_of_count(self.n)
+            - stirling_remainder_of_count(k)
+            - stirling_remainder_of_count(failures);
+        let (n, p, q) = (self.n as f64, self.p, self.q);
+        // `n p - k`, by `fma` off the smaller of `p` and `q`, which is exact, and with `n` and `n - k` split where a
+        // float would round them: off the mean the deviances are steep in it.
+        let (n_high, n_low) = split_count(self.n);
+        let excess = if p <= q {
+            n_high.mul_add(p, -(k as f64)) + n_low * p
+        } else {
+            let (failures_high, failures_low) = split_count(failures);
+            -(n_high.mul_add(q, -failures_high) + n_low.mul_add(q, -failures_low))
+        };
+        let (k, failures) = (k as f64, failures as f64);
+        0.5 * ((n / (k * failures)).ln() - LN_2PI)
+            + remainders
+            + scaled_ln_1p_mx(k, excess / k, || ln_quotient(n * p, k))
+            + scaled_ln_1p_mx(failures, -excess / failures, || {
+                ln_quotient(n * q, failures)
+            })
+    }
+
+    /// Seeded at the continuity-corrected Cornish-Fisher estimate `mean + sd (z + skew (z^2 - 1) / 6) - 1/2`, whose
+    /// `sd skew` is `1 - 2p`. The search can end past `n`: at `+inf`, or at the next float where `n` itself rounds
+    /// down. It is cut to `n` by comparison because `f64::min` would also turn a `NaN` tail into `n`.
+    fn quantile(&self, tail: Tail, level: f64) -> f64 {
+        let (n, p, q) = (self.n as f64, self.p, self.q);
+        let k = discrete_quantile(
+            |k| self.tails_at(k),
+            Self::CDF,
+            tail,
+            level,
+            |z| n * p + (n * p * q).sqrt() * z + (1.0 - 2.0 * p) * (z * z - 1.0) / 6.0 - 0.5,
+        );
+        if k > n {
+            n
+        } else {
+            k
+        }
+    }
 }
 
 /// The samplers draw from `rand_distr::Binomial`, `O(1)`-amortised (inversion for small `n p`, BTPE
@@ -61,9 +182,9 @@ fn coerce_n(n: &Series) -> PolarsResult<UInt64Chunked> {
     Ok(widened.u64()?.clone())
 }
 
-/// Constant parameters, deserialised once per call. The value-keyed `_scalar` twins build the
-/// `statrs` distribution through [`Self::build`], the samplers the `rand_distr` sampler through
-/// [`Self::build_sampler`]; neither can rebuild per row. Swapping `(n, p)` is a compile error.
+/// Constant parameters, deserialised once per call. The value-keyed `_scalar` twins derive a [`Binomial`] from them
+/// and the samplers build theirs through [`Self::build_sampler`]; neither can rebuild per row. Swapping `(n, p)` is a
+/// compile error.
 #[derive(serde::Deserialize)]
 struct BinomialParams {
     n: u64,
@@ -71,11 +192,6 @@ struct BinomialParams {
 }
 
 impl BinomialParams {
-    fn build(&self) -> PolarsResult<Binomial> {
-        P.check(self.p)?;
-        build_dist(self.n, self.p)
-    }
-
     fn build_sampler(&self) -> PolarsResult<BinomialSampler> {
         P.check(self.p)?;
         build_sampler(self.n, self.p)
@@ -85,7 +201,8 @@ impl BinomialParams {
     where
         Body: Fn(&Binomial, f64) -> Option<f64>,
     {
-        value_keyed_scalar(value, &self.build()?, body)
+        P.check(self.p)?;
+        value_keyed_scalar(value, &Binomial::new(self.n, self.p), body)
     }
 }
 
@@ -93,19 +210,14 @@ fn value_keyed<Body>(inputs: &[Series], body: Body) -> PolarsResult<Series>
 where
     Body: Fn(&Binomial, f64) -> Option<f64>,
 {
-    value_keyed_ternary(inputs, coerce_n, coerce_f64, check_params, build_dist, body)
-}
-
-/// `Some(k)` for a non-negative integer point, `None` off the support. `value > n` still maps to
-/// `Some`; `statrs` returns zero mass there. The cast saturates to `u64::MAX` beyond the integer
-/// range, which `statrs` treats as `> n`.
-#[inline]
-fn support_point(value: f64) -> Option<u64> {
-    if value < 0.0 || value.fract() != 0.0 {
-        None
-    } else {
-        Some(value as u64)
-    }
+    value_keyed_ternary(
+        inputs,
+        coerce_n,
+        coerce_f64,
+        check_params,
+        |n, p| Ok(Binomial::new(n, p)),
+        body,
+    )
 }
 
 #[inline]
@@ -157,183 +269,84 @@ fn binomial_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Se
     )
 }
 
-// The bodies never see a `NaN` point: `NaN < 0.0` is false and `NaN.floor() as u64` is `0`, so an
-// unguarded `cdf` would answer a confident `P(X <= 0)`. The drivers' short-circuit keeps it out.
-
-fn pmf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    Some(support_point(v).map_or(0.0, |k| dist.pmf(k)))
-}
-
-fn ln_pmf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    Some(support_point(v).map_or(f64::NEG_INFINITY, |k| dist.ln_pmf(k)))
-}
-
-fn cdf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    if v < 0.0 {
-        Some(0.0)
-    } else {
-        Some(dist.cdf(v.floor() as u64))
-    }
-}
-
-fn sf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    if v < 0.0 {
-        Some(1.0)
-    } else {
-        Some(dist.sf(v.floor() as u64))
-    }
-}
-
-/// `P(X > k) = I_p(k + 1, n - k)` for `0 <= k < n`, its complement `P(X <= k)`; `None` at `k >= n`, where
-/// the whole mass is at or below `k`. Both tails are keyed on `p` itself: building `1 - p` for the textbook
-/// `I_{1-p}(n - k, k + 1)` rounds a tiny `p` to `1` and loses the whole upper tail.
-fn ln_tail(dist: &Binomial, v: f64, tail: Tail) -> Option<f64> {
-    let k = v.floor() as u64;
-    let n = dist.n();
-    (k < n).then(|| {
-        let p = dist.p();
-        IncompleteBeta::new((k + 1) as f64, (n - k) as f64)
-            .tails(p, 1.0 - p)
-            .ln_probability(tail)
-    })
-}
-
-fn ln_cdf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    Some(if v < 0.0 {
-        f64::NEG_INFINITY
-    } else {
-        ln_tail(dist, v, Tail::Upper).unwrap_or(0.0)
-    })
-}
-
-fn ln_sf_value(dist: &Binomial, v: f64) -> Option<f64> {
-    Some(if v < 0.0 {
-        0.0
-    } else {
-        ln_tail(dist, v, Tail::Lower).unwrap_or(f64::NEG_INFINITY)
-    })
-}
-
-/// Relative slack on the cdf-step comparison in [`inverse_cdf`]. The regularized-incomplete-beta
-/// cdf is accurate to a few ulp (`~1e-15`), so `1e-12` treats `cdf(k) == q` as satisfied (scipy's
-/// integer-valued `ppf`) while staying far below the gap between adjacent cdf values. Relative, not
-/// absolute: an absolute slack exceeds every quantile below it and would collapse the search to `0`.
-const PPF_CDF_TOL: f64 = 1e-12;
-
-/// Smallest `k in {0, ..., n}` with `cdf(k) >= q (1 - tol)`, by binary search; the caller maps the
-/// closed endpoints, so `q` here is interior.
-fn inverse_cdf(dist: &Binomial, q: f64) -> u64 {
-    let threshold = q * (1.0 - PPF_CDF_TOL);
-    let mut lo = 0u64;
-    let mut hi = dist.n();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if dist.cdf(mid) >= threshold {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    lo
-}
-
-/// Null outside `[0, 1]`; the endpoints map to the support bounds (`ppf(0) = 0`, `ppf(1) = n`),
-/// not scipy's `-1` sentinel. `q == 1` is mapped here because `cdf(k)` reaches `1.0` far below `n`
-/// once the upper tail underflows, and the search would stop there.
-fn ppf_value(dist: &Binomial, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else if q == 0.0 {
-        Some(0.0)
-    } else if q == 1.0 {
-        Some(dist.n() as f64)
-    } else {
-        Some(inverse_cdf(dist, q) as f64)
-    }
-}
-
-fn isf_value(dist: &Binomial, q: f64) -> Option<f64> {
-    ppf_value(dist, 1.0 - q)
-}
-
 #[polars_expr(output_type=Float64)]
 fn binomial_pmf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, pmf_value)
+    value_keyed(inputs, discrete_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_pmf_value)
+    value_keyed(inputs, discrete_ln_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, cdf_value)
+    value_keyed(inputs, discrete_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_cdf_value)
+    value_keyed(inputs, discrete_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, sf_value)
+    value_keyed(inputs, discrete_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_sf_value)
+    value_keyed(inputs, discrete_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ppf_value)
+    value_keyed(inputs, discrete_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, isf_value)
+    value_keyed(inputs, discrete_isf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_pmf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], pmf_value)
+    kwargs.value_keyed(&inputs[0], discrete_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_pmf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_pmf_value)
+    kwargs.value_keyed(&inputs[0], discrete_ln_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_cdf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], cdf_value)
+    kwargs.value_keyed(&inputs[0], discrete_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_cdf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], discrete_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_sf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], sf_value)
+    kwargs.value_keyed(&inputs[0], discrete_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_sf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ln_sf_value)
+    kwargs.value_keyed(&inputs[0], discrete_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_ppf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], ppf_value)
+    kwargs.value_keyed(&inputs[0], discrete_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn binomial_isf_scalar(inputs: &[Series], kwargs: BinomialParams) -> PolarsResult<Series> {
-    kwargs.value_keyed(&inputs[0], isf_value)
+    kwargs.value_keyed(&inputs[0], discrete_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -348,12 +361,14 @@ fn binomial_params(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn binomial_entropy(inputs: &[Series]) -> PolarsResult<Series> {
     param_keyed(inputs, coerce_n, coerce_f64, check_params, |n, p| {
-        // TODO(FBruzzesi): Remove once fixed upstream in statrs
+        // TODO(FBruzzesi): Remove once fixed upstream in statrs: https://github.com/statrs-dev/statrs/issues/449
         polars_ensure!(
             n != u64::MAX,
             ComputeError: "n = {} overflows the entropy support sum: statrs iterates 0..=n via n + 1, which wraps at u64::MAX", n
         );
-        Ok(build_dist(n, p)?
+        // statrs takes `(p, n)`.
+        Ok(StatrsBinomial::new(p, n)
+            .map_err(|e| polars_err!(ComputeError: "{e}"))?
             .entropy()
             .expect("Binomial::entropy is Some for every valid (n, p)"))
     })

@@ -12,24 +12,16 @@ from polars_stats import Beta
 from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep, owned by this test category. The grid covers
-# the distinct shape regimes: unimodal, U-shaped (both shapes < 1), uniform (1, 1), J-shaped, skewed, and the
-# large-shape regime where statrs switches its pdf to `ln_pdf().exp()`.
+# the distinct shape regimes: unimodal, U-shaped (both shapes < 1), uniform (1, 1), J-shaped, skewed, and one pair past
+# shape 10, where the density's prefactor switches to its Stirling form.
 _PARAMS = [(2.0, 3.0), (0.5, 0.5), (1.0, 1.0), (5.0, 1.0), (2.0, 8.0), (90.0, 100.0)]
 _QUANTILES = [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99]
 # The support is fixed to [0, 1], so one interior grid spanning both tails serves every shape pair.
 _VALUE_GRID = [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99]
 
-# Tolerance split, by upstream implementation rather than by aspiration:
-#   * cdf / sf (and their logs), ppf / isf (AS 64 + Newton inverse), the moments and the entropy
-#     agree with scipy's Cephes incomplete-beta family to ~1e-13 across the grid, holding the
-#     default 1e-12 target;
-#   * pdf goes through `ln_pdf().exp()` in statrs for shapes > 80, which costs a few digits of
-#     absolute accuracy at the large-shape pair (~1e-12 observed). 1e-11 is the honest, padded bound.
-_TOL_LARGE_SHAPE_PDF = 1e-11
-
 
 _CASES: list[Case[Beta]] = [
-    Case("pdf", "value", lambda d, c: d.pdf(c), "pdf", _TOL_LARGE_SHAPE_PDF),
+    Case("pdf", "value", lambda d, c: d.pdf(c), "pdf"),
     Case("log_pdf", "value", lambda d, c: d.log_pdf(c), "logpdf"),
     Case("cdf", "value", lambda d, c: d.cdf(c), "cdf"),
     Case("log_cdf", "value", lambda d, c: d.log_cdf(c), "logcdf"),
@@ -63,6 +55,15 @@ def test_method_matches_scipy(case: Case[Beta], a: float, b: float) -> None:
         value_grid=_VALUE_GRID,
         quantiles=_QUANTILES,
     )
+
+
+@pytest.mark.parametrize(("a", "b"), [(0.5, 2.0), (1.0, 3.0), (1.0, 1.0), (2.0, 3.0), (3.0, 1.0), (2.0, 0.5)], ids=str)
+def test_density_at_and_past_the_support_edges(a: float, b: float) -> None:
+    """The one-sided limits at `0` and `1` (`inf`, the other shape, or `0`), and no mass outside."""
+    xs = [-0.5, 0.0, 1.0, 1.5]
+    got = pl.DataFrame({"x": xs}).select(pdf=Beta(a, b).pdf(pl.col("x")), log_pdf=Beta(a, b).log_pdf(pl.col("x")))
+    assert got["pdf"].to_list() == pytest.approx(scipy_beta(a, b).pdf(xs).tolist(), rel=1e-15, abs=0.0)
+    assert got["log_pdf"].to_list() == pytest.approx(scipy_beta(a, b).logpdf(xs).tolist(), rel=1e-15, abs=0.0)
 
 
 def _series_ln_beta_cdf(a: float, b: float, xs: list[float]) -> np.ndarray:

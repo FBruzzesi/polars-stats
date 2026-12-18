@@ -338,8 +338,8 @@ cannot fire per-row from inside the engine, and a Python-side scalar-only warnin
 symmetry the architecture guarantees.
 
 **Claim a tolerance and justify it**: `1e-12` for elementary closed forms, `1e-10` for special-function methods
-(`2e-10` through `erfc`, which is what `statrs` holds), `1e-9` for log-scale, `1e-8` for discrete log-mass and
-support-sum entropy, `1e-6` or integer-valued for a discrete binary-search `ppf`. A relaxed tolerance needs a one-line
+(`2e-10` through `erfc`, which is what `statrs` holds), `1e-9` for log-scale, `1e-8` for a support-sum
+entropy, `1e-6` or integer-valued for a discrete binary-search `ppf`. A relaxed tolerance needs a one-line
 reason in the `Case`, not a shrug.
 
 **`statrs`' `inverse_cdf` is not a safe default**: for the discrete families it is a binary search, so its parity

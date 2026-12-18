@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import math
+import sys
 from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
 import pytest
+from polars.testing import assert_series_equal
 from scipy.stats import binom as scipy_binom
 
 from polars_stats import Beta, Binomial
@@ -124,6 +126,42 @@ def test_ppf_at_one_returns_the_support_maximum(n: int, p: float) -> None:
     """
     got = pl.DataFrame({"q": [1.0]}).select(r=Binomial(n, p).ppf(pl.col("q")))["r"].item()
     assert got == float(n) == float(scipy_binom.ppf(1.0, n, p))
+
+
+_LARGE_COUNT_QUANTILES = [1e-9, 1e-4, 0.025, 0.3, 0.5, 0.7, 0.975, 1 - 1e-4, 1 - 1e-9]
+
+
+@pytest.mark.parametrize("p", [1e-4, 0.3, 0.5, 0.999])
+@pytest.mark.parametrize("n", [10**5, 10**7, 10**9])
+@pytest.mark.parametrize("method", ["ppf", "isf"])
+def test_quantiles_are_scipys_support_points_at_large_counts(method: Method, n: int, p: float) -> None:
+    """Integer equality, where `_NS` stops at 10. Only the inverses: scipy's `cdf` and `sf` are `9.2e-9` relative from
+    the exact value at `(10**9, 0.3)`, so those are pinned to mpmath in `precision_test.py`."""
+    got = pl.DataFrame({"q": _LARGE_COUNT_QUANTILES}).select(r=getattr(Binomial(n, p), method)(pl.col("q")))["r"]
+    assert got.to_list() == getattr(scipy_binom(n, p), method)(_LARGE_COUNT_QUANTILES).tolist()
+
+
+_RESOLVED_COMPLEMENT = 1e-3
+"""Below this tail mass a quantile near `1`, itself rounded to `1.1e-16` absolute, no longer carries the step to the
+`1e-12` slack."""
+
+
+@pytest.mark.parametrize(("n", "p"), [(10, 0.5), (1000, 0.3), (5000, 0.001), (1000, 0.999), (20000, 0.5)], ids=str)
+def test_inverses_round_trip_every_support_point(n: int, p: float) -> None:
+    """`ppf(cdf(k)) == k` and `isf(sf(k)) == k`, each where its input quantile still resolves the smaller tail:
+    not near `1`, and not subnormal."""
+    dist = Binomial(n, p)
+    frame = (
+        pl.DataFrame({"k": [float(k) for k in range(n)]})
+        .with_columns(cdf=dist.cdf(pl.col("k")), sf=dist.sf(pl.col("k")))
+        .with_columns(ppf=dist.ppf(pl.col("cdf")), isf=dist.isf(pl.col("sf")))
+    )
+    ppf_rows = frame.filter(pl.col("sf") > _RESOLVED_COMPLEMENT, pl.col("cdf") > sys.float_info.min)
+    isf_rows = frame.filter(pl.col("cdf") > _RESOLVED_COMPLEMENT, pl.col("sf") > sys.float_info.min)
+    assert ppf_rows.height > 0
+    assert isf_rows.height > 0
+    assert_series_equal(ppf_rows["ppf"], ppf_rows["k"], check_exact=True, check_names=False)
+    assert_series_equal(isf_rows["isf"], isf_rows["k"], check_exact=True, check_names=False)
 
 
 # NOTE: Deliberate divergences from scipy, recorded here rather than rediscovered as surprises.
