@@ -145,7 +145,11 @@ pub(super) fn ln_1p_mx(s: f64) -> f64 {
     }
     let w = s / (2.0 + s);
     let w_squared = w * w;
-    2.0 * w * w_squared * polynomial(&ATANH_SERIES, w_squared) - s * w
+    // Two half-length chains joined by `w^16`: one chain of sixteen steps is bound by their latency.
+    let (low, high) = ATANH_SERIES.split_at(ATANH_SERIES.len() / 2);
+    let w_16 = w_squared.powi(8);
+    let series = polynomial(low, w_squared) + w_16 * polynomial(high, w_squared);
+    2.0 * w * w_squared * series - s * w
 }
 
 /// `scale (ln(1 + s) - s)`: [`ln_1p_mx`] below `|s| = 1/2`, and past it from `ln(1 + s)` read some other way, where
