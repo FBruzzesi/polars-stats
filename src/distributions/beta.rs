@@ -171,10 +171,17 @@ impl IncompleteBeta {
             None => {
                 let remainders =
                     stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(sum);
+                let ln_large_share = -(small / large).ln_1p();
+                let ln_small_share = -(large / small).ln_1p();
+                let (ln_x0, ln_y0) = if a <= b {
+                    (ln_small_share, ln_large_share)
+                } else {
+                    (ln_large_share, ln_small_share)
+                };
                 LnPrefactor::Stirling {
-                    at_mean: 0.5 * (small.ln() - (small / large).ln_1p() - LN_2PI) - remainders,
-                    ln_x0: -(b / a).ln_1p(),
-                    ln_y0: -(a / b).ln_1p(),
+                    at_mean: 0.5 * (small.ln() + ln_large_share - LN_2PI) - remainders,
+                    ln_x0,
+                    ln_y0,
                 }
             },
         };
