@@ -69,11 +69,11 @@ def test_beta_one_one_value_keyed_methods_match_the_unit_uniform(method: Method)
 
 @pytest.mark.parametrize("method", ["ppf", "isf"])
 def test_beta_one_one_quantile_methods_match_the_unit_uniform(method: Method) -> None:
-    # The inverse regularized incomplete beta is Newton-refined, so agreement is close but not exact.
+    # The Beta inverse is a numerical solve, so agreement is to an ulp or two rather than exact.
     df = pl.DataFrame({"q": _UNIT_QS})
     via_beta = df.select(r=getattr(_UNIT_BETA, method)(pl.col("q")))["r"]
     via_uniform = df.select(r=getattr(_UNIT_UNIFORM, method)(pl.col("q")))["r"]
-    assert_series_equal(via_beta, via_uniform, rel_tol=0.0, abs_tol=1e-9)
+    assert_series_equal(via_beta, via_uniform, rel_tol=0.0, abs_tol=1e-15)
 
 
 @pytest.mark.parametrize("moment", ["mean", "variance", "std", "median", "entropy"])
@@ -98,6 +98,19 @@ def test_beta_cdf_has_the_reflection_symmetry(a: float, b: float) -> None:
     lhs = df.select(r=Beta(a=a, b=b).cdf(pl.col("x")))["r"]
     rhs = df.select(r=1 - Beta(a=b, b=a).cdf(1 - pl.col("x")))["r"]
     assert_series_equal(lhs, rhs, rel_tol=0.0, abs_tol=1e-12)
+
+
+_BETA_INVERSE_SHAPES = [(0.5, 2.0), (2.0, 3.0), (5.0, 1.0), (30.0, 200.0), (1e3, 1e6)]
+_BETA_INVERSE_QS = [1e-10, 0.01, 0.3, 0.5, 0.9, 0.999]
+
+
+@pytest.mark.parametrize(("a", "b"), _BETA_INVERSE_SHAPES, ids=[f"a={a},b={b}" for a, b in _BETA_INVERSE_SHAPES])
+def test_beta_ppf_has_the_reflection_symmetry(a: float, b: float) -> None:
+    """`Beta(a, b).ppf(q) = 1 - Beta(b, a).isf(q)`, absolutely: `1 - isf` cancels where the quantile is tiny."""
+    df = pl.DataFrame({"q": _BETA_INVERSE_QS})
+    lhs = df.select(r=Beta(a=a, b=b).ppf(pl.col("q")))["r"]
+    rhs = df.select(r=1 - Beta(a=b, b=a).isf(pl.col("q")))["r"]
+    assert_series_equal(lhs, rhs, rel_tol=0.0, abs_tol=1e-15)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -943,8 +956,7 @@ def test_gumbel_log_sf_reads_the_exponent_past_the_underflow() -> None:
 
 # No `0.5`: there the log density of `Beta(1, 2)` is `3.3e-16` where the truth is `ln 1 = 0`.
 _TRIANGULAR_XS = [-0.5, 0.0, 1e-300, 1e-10, 0.1, 0.25, 0.75, 0.9, 1.0 - 1e-10, 1.0, 1.5]
-# No `1e-300`: `Beta.ppf` panics there, inside statrs' inverse.
-_TRIANGULAR_QS = [0.0, 1e-10, 0.1, 0.5, 0.9, 1.0 - 1e-10, 1.0]
+_TRIANGULAR_QS = [0.0, 1e-300, 1e-10, 0.1, 0.5, 0.9, 1.0 - 1e-10, 1.0]
 
 
 @pytest.mark.parametrize(
@@ -988,5 +1000,5 @@ def test_triangular_with_a_centred_mode_mirrors_its_quantiles() -> None:
     """`ppf(q) - mode == mode - isf(q)` on `Triangular(-1, 1, 3)` to an ulp: `isf` solves on `q` itself, read off
     `max`, so `q = 1e-300` lands `7.1e-151` inside each end rather than on it."""
     dist = Triangular(min=-1.0, mode=1.0, max=3.0)
-    got = pl.DataFrame({"q": [1e-300, *_TRIANGULAR_QS]}).select(ppf=dist.ppf(pl.col("q")), isf=dist.isf(pl.col("q")))
+    got = pl.DataFrame({"q": _TRIANGULAR_QS}).select(ppf=dist.ppf(pl.col("q")), isf=dist.isf(pl.col("q")))
     assert_series_equal(got["ppf"] - 1.0, 1.0 - got["isf"], rel_tol=1e-15, abs_tol=0.0, check_names=False)

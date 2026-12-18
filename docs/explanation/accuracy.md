@@ -7,8 +7,8 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal`, the inverses of
-`Beta` and the `entropy` of `Beta` and `Binomial` accuracy is largely inherited: where `statrs` is good, so is this library,
+The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the `entropy` of `Beta` and
+`Binomial` accuracy is largely inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
 structural. This page states the posture, the tolerances, and every limit worth knowing.
@@ -26,12 +26,6 @@ The tolerance a method claims depends on what it is made of: `1e-12` for element
 `1e-10` for special-function methods, `1e-9` for log-scale results, and `1e-6` or integer equality
 for a discrete `ppf` resolved by binary search.
 
-One honesty note for this release: an unfiltered sweep does not run to completion, because the
-`Beta.ppf` / `isf` extreme-tail probes land in the `statrs` non-termination band documented below.
-`make audit` therefore skips those two by default until the upstream fix lands, and records each skip
-in the report with its reason rather than dropping it. `--skip` replaces that default set, so a bare
-`--skip` runs the full sweep and will not return.
-
 ## Use the log methods in the tails, where they are log methods
 
 `cdf` and `sf` return `0.0` once the true value drops below ~`1e-308`, which is a `float64` range
@@ -40,13 +34,8 @@ limit and not something an algorithm can fix. For `Normal`, `LogNormal`, `Gamma`
 `Triangular`, `Exponential`, `Cauchy`, `Gumbel`, `Laplace`, `Pareto`, `Weibull`, `Bernoulli`, `Geometric`,
 `DiscreteUniform`), `log_cdf` and
 `log_sf` stay finite far past that and are the right methods for tail scoring. Likewise `isf(q)` rather than
-`ppf(1 - q)` on all of those but `Beta`: forming the complement quantises the tail mass to `1.1e-16`
+`ppf(1 - q)` on all of those: forming the complement quantises the tail mass to `1.1e-16`
 absolute before any inverse runs.
-
-In this release that half of the advice does **not** extend to `Beta`: its `isf` is the `ppf(1 - quantile)`
-composition, so it carries the complement's quantisation (`1.1e-16 / q` relative, and for `q` below `1.1e-16` the
-complement is exactly `1.0`, so it returns the upper support bound `1.0`). The regimes and magnitudes are in the
-inherited limits below.
 
 ## Known limits
 
@@ -247,17 +236,21 @@ inherited limits below.
     `Poisson(1e20).cdf(1e20)` is `1.3e-11` below one half where the exact value is above it. `pmf` reads the shape
     `k` itself and is unaffected; `scipy`'s `poisson.cdf` rounds the same way. The audited range is `rate` in `1e-8`
     to `1e8`.
-* **`Beta`'s density and tails, `Binomial`'s tails and quantiles, and every value-keyed `NegativeBinomial` method read
-  a log-space regularized incomplete beta**: DLMF 8.17.7's power series where the first shape is at most `1`, DiDonato
-  and Morris' continued fraction (TOMS 708 `bfrac`) otherwise, and a prefactor in Stirling's form from shapes of `10`,
-  which has no `ln_gamma`-sized terms to cancel. The log probes agree with the oracle to `2e-14` relative. Its one cost
-  is next to the mean, `x = a / (a + b)`, where the continued fraction runs longest and its rounding grows with the
-  shapes: `0.2 ms` a row at `a = b = 1e12`, and `1.9 ms` and `1.5e-13` relative at `1e15`. From `a + b ~ 2e16` it
-  stops at a million terms and answers `NaN` there, within `0.01` standard deviations of the mean at `1e17`, and so
-  does a `Binomial` quantile whose search meets such a point, as `median` does; one standard deviation away takes
-  microseconds. `pdf`, `pmf`, `cdf` and `sf` are the
+* **`Beta`'s density, tails and quantiles, `Binomial`'s tails and quantiles, and every value-keyed `NegativeBinomial`
+  method read a log-space regularized incomplete beta**: DLMF 8.17.7's power series where the first shape is at most
+  `1`, DiDonato and Morris' continued fraction (TOMS 708 `bfrac`) otherwise, and a prefactor in Stirling's form from
+  shapes of `10`, which has no `ln_gamma`-sized terms to cancel. The log probes agree with the oracle to `2e-14`
+  relative. Its one cost is next to the mean, `x = a / (a + b)`, where the continued fraction runs longest and its
+  rounding grows with the shapes: `0.2 ms` a row at `a = b = 1e12`, and `1.9 ms` and `1.5e-13` relative at `1e15`. From
+  `a + b ~ 2e16` it stops at a million terms and answers `NaN` there, within `0.01` standard deviations of the mean at
+  `1e17`, and so does a quantile whose solve or search meets such a point: `Beta(1e16, 1e16).median()` and a `Binomial`
+  `median` there are `NaN`. One standard deviation away takes microseconds. `pdf`, `pmf`, `cdf` and `sf` are the
   exponentials of their logs, as for `Gamma`: `Beta`'s density holds `5e-13` relative over random shapes to `1e9`, worst
-  where it is near `1e-213`, and its tails `1e-13` within six standard deviations of the mean.
+  where it is near `1e-213`, and its tails `1e-13` within six standard deviations of the mean. `Beta.ppf` and `isf` are
+  a bracketed Halley iteration in the log-odds `ln(x / (1 - x))` on the log of the smaller tail, finished by one Newton
+  step in `x` itself: `8.1e-14` relative at worst where the quantile is a normal float, except at shapes of about
+  `1e-3` and below, where the rounding of `q` alone moves it by `1.1e-16 / a`. A quantile below the smallest normal
+  float is the root of the tail's leading term, accurate there for any other shape below about `1e290`.
 
     The audited range is `Beta` shapes to `1e3`, plus `(1e6, 1e6)` and `(3e5, 7e5)` for the density and tails, and
     `Binomial`'s `n` to `1e6`.
@@ -292,28 +285,8 @@ The defects below live in the `statrs` 0.19 routines this release binds. Each is
 upstream: filed reports are linked, and the remaining links are added here as each one is filed. Per
 the contract at the bottom of this page, a bullet comes out of this list when a fix lands.
 
-* **`Beta.ppf` / `isf` in the extreme lower tail**: the `statrs` inverse
-  ([`inv_beta_reg`](https://github.com/statrs-dev/statrs/blob/v0.19.1/src/function/beta.rs#L269), an
-  implementation of [AS 64](https://www.jstor.org/stable/2346798)) has an unguarded Newton step and an
-  unbounded step-halving loop, which costs three regimes. Below `q ~ 1e-165` it **panics**, and a panic
-  inside the plugin aborts the whole query, not just the row. For `q` in roughly `[1e-150, 1e-60]` at
-  some shapes below 1 it **does not return** in reasonable time (over 15 s for a *single* row at
-  `(a, b) = (200, 2)`). And its convergence floor is absolute rather than
-  relative, so results **saturate** to one constant across decades: `Beta(0.05, 0.05).ppf(q)` returns
-  the same value from `q = 1e-40` all the way down to `1e-160`. `q >= ~1e-40` at ordinary shapes is
-  well-behaved. At shapes of about `0.1` and below, everyday quantiles can be wrong too:
-  `Beta(0.1, 10.0).ppf(0.005)` returns `1.3e-18` instead of `6.2e-25`, so `interval(0.99)` holds `0.974` of the mass,
-  and `Beta(0.05, 5.0).isf(0.4995)` returns `8.1e-8` instead of `1.25e-7`. `isf` composes `ppf(1 - q)`, so it shares
-  all of this on top of the complement quantisation above. Filed upstream:
-  [statrs#435](https://github.com/statrs-dev/statrs/issues/435).
-* **`Beta.ppf` / `isf`, `median` and `entropy` at very large shapes**: the inverse reads `statrs`' regularized
-  incomplete-beta continued fraction
-  ([`beta_reg`](https://github.com/statrs-dev/statrs/blob/v0.19.1/src/function/beta.rs#L130)), which
-  stops at 141 terms and truncates silently from shapes between `1e4` and `1e5`: `Beta(s, s).median()` is `0.5` by
-  symmetry, and is `0.4999946` at `s = 1e6` and `0.500009` at `1e7`, with `0.494` and `0.532` of the mass below it.
-  Filed upstream: [statrs#434](https://github.com/statrs-dev/statrs/issues/434). `entropy` is a difference of log-gamma and digamma
-  terms that cancels: `3.5e-10` relative at `Beta(1e6, 1e6)`, `2.4e-9` at `Beta(3e5, 9.7e6)`. The
-  audited range of the inverses and `median` is shapes to `1e3`.
+* **`Beta.entropy` at very large shapes**: it is a difference of log-gamma and digamma terms that cancels:
+  `3.5e-10` relative at `Beta(1e6, 1e6)`, `2.4e-9` at `Beta(3e5, 9.7e6)`.
 * **`LogNormal.pdf` underflows in a left-tail band**: it returns `0.0` across up to 49 decades where
   the density is finite and representable: `LogNormal(0, 5).pdf(1.38e-87)` is `0.0` against a true
   `2.11e-262`. `log_pdf` is exact there (`-602.55` at that point) and is the workaround.

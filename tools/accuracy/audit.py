@@ -3906,15 +3906,6 @@ def audit_registry(
             yield from found
 
 
-_STATRS_435 = "statrs #435, inverse_cdf does not terminate in the deep tail"
-
-# `beta.rs` still delegates to statrs' `ContinuousCDF::inverse_cdf`, which does not return for a
-# deep-tail quantile at a large shape (`Beta(200, 2).ppf(1e-100)`, confirmed 2026-09-13 on `main`).
-KNOWN_HANGS: dict[str, str] = {"Beta.ppf": _STATRS_435, "Beta.isf": _STATRS_435}
-"""Probes the sweep cannot run because the *library* does not return, keyed `<Distribution>.<method>`.
-Recorded in the report with their reason rather than dropped; `--skip` replaces them at the CLI."""
-
-
 def unaudited_distributions(registry: tuple[DistributionSpec, ...]) -> list[str]:
     """Exported concrete distributions with no oracle in `registry`.
 
@@ -3948,7 +3939,7 @@ def main(
     seed: int = DEFAULT_SEED,
     output: Path = DEFAULT_OUTPUT,
     controls: bool = True,
-    skip: Annotated[tuple[str, ...] | None, _MULTI_VALUE] = None,
+    skip: Annotated[tuple[str, ...], _MULTI_VALUE] = (),
 ) -> int:
     """Run the audit and write the report.
 
@@ -3962,8 +3953,7 @@ def main(
         seed: RNG seed, so a finding can be re-probed.
         output: Report path.
         controls: Run the two instrument self-tests first; `--no-controls` skips them.
-        skip: `Dist.method` pairs to skip, replacing the `KNOWN_HANGS` defaults. A bare `--skip`
-            replaces them with nothing, which runs the methods those defaults protect against.
+        skip: `Dist.method` pairs to skip, recorded in the report with their reason. Defaults to none.
     """
     control_results: list[ControlResult] = []
     if controls:
@@ -3988,9 +3978,8 @@ def main(
             print(f"no distribution matched {sorted(wanted)}. Available: {', '.join(available)}")
             return 1
 
-    skipped = KNOWN_HANGS if skip is None else dict.fromkeys(skip, "requested on the command line")
-    # A typo here is silent otherwise: the key matches nothing, the method runs, and for the
-    # `KNOWN_HANGS` pair that means the sweep never returns.
+    skipped = dict.fromkeys(skip, "requested on the command line")
+    # A typo here is silent otherwise: the key matches nothing and the method runs.
     if unknown := sorted(set(skipped) - auditable):
         print(f"--skip names no audited method: {', '.join(unknown)}. Expected `<Distribution>.<method>`.")
         return 1

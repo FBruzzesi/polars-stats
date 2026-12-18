@@ -1,8 +1,8 @@
 //! `StudentsT(dof, loc, scale)` is evaluated here rather than through statrs' `StudentsT`: its density switches to the
 //! normal from `dof = 1e8`, which is unboundedly off in the polynomial tails; its `cdf` squares the standardised point,
-//! which overflows to a tail of `0` past `|t| ~ 1.3e154`; and its `inverse_cdf` is the incomplete-beta inverse that
-//! hangs `Beta.ppf`. The tails are `beta.rs`'s log-space incomplete beta at `x = dof / (dof + t^2)`, with
-//! `y = t^2 / (dof + t^2)` formed directly beside it.
+//! which overflows to a tail of `0` past `|t| ~ 1.3e154`; and its `inverse_cdf` is statrs' incomplete-beta inverse,
+//! which can panic or never return. The tails are `beta.rs`'s log-space incomplete beta at `x = dof / (dof + t^2)`,
+//! with `y = t^2 / (dof + t^2)` formed directly beside it.
 
 use std::borrow::Cow;
 use std::f64::consts::{LN_2, SQRT_2};
