@@ -135,8 +135,8 @@ _LARGE_COUNT_QUANTILES = [1e-9, 1e-4, 0.025, 0.3, 0.5, 0.7, 0.975, 1 - 1e-4, 1 -
 @pytest.mark.parametrize("n", [10**5, 10**7, 10**9])
 @pytest.mark.parametrize("method", ["ppf", "isf"])
 def test_quantiles_are_scipys_support_points_at_large_counts(method: Method, n: int, p: float) -> None:
-    """Integer equality, where `_NS` stops at 10. Only the inverses: past `n ~ 1e5` scipy's own `cdf` and `sf` are
-    further from the exact value than this library's, so those are pinned to mpmath in `precision_test.py`."""
+    """Integer equality, where `_NS` stops at 10. Only the inverses: scipy's `cdf` and `sf` are `9.2e-9` relative from
+    the exact value at `(10**9, 0.3)`, so those are pinned to mpmath in `precision_test.py`."""
     got = pl.DataFrame({"q": _LARGE_COUNT_QUANTILES}).select(r=getattr(Binomial(n, p), method)(pl.col("q")))["r"]
     assert got.to_list() == getattr(scipy_binom(n, p), method)(_LARGE_COUNT_QUANTILES).tolist()
 

@@ -16,7 +16,7 @@ import math
 import subprocess
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, TypedDict, TypeVar
 
 import polars as pl
 import pytest
@@ -147,7 +147,7 @@ def test_beta_density_keeps_its_digits_at_large_shapes(shape: float, expected: f
     ],
 )
 def test_beta_keeps_the_rounding_of_its_shape_sum(
-    a: float, b: float, x: float, pdf: float, tail: str, expected: float
+    a: float, b: float, x: float, pdf: float, tail: Literal["cdf", "sf"], expected: float
 ) -> None:
     """`a + b` is not a float here, and its rounding alone moves these by `1e-11`. Values are 60-digit mpmath."""
     dist = Beta(a=a, b=b)
