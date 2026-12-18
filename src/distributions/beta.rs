@@ -133,7 +133,7 @@ pub(super) struct IncompleteBeta {
     b: f64,
     sum: f64,
     /// `a + b` less its rounded [`Self::sum`], exactly.
-    sum_error: f64,
+    sum_correction: f64,
     prefactor: LnPrefactor,
     /// `-ln(s B(a, b))` for the smaller shape `s`, relatively exact, where `s <= 1` and its series reads it.
     small_series: Option<f64>,
@@ -182,7 +182,7 @@ impl IncompleteBeta {
             a,
             b,
             sum,
-            sum_error: small - (sum - large),
+            sum_correction: small - (sum - large),
             prefactor,
             small_series: small_offset.filter(|_| small <= 1.0),
             large_series: OnceCell::new(),
@@ -226,9 +226,9 @@ impl IncompleteBeta {
     /// would cost `1e-11` relative at shapes of `1e9`.
     fn excess(&self, x: f64, y: f64) -> f64 {
         if x <= y {
-            (-self.sum).mul_add(x, self.a) - self.sum_error * x
+            (-self.sum).mul_add(x, self.a) - self.sum_correction * x
         } else {
-            self.sum.mul_add(y, -self.b) + self.sum_error * y
+            self.sum.mul_add(y, -self.b) + self.sum_correction * y
         }
     }
 
