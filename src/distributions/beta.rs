@@ -122,11 +122,9 @@ enum LnPrefactor {
 ///
 /// Every evaluation takes the point twice, as `x` and as its complement `y = 1 - x`, and reads each logarithm
 /// off whichever of the two is the smaller, so a caller holding only `y` exactly never forms `1 - y`.
-// TODO(FBruzzesi): Drop the series and the continued fraction for statrs' once one release has both the fix for the
-// truncated fraction, https://github.com/statrs-dev/statrs/issues/434, and log-space tails,
-// https://github.com/statrs-dev/statrs/issues/338. The first alone frees only the linear `cdf` / `sf`, which removes
-// no code: the log tails, `NegativeBinomial` and `StudentsT` need the second, and the densities keep the prefactor.
-// The precision tests are the bar.
+// TODO(FBruzzesi): Drop the series and the continued fraction for statrs' once one release has both the truncation fix,
+// https://github.com/statrs-dev/statrs/issues/434, and log-space tails, https://github.com/statrs-dev/statrs/issues/338:
+// the first alone removes no code. The precision tests are the bar.
 #[derive(Clone)]
 pub(super) struct IncompleteBeta {
     a: f64,
@@ -142,8 +140,8 @@ pub(super) struct IncompleteBeta {
     large_series: OnceCell<f64>,
 }
 
-/// Terms after which the series or the continued fraction gives up and answers `NaN`, `3.5 ms` of work. Only a point
-/// at the mean itself, `lambda = 0`, needs many: the continued fraction takes 551 terms at `a = b = 1e6` and about
+/// Terms after which the series or the continued fraction gives up and answers `NaN`, `3.5 ms` of work. Only points
+/// next to the mean, `lambda ~ 0`, need many: the continued fraction takes 551 terms at `a = b = 1e6` and about
 /// `4.4 (a + b)^(1/3)` beyond, so it answers there up to `a + b ~ 1e16`; 1.4 standard deviations away takes 155 at
 /// `1e6`.
 const MAX_TERMS: u32 = 1_000_000;

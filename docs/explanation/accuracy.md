@@ -7,8 +7,8 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the inverses
-and `entropy` of `Beta` accuracy is largely inherited: where `statrs` is good, so is this library,
+The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal`, the inverses of
+`Beta` and the `entropy` of `Beta` and `Binomial` accuracy is largely inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
 structural. This page states the posture, the tolerances, and every limit worth knowing.
@@ -251,10 +251,11 @@ inherited limits below.
   a log-space regularized incomplete beta**: DLMF 8.17.7's power series where the first shape is at most `1`, DiDonato
   and Morris' continued fraction (TOMS 708 `bfrac`) otherwise, and a prefactor in Stirling's form from shapes of `10`,
   which has no `ln_gamma`-sized terms to cancel. The log probes agree with the oracle to `2e-14` relative. Its one cost
-  is a point exactly at the mean, `x = a / (a + b)`, where the continued fraction runs longest and its rounding grows
-  with the shapes: `0.2 ms` a row at `a = b = 1e12`, and `1.9 ms` and `1.5e-13` relative at `1e15`. From `a + b ~ 2e16`
-  it stops at a million terms and answers `NaN` there, and so does a `Binomial` quantile whose search meets that point,
-  as `median` does; one standard deviation away takes microseconds. `pdf`, `pmf`, `cdf` and `sf` are the
+  is next to the mean, `x = a / (a + b)`, where the continued fraction runs longest and its rounding grows with the
+  shapes: `0.2 ms` a row at `a = b = 1e12`, and `1.9 ms` and `1.5e-13` relative at `1e15`. From `a + b ~ 2e16` it
+  stops at a million terms and answers `NaN` there, within `0.01` standard deviations of the mean at `1e17`, and so
+  does a `Binomial` quantile whose search meets such a point, as `median` does; one standard deviation away takes
+  microseconds. `pdf`, `pmf`, `cdf` and `sf` are the
   exponentials of their logs, as for `Gamma`: `Beta`'s density holds `5e-13` relative over random shapes to `1e9`, worst
   where it is near `1e-213`, and its tails `1e-13` within six standard deviations of the mean.
 
