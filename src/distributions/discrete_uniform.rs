@@ -1,4 +1,6 @@
-use polars::prelude::arity::{try_ternary_elementwise, unary_elementwise};
+use polars::prelude::arity::{
+    try_ternary_elementwise, unary_elementwise, unary_elementwise_values,
+};
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution;
@@ -265,17 +267,38 @@ fn isf_value(s: &Support, q: f64) -> Option<f64> {
 }
 
 /// The evaluation-point column in the arithmetic its dtype earns: integer dtypes stay exact, with
-/// `UInt64` on its own accessor so a value above `i64::MAX` reaches [`Point::Int`] via `i128`.
+/// `UInt64` on its own accessor so a value above `i64::MAX` reaches [`Point::Int`] via `i128`, and the
+/// two 128-bit dtypes clamped to one past each `Int64` end. The bounds fit `Int64`, so every point
+/// beyond that answers as the first one past the end does, and [`place`] counts from it without
+/// overflowing `i128`.
 enum Points {
     Float(Float64Chunked),
     Int(Int64Chunked),
     Wide(UInt64Chunked),
+    Clamped(Int128Chunked),
 }
+
+const CLAMP_LOW: i128 = i64::MIN as i128 - 1;
+const CLAMP_HIGH: i128 = i64::MAX as i128 + 1;
 
 fn coerce_points(value: &Series) -> PolarsResult<Points> {
     let dtype = value.dtype();
     if dtype == &DataType::UInt64 {
         return Ok(Points::Wide(value.u64()?.clone()));
+    }
+    if dtype == &DataType::Int128 {
+        return Ok(Points::Clamped(
+            value
+                .i128()?
+                .apply_values(|v| v.clamp(CLAMP_LOW, CLAMP_HIGH)),
+        ));
+    }
+    if dtype == &DataType::UInt128 {
+        return Ok(Points::Clamped(
+            unary_elementwise_values::<_, Int128Type, _>(value.u128()?, |v| {
+                v.min(CLAMP_HIGH as u128) as i128
+            }),
+        ));
     }
     if dtype.is_integer() {
         return Ok(Points::Int(value.cast(&DataType::Int64)?.i64()?.clone()));
@@ -306,8 +329,20 @@ where
         Points::Wide(v) => unary_elementwise(&v, |opt| {
             opt.and_then(|v| body(&support, Point::Int(v.into())))
         }),
+        Points::Clamped(v) => point_keyed_clamped(&v, &support, &body),
     };
     Ok(out.into_series())
+}
+
+/// The constant-bounds loop over [`Points::Clamped`]. `#[inline(never)]` keeps a fourth copy of
+/// `body` out of [`point_keyed_scalar`], where it would keep `body` from inlining into the `Int64`
+/// loop.
+#[inline(never)]
+fn point_keyed_clamped<Body>(v: &Int128Chunked, support: &Support, body: &Body) -> Float64Chunked
+where
+    Body: Fn(&Support, Point) -> Option<f64>,
+{
+    unary_elementwise(v, |opt| opt.and_then(|v| body(support, Point::Int(v))))
 }
 
 /// `value_keyed_ternary` with the point kept in its own arithmetic, for the six methods with an
@@ -338,6 +373,9 @@ where
         })?,
         Points::Wide(v) => try_ternary_elementwise(&v, &min, &max, |v, lo, hi| {
             per_row(v.map(|v| Point::Int(v.into())), lo, hi, &body)
+        })?,
+        Points::Clamped(v) => try_ternary_elementwise(&v, &min, &max, |v, lo, hi| {
+            per_row(v.map(Point::Int), lo, hi, &body)
         })?,
     };
     Ok(out.into_series())

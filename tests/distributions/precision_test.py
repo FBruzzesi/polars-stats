@@ -42,6 +42,7 @@ from polars_stats import (
     Triangular,
     Weibull,
 )
+from tests._polars_compat import available_dtypes
 from tests._registry import DRIVER_REGIMES, MOMENTS, SPECS_BY_NAME
 
 if TYPE_CHECKING:
@@ -511,6 +512,53 @@ def test_discreteuniform_log_saturation_zone_reads_the_tail(method: Method, n: i
     point = float(hi - 1) if method == "log_cdf" else float(lo)
     got = pl.DataFrame({"x": [point]}).select(r=getattr(DiscreteUniform(min=lo, max=hi), method)("x"))["r"][0]
     assert got == pytest.approx(math.log1p(-1.0 / n), rel=1e-15)
+
+
+def _discreteuniform_oracle(method: Method, lo: int, hi: int, point: int) -> float:
+    """`method` at `point` from Python integers, so no point is ever narrowed."""
+    n = hi - lo + 1
+    cdf = Fraction(min(max(point - lo + 1, 0), n), n)
+    probabilities = {"pmf": Fraction(int(lo <= point <= hi), n), "cdf": cdf, "sf": 1 - cdf}
+    probability = probabilities[method.removeprefix("log_")]
+    if not method.startswith("log_"):
+        return float(probability)
+    return math.log(probability) if probability else -math.inf
+
+
+_POINTS_128_BIT: dict[str, list[tuple[int, int, list[int | None]]]] = {
+    "Int128": [
+        (1, 6, [-(2**70), 0, 1, 6, 7, 2**63 - 1, 2**70, None]),
+        (2**63 - 3, 2**63 - 1, [2**63 - 1, 2**63]),
+        (-5, 6, [-(2**127), 2**127 - 1]),
+        (-(2**63), -(2**63) + 2, [-(2**127), -(2**63) - 1, -(2**63)]),
+    ],
+    "UInt128": [
+        (1, 6, [0, 1, 6, 2**70, 2**128 - 1, None]),
+        (-5, 6, [0, 2**128 - 1]),
+    ],
+}
+
+
+@pytest.mark.parametrize("method", ["pmf", "log_pmf", "cdf", "log_cdf", "sf", "log_sf"])
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("dtype", "lo", "hi", "points"),
+    [
+        pytest.param(dtype, lo, hi, points, id=f"{dtype}-[{lo}, {hi}]")
+        for name, cases in _POINTS_128_BIT.items()
+        for dtype in available_dtypes(name)
+        for lo, hi, points in cases
+    ],
+)
+def test_discreteuniform_answers_every_128_bit_point(
+    dtype: pl.DataType, lo: int, hi: int, points: list[int | None], regime: Regime, method: Method
+) -> None:
+    """A 128-bit point beyond `Int64` gets its answer, not the `null` reserved for a missing point."""
+    dist = _spelled(DiscreteUniform, regime, lo, hi)
+    got = pl.DataFrame({"x": pl.Series(points, dtype=dtype)}).select(r=getattr(dist, method)("x"))["r"].to_list()
+    assert [v is None for v in got] == [p is None for p in points]
+    expected = [_discreteuniform_oracle(method, lo, hi, p) for p in points if p is not None]
+    assert [v for v in got if v is not None] == pytest.approx(expected, rel=1e-15, abs=0.0)
 
 
 # --------------------------------------------------------------------------------------------------
