@@ -646,15 +646,12 @@ def test_the_whole_u64_range_of_a_trial_count_is_accepted() -> None:
     assert all(0 <= drawn <= n for drawn, n in zip(got["draw"].to_list(), trials, strict=True))
 
 
-def test_the_binomial_entropy_raises_at_the_u64_maximum() -> None:
-    """statrs iterates `(0..n + 1)`, which wraps to an empty range at `u64::MAX` in release.
-
-    It returned a confident `0.0` where the true value is ~22.9 nats. The one value the test above
-    cannot extend to entropy, refused loudly instead.
-    """
+def test_the_binomial_entropy_is_finite_at_the_u64_maximum() -> None:
+    """`n + 1` wraps at `u64::MAX`, where a support sum over `0..n + 1` would be empty and return `0.0`."""
     frame = pl.DataFrame({"n": [2**64 - 1], "p": [0.5]}, schema={"n": pl.UInt64, "p": pl.Float64})
-    with pytest.raises(pl.exceptions.ComputeError, match="overflows the entropy support sum"):
-        frame.select(r=Binomial(pl.col("n"), pl.col("p")).entropy())
+    got = frame.select(r=Binomial(pl.col("n"), pl.col("p")).entropy()).item()
+    assert math.isfinite(got)
+    assert got > 0.0
 
 
 def test_a_null_dtype_trial_count_column_propagates() -> None:

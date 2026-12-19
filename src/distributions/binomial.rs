@@ -1,21 +1,21 @@
 //! The tails and quantiles of `Binomial(n, p)` read `beta.rs`'s incomplete beta at `x = p`: `P(X > k) = I_p(k + 1, n - k)`
 //! and `P(X <= k)` is its complement. The textbook cdf `I_{1-p}(n - k, k + 1)` rounds `1 - p` to `1` at a tiny `p` and
-//! loses the whole upper tail. The mass is Loader's saddle-point form. Only `entropy` runs statrs.
+//! loses the whole upper tail. The mass is Loader's saddle-point form.
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use rand_distr::Binomial as BinomialSampler;
-use statrs::distribution::Binomial as StatrsBinomial;
-use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::beta::{ln_complements, IncompleteBeta};
-use crate::distributions::gamma::{scaled_ln_1p_mx, stirling_remainder, LN_2PI, STIRLING_FROM};
+use crate::distributions::gamma::{
+    scaled_ln_1p_mx, stirling_remainder, LN_2PI, LN_2PI_E, STIRLING_FROM,
+};
 use crate::distributions::{
     coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, ln_quotient, param_keyed,
-    validated_pair, value_keyed_scalar, value_keyed_ternary, DiscreteTails, ParamDomain, Tail,
-    Tails,
+    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, entropy_from_the_mode, ln_quotient,
+    param_keyed, polynomial, validated_pair, value_keyed_scalar, value_keyed_ternary,
+    DiscreteTails, ParamDomain, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,
@@ -354,22 +354,50 @@ fn binomial_params(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_n, check_params)
 }
 
-/// Shannon entropy (nats) as the exact support sum `-sum_k pmf(k) ln pmf(k)`, which has no Polars
-/// expression to move to. `n == u64::MAX` is refused here and nowhere else: it is a valid trial count
-/// for every other method, but `statrs` iterates `0..n + 1`, which wraps to an empty range and returns
-/// a confident `0.0`.
+/// From this variance `v = n p q` the entropy is its asymptotic series, truncated `7e-17` relative here and falling as
+/// `v^-5`; below it the support sum, whose length grows as `sqrt(v)`.
+const ENTROPY_SERIES_FROM: f64 = 1e3;
+
+/// The coefficients `c_j` of `v^-j`, `j = 1..=4`, the asymptotic series adds to `ln(2 pi e v) / 2`, each a polynomial
+/// in `p q`, lowest power first: Stirling's series of `ln X!` and `ln (n - X)!` expanded about `n p` and `n q` and
+/// averaged over the binomial central moments. At `p q = 0` they are `Poisson`'s, negated.
+const ENTROPY_SERIES: [&[f64]; 4] = [
+    &[-1.0 / 12.0, 1.0 / 3.0],
+    &[-1.0 / 24.0, 1.0 / 6.0, -1.0 / 12.0],
+    &[-19.0 / 360.0, 17.0 / 60.0, -1.0 / 3.0, 1.0 / 90.0],
+    &[
+        -9.0 / 80.0,
+        23.0 / 30.0,
+        -22.0 / 15.0,
+        2.0 / 3.0,
+        1.0 / 120.0,
+    ],
+];
+
+/// Shannon entropy (nats), the same for `p` and `1 - p`, so read at the smaller: `1 - p` is exact from `p = 1 / 2` up.
+/// A point mass is `0`, where the sum's first term would be `0 * -inf`.
+fn entropy(n: u64, p: f64) -> f64 {
+    let p = p.min(1.0 - p);
+    if n == 0 || p == 0.0 {
+        return 0.0;
+    }
+    let binomial = Binomial::new(n, p);
+    let n = n as f64;
+    let bernoulli_variance = p * binomial.q;
+    let variance = n * bernoulli_variance;
+    if variance >= ENTROPY_SERIES_FROM {
+        let inverse_variance = variance.recip();
+        let coefficients = ENTROPY_SERIES.map(|c| polynomial(c, bernoulli_variance));
+        return 0.5 * (LN_2PI_E + variance.ln())
+            + polynomial(&coefficients, inverse_variance) * inverse_variance;
+    }
+    entropy_from_the_mode(|k| binomial.ln_mass(k), (n * p).floor(), n)
+}
+
+/// Shannon entropy (nats): the support sum below [`ENTROPY_SERIES_FROM`] has no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn binomial_entropy(inputs: &[Series]) -> PolarsResult<Series> {
     param_keyed(inputs, coerce_n, coerce_f64, check_params, |n, p| {
-        // TODO(FBruzzesi): Remove once fixed upstream in statrs: https://github.com/statrs-dev/statrs/issues/449
-        polars_ensure!(
-            n != u64::MAX,
-            ComputeError: "n = {} overflows the entropy support sum: statrs iterates 0..=n via n + 1, which wraps at u64::MAX", n
-        );
-        // statrs takes `(p, n)`.
-        Ok(StatrsBinomial::new(p, n)
-            .map_err(|e| polars_err!(ComputeError: "{e}"))?
-            .entropy()
-            .expect("Binomial::entropy is Some for every valid (n, p)"))
+        Ok(entropy(n, p))
     })
 }
