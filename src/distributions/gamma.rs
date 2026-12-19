@@ -5,7 +5,7 @@
 //! off at `shape = 1e8`, their `1 - P` leaves the upper tail `1.5e-7` off at `shape = 1e-8`, and
 //! they return `0` once the prefactor drops below `e^-709.78`, where the answer is still representable.
 
-use std::f64::consts::{FRAC_2_SQRT_PI, LN_2, SQRT_2, TAU};
+use std::f64::consts::{EULER_GAMMA, FRAC_2_SQRT_PI, LN_2, SQRT_2, TAU};
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
@@ -55,7 +55,6 @@ fn gamma_params(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
 }
 
-const EULER: f64 = 0.5772156649015329;
 pub(super) const LN_2PI: f64 = 1.8378770664093453;
 
 /// Below this `|a|` the Taylor series of `ln Gamma(1 + a)` keeps full relative precision, where
@@ -92,7 +91,7 @@ const LN_GAMMA_1P_SERIES: [f64; 23] = [
 
 /// `ln Gamma(1 + a)` below [`LN_GAMMA_1P_SERIES_BELOW`], relatively exact as `a -> 0`.
 fn ln_gamma_1p_series(a: f64) -> f64 {
-    a * (-EULER + a * polynomial(&LN_GAMMA_1P_SERIES, a))
+    a * (-EULER_GAMMA + a * polynomial(&LN_GAMMA_1P_SERIES, a))
 }
 
 /// From this shape the prefactor is read off Stirling's formula, which cancels the `a ln a` terms
