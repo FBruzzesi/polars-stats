@@ -545,15 +545,15 @@ _POINTS_128_BIT: dict[str, list[tuple[int, int, list[int | None]]]] = {
     ("dtype", "lo", "hi", "points"),
     [
         pytest.param(dtype, lo, hi, points, id=f"{dtype}-[{lo}, {hi}]")
-        for name, cases in _POINTS_128_BIT.items()
-        for dtype in available_dtypes(name)
+        for dtype_name, cases in _POINTS_128_BIT.items()
+        for dtype in available_dtypes(dtype_name)
         for lo, hi, points in cases
     ],
 )
 def test_discreteuniform_answers_every_128_bit_point(
     dtype: pl.DataType, lo: int, hi: int, points: list[int | None], regime: Regime, method: Method
 ) -> None:
-    """A 128-bit point beyond `Int64` gets its answer, not the `null` reserved for a missing point."""
+    """A 128-bit point beyond `Int64` answers exactly; only a missing point gives `null`."""
     dist = _spelled(DiscreteUniform, regime, lo, hi)
     got = pl.DataFrame({"x": pl.Series(points, dtype=dtype)}).select(r=getattr(dist, method)("x"))["r"].to_list()
     assert [v is None for v in got] == [p is None for p in points]
