@@ -770,7 +770,8 @@ print(*map(repr, frame.select(ps.Binomial(pl.col("n"), pl.col("p")).entropy()).t
 
 
 def test_binomial_entropy_answers_at_any_trial_count(tmp_path: Path) -> None:
-    """Every row is finite, and the two at `p = 1 - 2**-53`, whose mode is next to `n`, match the mpmath oracle.
+    """Every row is finite, and three match the mpmath oracle: a support sum at `n = 2**64 - 1`, and both rows at
+    `p = 1 - 2**-53`, whose mode is next to `n`.
 
     In a subprocess with a timeout, so a sum that never returns fails the test instead of hanging the suite; run
     outside the checkout so it imports the installed build. `n` goes in as a `UInt64` column, since a Python `int`
@@ -787,6 +788,7 @@ def test_binomial_entropy_answers_at_any_trial_count(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr[-400:]
     got = dict(zip(_BINOMIAL_ENTROPY_FAR_PARAMS, map(float, proc.stdout.split()), strict=True))
     assert all(map(math.isfinite, got.values())), got
+    assert got[2**64 - 1, 1e-18] == pytest.approx(2.8717329288348033, rel=1e-14, abs=0.0)
     assert got[10**17, 1 - 2**-53] == pytest.approx(2.6146177939438804, rel=1e-14, abs=0.0)
     assert got[2**64 - 1, 1 - 2**-53] == pytest.approx(5.2312073262399472, rel=1e-14, abs=0.0)
 
