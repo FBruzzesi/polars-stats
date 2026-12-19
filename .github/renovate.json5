@@ -28,7 +28,8 @@
   // A release must be two days old before Renovate proposes it, time for a compromised release to be caught and yanked.
   minimumReleaseAge: '2 days',
   // Refreshes the transitive pins in uv.lock and Cargo.lock that no direct update touches. Renovate cannot age these
-  // pins, so the age gate is left to the package manager: uv applies `exclude-newer` from pyproject.toml.
+  // pins, so the age gate is left to the package managers: `exclude-newer` in pyproject.toml for uv,
+  // `global-min-publish-age` in .cargo/config.toml for cargo.
   lockFileMaintenance: {
     enabled: true,
     minimumReleaseAge: null,

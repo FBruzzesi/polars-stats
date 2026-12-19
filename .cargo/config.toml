@@ -1,0 +1,3 @@
+# Never resolve a crate younger than two days, the same gate as minimumReleaseAge in .github/renovate.json5.
+[registry]
+global-min-publish-age = "2 days"
