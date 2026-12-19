@@ -68,9 +68,9 @@ class Binomial(DiscreteDistribution):
         return self._moment(self._n * self._p * (1 - self._p))
 
     def entropy(self) -> pl.Expr:
-        """Shannon entropy in nats, the exact support sum ``-sum_k pmf(k) log pmf(k)``.
+        """Shannon entropy in nats, the support sum ``-sum_k pmf(k) log pmf(k)``.
 
-        ``0`` at the degenerate endpoints ``p in {0, 1}``. There is no closed form, so ``binomial_entropy``
-        evaluates the sum in Rust.
+        ``0`` at the degenerate endpoints ``p in {0, 1}``. There is no closed form, so ``binomial_entropy`` evaluates
+        it in Rust.
         """
         return self._param_plugin("entropy")

@@ -705,6 +705,94 @@ def test_binomial_entropy_survives_an_underflowing_mass_term(n: int, p: float) -
     assert got == pytest.approx(float(scipy_binom.entropy(n, p)), rel=1e-8)
 
 
+# 40-digit mpmath support sums. The last three have a variance below `20` at an `n` in the millions.
+@pytest.mark.parametrize(
+    ("n", "p", "expected"),
+    [
+        (10_000, 0.5, 5.3309615377993187),
+        (100_000, 0.3, 6.3950767566133665),
+        (10**6, 1e-4, 3.7206363205978773),
+        (10**6, 0.5, 7.6335466316267812),
+        (10**7, 0.5, 8.7848391781238865),
+        (2 * 10**7, 1e-7, 1.7048826093505606),
+        (2 * 10**6, 4e-6, 2.4474308984566900),
+        (2 * 10**6, 1e-5, 2.9125215274209364),
+    ],
+)
+def test_binomial_entropy_matches_the_oracle(n: int, p: float, expected: float) -> None:
+    got = pl.DataFrame({"_": [0]}).select(v=Binomial(n, p).entropy()).item(0, "v")
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+# 50-digit mpmath support sums at a variance of `999` and of about `1001`, where the sum hands over to the series.
+@pytest.mark.parametrize(
+    ("n", "p", "expected"),
+    [
+        (3_996, 0.5, 4.8723159173075698),
+        (4_004, 0.5, 4.8733159176617523),
+        (11_100, 0.1, 4.872262508382349),
+        (11_123, 0.1, 4.8732975830339109),
+        (1_000_000, 1e-3, 4.872232797476059),
+        (1_002_100, 1e-3, 4.8732818708011101),
+    ],
+)
+def test_binomial_entropy_matches_the_oracle_either_side_of_the_series(n: int, p: float, expected: float) -> None:
+    got = pl.DataFrame({"_": [0]}).select(v=Binomial(n, p).entropy()).item(0, "v")
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+@pytest.mark.parametrize("n", [10, 10**4, 10**8])
+def test_binomial_entropy_is_symmetric_in_p(n: int) -> None:
+    got = pl.DataFrame({"_": [0]}).select(low=Binomial(n, 0.25).entropy(), high=Binomial(n, 0.75).entropy())
+    assert got["low"].item() == got["high"].item()
+
+
+@pytest.mark.parametrize(("n", "p"), [(0, 0.3), (10, 0.0), (10, 1.0)])
+def test_binomial_entropy_of_a_point_mass_is_zero(n: int, p: float) -> None:
+    assert pl.DataFrame({"_": [0]}).select(v=Binomial(n, p).entropy()).item(0, "v") == 0.0
+
+
+_BINOMIAL_ENTROPY_FAR_PARAMS = [
+    (10**9, 0.5),
+    (10**12, 0.5),
+    (2**64 - 1, 0.5),
+    (2**64 - 1, 1e-18),
+    (10**17, 1 - 2**-53),
+    (2**64 - 1, 1 - 2**-53),
+]
+_BINOMIAL_ENTROPY_FAR_PROBE = f"""
+import polars as pl
+import polars_stats as ps
+n, p = zip(*{_BINOMIAL_ENTROPY_FAR_PARAMS!r})
+frame = pl.DataFrame({{"n": n, "p": p}}, schema={{"n": pl.UInt64, "p": pl.Float64}})
+print(*map(repr, frame.select(ps.Binomial(pl.col("n"), pl.col("p")).entropy()).to_series()), flush=True)
+"""
+
+
+def test_binomial_entropy_answers_at_any_trial_count(tmp_path: Path) -> None:
+    """Every row is finite, and three match the mpmath oracle: a support sum at `n = 2**64 - 1`, and both rows at
+    `p = 1 - 2**-53`, whose mode is next to `n`.
+
+    In a subprocess with a timeout, so a sum that never returns fails the test instead of hanging the suite; run
+    outside the checkout so it imports the installed build. `n` goes in as a `UInt64` column, since a Python `int`
+    parameter stops at `2**63 - 1`.
+    """
+    proc = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _BINOMIAL_ENTROPY_FAR_PROBE],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr[-400:]
+    got = dict(zip(_BINOMIAL_ENTROPY_FAR_PARAMS, map(float, proc.stdout.split()), strict=True))
+    assert all(map(math.isfinite, got.values())), got
+    assert got[2**64 - 1, 1e-18] == pytest.approx(2.8717329288348033, rel=1e-14, abs=0.0)
+    assert got[10**17, 1 - 2**-53] == pytest.approx(2.6146177939438804, rel=1e-14, abs=0.0)
+    assert got[2**64 - 1, 1 - 2**-53] == pytest.approx(5.2312073262399472, rel=1e-14, abs=0.0)
+
+
 # --------------------------------------------------------------------------------------------------
 # Cauchy: the tails where `0.5 - atan(z) / pi` cancels and `tan(pi (q - 1/2))` loses a small `q`.
 #

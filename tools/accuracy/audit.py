@@ -126,10 +126,6 @@ the worst probe in the sweep, so a `1e-10` claim is the one thing that would be 
 LOG_RTOL = 1e-9
 """Log-scale methods, where a log-gamma prefactor sets the achievable number of digits."""
 
-ENTROPY_SUM_RTOL = 1e-8
-"""Binomial's support-sum entropy. `statrs`' `ln_pmf` composes `ln_binomial` with `(n - k) * (1 - p).ln()`,
-measured at `5.0e-9`, and the entropy accumulates `n + 1` such terms."""
-
 DISCRETE_PPF_RTOL = 1e-6
 """Discrete `ppf`: a binary search resolved to the cdf's own precision at a step boundary."""
 
@@ -1743,13 +1739,23 @@ def binomial_isf(params: Params, q: float) -> mp.mpf:
 
 
 def binomial_entropy(params: Params, _x: float) -> mp.mpf:
-    """`-sum_k pmf(k) ln pmf(k)` over the whole support, the sum statrs evaluates."""
-    n = int(params[0])
-    total = mp.mpf(0)
-    for k in range(n + 1):
+    """`-sum_k pmf(k) ln pmf(k)` outward from the mode, until a term is at most `1e-45` of the sum."""
+    n, p = int(params[0]), params[1]
+
+    def term(k: int) -> mp.mpf:
         mass = binomial_pmf(params, float(k))
-        if mass > 0:
-            total -= mass * mp.log(mass)
+        return -mass * mp.log(mass) if mass > 0 else mp.mpf(0)
+
+    mode = min(math.floor((n + 1) * p), n)
+    total = term(mode)
+    for direction in (-1, 1):
+        k = mode + direction
+        while 0 <= k <= n:
+            step = term(k)
+            total += step
+            if step <= mp.mpf(10) ** -45 * total:
+                break
+            k += direction
     return total
 
 
@@ -2641,8 +2647,8 @@ def moments(
 def replacing(specs: tuple[AuditedMethod, ...], *replacements: AuditedMethod) -> tuple[AuditedMethod, ...]:
     """Replace entries of a [`moments`] tuple by name, keeping the order.
 
-    Two distributions need it: Beta's `median` has no closed form (it inherits `ppf(0.5)`, so its
-    oracle is the seeded inverse), and Binomial's `entropy` oracle is an `O(n)` support sum.
+    Beta's `median` needs it: there is no closed form (it inherits `ppf(0.5)`), so its oracle is the
+    seeded inverse.
     """
     by_name = {spec.name: spec for spec in replacements}
     return tuple(by_name.get(spec.name, spec) for spec in specs)
@@ -3077,15 +3083,12 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 AuditedMethod("log_sf", stable_log(binomial_sf, binomial_cdf), LOG_RTOL, discrete_points),
                 AuditedMethod("ppf", binomial_ppf, DISCRETE_PPF_RTOL, discrete_quantile_points),
                 AuditedMethod("isf", binomial_isf, DISCRETE_PPF_RTOL, survival_points),
-                *replacing(
-                    moments(
-                        mean=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]),
-                        variance=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]) * (1 - mp.mpf(p[1])),
-                        median=at_median(binomial_ppf),
-                        entropy=binomial_entropy,
-                        tolerance=SPECIAL_RTOL,
-                    ),
-                    AuditedMethod("entropy", binomial_entropy, ENTROPY_SUM_RTOL, max_first_param=1000.0),
+                *moments(
+                    mean=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]),
+                    variance=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]) * (1 - mp.mpf(p[1])),
+                    median=at_median(binomial_ppf),
+                    entropy=binomial_entropy,
+                    tolerance=SPECIAL_RTOL,
                 ),
             ),
         ),
