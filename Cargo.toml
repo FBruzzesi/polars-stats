@@ -55,7 +55,7 @@ rand_distr = "0.6"
 rand_pcg = "0.10"
 
 [profile.release]
-lto = "thin"  # "fat" is more aggressive; see trade-off
+lto = "fat"
 codegen-units = 1
 strip = true  # smaller wheel; drops debug symbols only
 
