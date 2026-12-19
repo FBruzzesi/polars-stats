@@ -92,6 +92,16 @@
       ],
     },
     {
+      // 0.29.3 builds macOS wheels that overflow the stack on import; any other release gets its PR as usual.
+      matchManagers: [
+        'cargo',
+      ],
+      matchPackageNames: [
+        'pyo3',
+      ],
+      allowedVersions: '!/^0\\.29\\.3$/',
+    },
+    {
       // A sampler or generator change moves every seeded draw: review against the reproducible-sampling contract.
       groupName: 'rand crates',
       matchManagers: [
