@@ -45,8 +45,9 @@ jobs:
       python-versions-oldest: ${{ env.PYTHON_VERSIONS_OLDEST }}
       polars-oldest: ${{ env.POLARS_OLDEST }}
       polars-engines: ${{ env.POLARS_ENGINES }}
-      code: ${{ steps.changes.outputs.code }}
       rust: ${{ steps.changes.outputs.rust }}
+      typing: ${{ steps.changes.outputs.typing }}
+      test: ${{ steps.changes.outputs.test }}
       docs: ${{ steps.changes.outputs.docs }}
     steps:
       # The pull_request checkout is the merge commit, whose first parent is the
@@ -60,25 +61,35 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          code=false rust=false docs=false
-          if [ "$EVENT_NAME" != pull_request ]; then
-            code=true rust=true docs=true
+          rust=false typing=false test=false docs=false
+          # A diff that cannot be read counts as every file changed: it can only run more jobs.
+          # `--no-renames` lists both sides of a move, so a file moved out of `src/` still counts.
+          if [ "$EVENT_NAME" != pull_request ] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            rust=true typing=true test=true docs=true
           else
-            # A separate assignment, so a failing diff fails the job instead of skipping every other one.
-            changed=$(git diff --name-only HEAD^1 HEAD)
             while IFS= read -r file; do
               case "$file" in
-                src/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml) code=true rust=true docs=true ;;
-                polars_stats/*) code=true docs=true ;;
-                tests/* | docs/notebooks/*) code=true ;;
-                docs/* | overrides/* | zensical.toml | *.md) docs=true ;;
-                *) code=true rust=true docs=true ;;
+                # The wheel is built from these. The type checkers see Rust only through `polars_stats/*.pyi`.
+                src/* | .cargo/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml)
+                  rust=true test=true docs=true ;;
+                polars_stats/* | pyproject.toml | uv.lock) typing=true test=true docs=true ;;
+                tests/*) typing=true test=true ;;
+                # test-latest runs it; the docs build and the type checkers exclude it.
+                docs/notebooks/*) test=true ;;
+                # `pyright .` type-checks both, and `mypy .` the second, whatever `include` and `files` say.
+                tools/*) typing=true ;;
+                docs/*.py) typing=true docs=true ;;
+                docs/* | overrides/* | zensical.toml) docs=true ;;
+                # Read only by prek and by security.yml, which both run on every pull request.
+                *.md | .pre-commit-config.yaml | deny.toml) ;;
+                *) rust=true typing=true test=true docs=true ;;
               esac
             done <<< "$changed"
           fi
           {
-            echo "code=$code"
             echo "rust=$rust"
+            echo "typing=$typing"
+            echo "test=$test"
             echo "docs=$docs"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -135,25 +146,30 @@ jobs:
   build:
     name: build wheel
     # Skipping this on `bump-version` also skips everything that needs it
-    # (typing, test-latest, test-oldest, docs-strict-build).
-    if: github.head_ref != 'bump-version'
+    # (typing, test-latest, test-oldest, docs-strict-build), and so does a change
+    # none of them can see.
+    needs: setup
+    if: >-
+      github.head_ref != 'bump-version' && (needs.setup.outputs.typing == 'true'
+      || needs.setup.outputs.test == 'true' || needs.setup.outputs.docs == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Keyed on the build sources and shared with docs.yml, which saves one on every
-      # push to main: a change that leaves them alone reuses that wheel. Keep the key
-      # in step with docs.yml.
+      # Keyed on the build sources and recipe, and shared with docs.yml, which saves one
+      # on every push to main: a change that leaves them alone reuses that wheel. The
+      # recipe is the two workflow files. Keep the key in step with docs.yml.
       - name: Restore built wheel
         id: wheel-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dist
           key: >-
-            wheel-${{ runner.os }}-${{ hashFiles('src/**', 'polars_stats/**', 'Cargo.toml',
-            'Cargo.lock', 'rust-toolchain.toml', 'pyproject.toml') }}
+            wheel-${{ runner.os }}-${{ hashFiles('src/**', 'polars_stats/**', '.cargo/**',
+            'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'pyproject.toml',
+            '.github/workflows/pull-request.yml', '.github/workflows/docs.yml') }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.wheel-cache.outputs.cache-hit != 'true'
         with:
@@ -180,7 +196,7 @@ jobs:
   typing:
     name: typing
     needs: [setup, build]
-    if: needs.setup.outputs.code == 'true'
+    if: needs.setup.outputs.typing == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -211,7 +227,7 @@ jobs:
   test-latest:
     name: test-latest / py${{ matrix.python-version }} ${{ matrix.engine }}
     needs: [setup, build]
-    if: needs.setup.outputs.code == 'true'
+    if: needs.setup.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -264,7 +280,7 @@ jobs:
   test-oldest:
     name: test-oldest / py${{ matrix.python-version }} polars-${{ needs.setup.outputs.polars-oldest }}
     needs: [setup, build]
-    if: needs.setup.outputs.code == 'true'
+    if: needs.setup.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
