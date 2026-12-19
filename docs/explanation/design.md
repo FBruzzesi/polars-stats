@@ -77,8 +77,10 @@ Every sampler needs one property: a deterministic, independent stream per row th
 the input, so `sample` is genuinely elementwise.
 
 The generator is `Pcg64Mcg` (`rand_pcg`): cheap to construct (no key schedule), good statistical quality, and output
-stable across releases and platforms, so seeded results stay reproducible. The root seed is resolved once per call
-(`SysRng` when `seed=None`); each row then derives its own generator from `(root_seed, row_index)`.
+stable across releases and platforms, so each row's random stream is the same everywhere. Seeded draws repeat bit for
+bit on one platform; [Sample reproducibly](../how-to/sampling.md#make-results-reproducible) covers the cross-platform
+case. The root seed is resolved once per call (`SysRng` when `seed=None`); each row then derives its own generator from
+`(root_seed, row_index)`.
 
 This replaced an earlier "single `ChaCha20Rng` advanced once per row in iteration order" design, which coupled rows
 across chunks (order-dependent, not streaming-safe). The naive fix, a `ChaCha20Rng` per row, made sampling markedly

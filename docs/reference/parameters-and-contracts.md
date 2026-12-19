@@ -153,7 +153,7 @@ Element dtype is per distribution and is not normalised to `Float64`:
 | Aspect | Behaviour |
 |---|---|
 | Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by`; a context with no rows, `pl.select(...)` included, draws nothing |
-| `seed=<int>` | deterministic across OS, architecture, chunking, thread count, and engine (in-memory or streaming) |
+| `seed=<int>` | deterministic on one platform across chunking, thread count, and engine (in-memory or streaming); [between platforms](../how-to/sampling.md#make-results-reproducible) draws can differ |
 | `seed=None` | non-reproducible by design (OS entropy), resolved once per call |
 | Output name | `"sample"` / `"samples"` when every parameter is a scalar, otherwise the first parameter expression's root name |
 | `samples(1, seed)` | bit-identical to `sample(seed)`; growing `size` extends each row's array without changing existing draws |
