@@ -869,6 +869,36 @@ pub(crate) fn ln_quotient(a: f64, b: f64) -> f64 {
     }
 }
 
+/// A support-sum term below this fraction of the sum so far ends that direction of the sum.
+const ENTROPY_TERM_FRACTION: f64 = f64::EPSILON / 2.0;
+
+/// Shannon entropy (nats), `-sum p ln p` over the support `0..=support_max`, from `mode` outward, each mass from
+/// `ln_mass`. The terms fall with the masses away from the mode, except where a mass exceeds `1 / e`; each term is
+/// added before the stopping test, which steps over that one rise.
+pub(crate) fn entropy_from_the_mode(
+    ln_mass: impl Fn(f64) -> f64,
+    mode: f64,
+    support_max: f64,
+) -> f64 {
+    let entropy_term = |k: f64| {
+        let ln_p = ln_mass(k);
+        -ln_p.exp() * ln_p
+    };
+    let mut sum = entropy_term(mode);
+    for direction in [-1.0, 1.0] {
+        let mut k = mode + direction;
+        while (0.0..=support_max).contains(&k) {
+            let term = entropy_term(k);
+            sum += term;
+            if term <= ENTROPY_TERM_FRACTION * sum {
+                break;
+            }
+            k += direction;
+        }
+    }
+    sum
+}
+
 /// `c_0 + c_1 x + c_2 x^2 + ...` by Horner's rule.
 pub(crate) fn polynomial(coefficients: &[f64], x: f64) -> f64 {
     coefficients
