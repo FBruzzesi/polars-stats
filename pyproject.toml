@@ -97,6 +97,7 @@ exclude-newer = "2 days"
 
 [tool.uv.dependency-groups]
 docs = { requires-python = ">=3.11" }
+tools = { requires-python = ">=3.11" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
