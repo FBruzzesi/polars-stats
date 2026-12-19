@@ -152,8 +152,7 @@ earlier construction of `size` separate `sample` calls glued by `concat_arr`.
 trial, so a sampled row costs `n` RNG draws. At `n = 10_000` that is 10,000 uniforms per row, turning the sampler
 `O(n)`; the constant-factor wins over scipy held only for small `n`. The binomial sampler therefore draws from
 `rand_distr::Binomial` (inversion for small `n*p`, BTPE otherwise, both `O(1)`-amortised), keeping sampling time flat
-in `n`. The value-keyed methods (`pmf`, `cdf`, `ppf`, ...) are computed in the crate, and only `entropy` builds the `statrs`
-distribution.
+in `n`. The value-keyed methods (`pmf`, `cdf`, `ppf`, ...) and `entropy` are computed in the crate.
 
 The Poisson sampler draws from `rand_distr::Poisson` for accuracy, and is no slower for it: the two tie at `rate = 4.5`,
 where both use Knuth's method, and `rand_distr` is 2.5x to 3.5x faster from `rate = 20`. `statrs`' rejection sampler

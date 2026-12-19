@@ -7,8 +7,8 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the `entropy` of `Beta` and
-`Binomial` accuracy is largely inherited: where `statrs` is good, so is this library,
+The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the `entropy` of `Beta`
+accuracy is largely inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
 structural. This page states the posture, the tolerances, and every limit worth knowing.
@@ -259,7 +259,10 @@ absolute before any inverse runs.
   `3e-13` relative over random `n` to `1e12`, worst where `pmf` is near `1e-228`. `scipy`'s `binom.cdf` is `9.2e-9`
   relative off at `n = 1e9, p = 0.3`, and its `isf` is `ppf(1 - q)`: `binom(100, 0.5).isf(1e-17)` is `100` there and
   `90` here. As for `Poisson`, past `n = 2 ** 53` the tails' shapes round to neighbouring floats; `pmf`
-  keeps `n` and `n - k` exact.
+  keeps `n` and `n - k` exact. `entropy`, read at the smaller of `p` and `1 - p`, is the support sum from the mode
+  outward below a variance `v = n p (1 - p)` of `1000`, and from there the asymptotic series in `1 / v` to four terms,
+  truncated `7e-17` relative at the switch. Both meet an `mpmath` oracle to `1e-14` relative on every pinned
+  row, either side of the switch and out to `n = 2 ** 64 - 1`.
 * **`NegativeBinomial(r, p)` reads that incomplete beta at `x = p`**: `cdf` is `I_p(r, k + 1)` and `sf` its complement,
   both keyed on `p` itself, and `pmf` is its prefactor at shapes `(r, k)` over `k`. `scipy`'s `logpmf` is a `gammaln`
   difference, `7.3e-11` absolute off at `r = 300, p = 0.01`, so parity against it is looser than the oracle there. As
