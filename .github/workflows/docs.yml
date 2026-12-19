@@ -26,18 +26,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Wheel cache private to this workflow, keyed on the build sources: a docs-only
-      # push to main restores the previous wheel instead of compiling its own. Pull
-      # request CI does not read it (docs-strict-build gets its wheel as a job artifact
-      # from the build job instead).
+      # Wheel cache keyed on the build sources and recipe (the two workflow files): a
+      # docs-only push to main restores the previous wheel instead of compiling its own.
+      # Pull request CI's build job reads the same key, so keep the two in step.
       - name: Restore built wheel
         id: wheel-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dist
           key: >-
-            wheel-${{ runner.os }}-${{ hashFiles('src/**', 'polars_stats/**', 'Cargo.toml',
-            'Cargo.lock', 'rust-toolchain.toml', 'pyproject.toml') }}
+            wheel-${{ runner.os }}-${{ hashFiles('src/**', 'polars_stats/**', '.cargo/**',
+            'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'pyproject.toml',
+            '.github/workflows/pull-request.yml', '.github/workflows/docs.yml') }}
       # rust-toolchain.toml pins the toolchain; rustup picks it up on first cargo call.
       - name: Set up Rust
         if: steps.wheel-cache.outputs.cache-hit != 'true'

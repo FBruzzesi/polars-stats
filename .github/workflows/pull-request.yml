@@ -32,17 +32,66 @@ jobs:
   # job re-publishes the version lists as job outputs. Downstream matrices
   # then read them via `needs.setup.outputs.*`, keeping `env:` above as the
   # single source of truth.
+  #
+  # It also decides which jobs the change can affect. Only a path listed below
+  # skips anything: any other file, `.github/` included, runs every job, and so
+  # does a manual run.
   setup:
     name: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 5
     outputs:
       python-versions-latest: ${{ env.PYTHON_VERSIONS_LATEST }}
       python-versions-oldest: ${{ env.PYTHON_VERSIONS_OLDEST }}
       polars-oldest: ${{ env.POLARS_OLDEST }}
       polars-engines: ${{ env.POLARS_ENGINES }}
+      rust: ${{ steps.changes.outputs.rust }}
+      typing: ${{ steps.changes.outputs.typing }}
+      test: ${{ steps.changes.outputs.test }}
+      docs: ${{ steps.changes.outputs.docs }}
     steps:
-      - run: 'true'
+      # The pull_request checkout is the merge commit, whose first parent is the
+      # base branch: their diff is the change as it would land.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Classify changed files
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          rust=false typing=false test=false docs=false
+          # A diff that cannot be read counts as every file changed: it can only run more jobs.
+          # `--no-renames` lists both sides of a move, so a file moved out of `src/` still counts.
+          if [ "$EVENT_NAME" != pull_request ] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            rust=true typing=true test=true docs=true
+          else
+            while IFS= read -r file; do
+              case "$file" in
+                # The wheel is built from these. The type checkers see Rust only through `polars_stats/*.pyi`.
+                src/* | .cargo/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml)
+                  rust=true test=true docs=true ;;
+                polars_stats/* | pyproject.toml | uv.lock) typing=true test=true docs=true ;;
+                tests/*) typing=true test=true ;;
+                # test-latest runs it; the docs build and the type checkers exclude it.
+                docs/notebooks/*) test=true ;;
+                # `pyright .` type-checks both, and `mypy .` the second, whatever `include` and `files` say.
+                tools/*) typing=true ;;
+                docs/*.py) typing=true docs=true ;;
+                docs/* | overrides/* | zensical.toml) docs=true ;;
+                # Read only by prek and by security.yml, which both run on every pull request.
+                *.md | .pre-commit-config.yaml | deny.toml) ;;
+                *) rust=true typing=true test=true docs=true ;;
+              esac
+            done <<< "$changed"
+          fi
+          {
+            echo "rust=$rust"
+            echo "typing=$typing"
+            echo "test=$test"
+            echo "docs=$docs"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # NOTE: Rust lints stay in the dedicated `rust-lint` job (toolchain + cache concerns).
   prek:
@@ -71,7 +120,8 @@ jobs:
   # Skipped required checks count as passing for branch protection.
   rust-lint:
     name: lint / cargo fmt + clippy
-    if: github.head_ref != 'bump-version'
+    needs: setup
+    if: github.head_ref != 'bump-version' && needs.setup.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -96,24 +146,44 @@ jobs:
   build:
     name: build wheel
     # Skipping this on `bump-version` also skips everything that needs it
-    # (typing, test-latest, test-oldest, docs-strict-build).
-    if: github.head_ref != 'bump-version'
+    # (typing, test-latest, test-oldest, docs-strict-build), and so does a change
+    # none of them can see.
+    needs: setup
+    if: >-
+      github.head_ref != 'bump-version' && (needs.setup.outputs.typing == 'true'
+      || needs.setup.outputs.test == 'true' || needs.setup.outputs.docs == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Keyed on the build sources and recipe, and shared with docs.yml, which saves one
+      # on every push to main: a change that leaves them alone reuses that wheel. The
+      # recipe is the two workflow files. Keep the key in step with docs.yml.
+      - name: Restore built wheel
+        id: wheel-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: >-
+            wheel-${{ runner.os }}-${{ hashFiles('src/**', 'polars_stats/**', '.cargo/**',
+            'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'pyproject.toml',
+            '.github/workflows/pull-request.yml', '.github/workflows/docs.yml') }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
         with:
           python-version: "3.10"
           enable-cache: true
       - name: Install pinned Rust toolchain
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
         with:
           key: build-wheel
       - name: Build abi3 wheel
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
         run: uvx maturin build --out dist
       - name: Upload wheel
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -125,7 +195,8 @@ jobs:
 
   typing:
     name: typing
-    needs: build
+    needs: [setup, build]
+    if: needs.setup.outputs.typing == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -156,6 +227,7 @@ jobs:
   test-latest:
     name: test-latest / py${{ matrix.python-version }} ${{ matrix.engine }}
     needs: [setup, build]
+    if: needs.setup.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -208,6 +280,7 @@ jobs:
   test-oldest:
     name: test-oldest / py${{ matrix.python-version }} polars-${{ needs.setup.outputs.polars-oldest }}
     needs: [setup, build]
+    if: needs.setup.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -241,7 +314,8 @@ jobs:
 
   docs-strict-build:
     name: docs-strict-build
-    needs: build
+    needs: [setup, build]
+    if: needs.setup.outputs.docs == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
