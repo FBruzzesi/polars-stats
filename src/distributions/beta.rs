@@ -1,22 +1,26 @@
-//! The regularized incomplete beta `I_x(a, b)` behind `log_cdf` / `log_sf` is evaluated here in log space, not
+//! The regularized incomplete beta `I_x(a, b)` behind the density and both tails is evaluated here in log space, not
 //! through statrs' `beta_reg`: its continued fraction stops at 141 terms, which truncates silently from shapes of
 //! about `1e4`, its prefactor sums `ln_gamma` terms that cancel to `4.7e-9` absolute in the log at `a = b = 1e6`,
-//! and its linear result underflows where the log is still representable.
+//! and its linear result underflows where the log is still representable. `ppf` and `isf` solve on it, and `entropy`
+//! and the samplers run statrs.
 
 use std::cell::OnceCell;
+use std::f64::consts::SQRT_2;
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Beta, Continuous, ContinuousCDF};
+use statrs::distribution::Beta;
+use statrs::function::erf::erfc_inv;
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::gamma::{
-    ln_1p_mx, stirling_remainder, CONVERGENCE_EPS, LN_2PI, STIRLING_FROM, STIRLING_REMAINDER_SERIES,
+    scaled_ln_1p_mx, stirling_remainder, CONVERGENCE_EPS, LN_2PI, STIRLING_FROM,
+    STIRLING_REMAINDER_SERIES,
 };
 use crate::distributions::{
-    coerce_f64, expm1, param_keyed, validated_pair, value_keyed_derived_ternary,
-    value_keyed_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, validated_pair,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -120,10 +124,16 @@ enum LnPrefactor {
 ///
 /// Every evaluation takes the point twice, as `x` and as its complement `y = 1 - x`, and reads each logarithm
 /// off whichever of the two is the smaller, so a caller holding only `y` exactly never forms `1 - y`.
+// TODO(FBruzzesi): Drop the series and the continued fraction for statrs' once one release has both the truncation fix,
+// https://github.com/statrs-dev/statrs/issues/434, and log-space tails, https://github.com/statrs-dev/statrs/issues/338:
+// the first alone removes no code. The precision tests are the bar.
 #[derive(Clone)]
 pub(super) struct IncompleteBeta {
     a: f64,
     b: f64,
+    sum: f64,
+    /// `a + b` less its rounded [`Self::sum`], exactly.
+    sum_correction: f64,
     prefactor: LnPrefactor,
     /// `-ln(s B(a, b))` for the smaller shape `s`, relatively exact, where `s <= 1` and its series reads it.
     small_series: Option<f64>,
@@ -132,8 +142,8 @@ pub(super) struct IncompleteBeta {
     large_series: OnceCell<f64>,
 }
 
-/// Terms after which the series or the continued fraction gives up and answers `NaN`, `3.5 ms` of work. Only a point
-/// at the mean itself, `lambda = 0`, needs many: the continued fraction takes 551 terms at `a = b = 1e6` and about
+/// Terms after which the series or the continued fraction gives up and answers `NaN`, `3.5 ms` of work. Only points
+/// next to the mean, `lambda ~ 0`, need many: the continued fraction takes 551 terms at `a = b = 1e6` and about
 /// `4.4 (a + b)^(1/3)` beyond, so it answers there up to `a + b ~ 1e16`; 1.4 standard deviations away takes 155 at
 /// `1e6`.
 const MAX_TERMS: u32 = 1_000_000;
@@ -143,35 +153,43 @@ fn series_offset(a: f64, b: f64) -> f64 {
     ln_gamma_increment(b, a) - ln_gamma_increment(1.0, a)
 }
 
-/// `shape (ln(1 + excess) - excess)`: [`ln_1p_mx`] near the mean, and from the logs it was read off where
-/// `1 + excess` is far from `1` and forming it from `excess` would round.
-fn excess_term(shape: f64, excess: f64, ln_ratio: f64) -> f64 {
-    if excess.abs() < 0.5 {
-        shape * ln_1p_mx(excess)
-    } else {
-        shape * (ln_ratio - excess)
-    }
+/// `(ln x, ln y)` for `x + y = 1`, each read off the smaller of the two: the larger one has rounded.
+pub(super) fn ln_complements(x: f64, y: f64) -> (f64, f64) {
+    (
+        if x <= y { x.ln() } else { (-y).ln_1p() },
+        if y <= x { y.ln() } else { (-x).ln_1p() },
+    )
 }
 
 impl IncompleteBeta {
     pub(super) fn new(a: f64, b: f64) -> Self {
         let (small, large) = if a <= b { (a, b) } else { (b, a) };
+        let sum = a + b;
         let small_offset = (small < STIRLING_FROM).then(|| series_offset(small, large));
         let prefactor = match small_offset {
             Some(offset) => LnPrefactor::LnBeta(-offset - small.ln()),
             None => {
                 let remainders =
-                    stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(a + b);
+                    stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(sum);
+                let ln_large_share = -(small / large).ln_1p();
+                let ln_small_share = -(large / small).ln_1p();
+                let (ln_x0, ln_y0) = if a <= b {
+                    (ln_small_share, ln_large_share)
+                } else {
+                    (ln_large_share, ln_small_share)
+                };
                 LnPrefactor::Stirling {
-                    at_mean: 0.5 * (small.ln() - (small / large).ln_1p() - LN_2PI) - remainders,
-                    ln_x0: -(b / a).ln_1p(),
-                    ln_y0: -(a / b).ln_1p(),
+                    at_mean: 0.5 * (small.ln() + ln_large_share - LN_2PI) - remainders,
+                    ln_x0,
+                    ln_y0,
                 }
             },
         };
         Self {
             a,
             b,
+            sum,
+            sum_correction: small - (sum - large),
             prefactor,
             small_series: small_offset.filter(|_| small <= 1.0),
             large_series: OnceCell::new(),
@@ -211,13 +229,13 @@ impl IncompleteBeta {
     }
 
     /// `lambda = a - (a + b) x = (a + b) y - b`, by `fma` off the smaller of `x` and `y`, which the caller holds
-    /// exactly.
+    /// exactly. The rounding of `a + b` is added back: the mean is `sqrt(a + b)` standard deviations from `0`, so it
+    /// would cost `1e-11` relative at shapes of `1e9`.
     fn excess(&self, x: f64, y: f64) -> f64 {
-        let (a, b) = (self.a, self.b);
         if x <= y {
-            (-(a + b)).mul_add(x, a)
+            (-self.sum).mul_add(x, self.a) - self.sum_correction * x
         } else {
-            (a + b).mul_add(y, -b)
+            self.sum.mul_add(y, -self.b) + self.sum_correction * y
         }
     }
 
@@ -234,10 +252,20 @@ impl IncompleteBeta {
                 ln_y0,
             } => {
                 let lambda = self.excess(x, y);
-                excess_term(a, -lambda / a, ln_x - ln_x0)
-                    + excess_term(b, lambda / b, ln_y - ln_y0)
+                scaled_ln_1p_mx(a, -lambda / a, || ln_x - ln_x0)
+                    + scaled_ln_1p_mx(b, lambda / b, || ln_y - ln_y0)
                     + at_mean
             },
+        }
+    }
+
+    /// `ln(x^(a - 1) y^(b - 1) / B(a, b))` at an interior point, the prefactor over `x y`. Below [`STIRLING_FROM`] the
+    /// exponents are reduced first, so a shape of `1` drops its logarithm exactly.
+    fn ln_density(&self, x: f64, y: f64) -> f64 {
+        let (ln_x, ln_y) = ln_complements(x, y);
+        match self.prefactor {
+            LnPrefactor::LnBeta(ln_beta) => (self.a - 1.0) * ln_x + (self.b - 1.0) * ln_y - ln_beta,
+            LnPrefactor::Stirling { .. } => self.ln_prefactor(x, y, ln_x, ln_y) - ln_x - ln_y,
         }
     }
 
@@ -260,10 +288,9 @@ impl IncompleteBeta {
                 ln_smaller: f64::NEG_INFINITY,
             };
         }
-        let ln_x = if x <= y { x.ln() } else { (-y).ln_1p() };
-        let ln_y = if y <= x { y.ln() } else { (-x).ln_1p() };
+        let (ln_x, ln_y) = ln_complements(x, y);
         let ln_prefactor = self.ln_prefactor(x, y, ln_x, ln_y);
-        let series = if x < (a + 1.0) / (a + b + 2.0) {
+        let series = if x < (a + 1.0) / (self.sum + 2.0) {
             self.series_offset_on(Tail::Lower)
                 .map(|offset| (Tail::Lower, a, b, x, a * ln_x + offset))
         } else {
@@ -292,6 +319,141 @@ impl IncompleteBeta {
             smaller,
             ln_smaller,
         }
+    }
+
+    /// `ln x` ([`Tail::Lower`]) or `ln y` where that tail's leading term, `x^a / (a B(a, b))` or `y^b / (b B(a, b))`,
+    /// is `e^ln_mass`. Exact to `O(x)` where the root is small.
+    fn ln_leading_term_root(&self, tail: Tail, ln_mass: f64) -> f64 {
+        let shape = match tail {
+            Tail::Lower => self.a,
+            Tail::Upper => self.b,
+        };
+        let ln_shape_beta = self
+            .series_offset_on(tail)
+            .map_or_else(|| shape.ln() + self.ln_beta(), |offset| -offset);
+        (ln_mass + ln_shape_beta) / shape
+    }
+
+    /// The `x` where `tail` is `level`, for `level` in `[0, 1]`: the support bounds at `0` and `1`, `NaN` where the
+    /// solve does not converge.
+    ///
+    /// The solve matches the log of whichever tail is at most `1/2`; past `level = 1/2` that is the complement, at
+    /// `ln(1 - level)`. A root whose `x` or `y` is below the smallest normal float is the leading term's root, since
+    /// `x` moves there in subnormal steps no solve resolves. That term is accurate unless the other shape is near
+    /// `1 / x`, past `1e290`.
+    // TODO(FBruzzesi): Replace with statrs' `inverse_cdf` once a release fixes all of
+    // https://github.com/statrs-dev/statrs/issues/435: it must always return, never panic, and be
+    // accurate at small shapes and in the far tails. The `Beta` quantile tests are the bar.
+    fn quantile(&self, tail: Tail, level: f64) -> f64 {
+        if level == 0.0 || level == 1.0 {
+            let at_lower_bound = (level == 0.0) == (tail == Tail::Lower);
+            return if at_lower_bound { 0.0 } else { 1.0 };
+        }
+        let (ln_level, ln_complement) = (level.ln(), (-level).ln_1p());
+        let (ln_lower_mass, ln_upper_mass) = match tail {
+            Tail::Lower => (ln_level, ln_complement),
+            Tail::Upper => (ln_complement, ln_level),
+        };
+        let ln_x_leading = self.ln_leading_term_root(Tail::Lower, ln_lower_mass);
+        if ln_x_leading < LN_MIN_POSITIVE {
+            return ln_x_leading.exp();
+        }
+        let ln_y_leading = self.ln_leading_term_root(Tail::Upper, ln_upper_mass);
+        if ln_y_leading < LN_MIN_POSITIVE {
+            return 1.0;
+        }
+        let (solved, solved_level, ln_target) = if level <= 0.5 {
+            (tail, level, ln_level)
+        } else {
+            (tail.complement(), 1.0 - level, ln_complement)
+        };
+        let seed = self.log_odds_seed(solved, solved_level, ln_x_leading, ln_y_leading);
+        let u = bracketed_newton(seed, -MAX_LOG_ODDS, MAX_LOG_ODDS, |u| {
+            let (x, y) = point_at_log_odds(u);
+            let tails = self.tails(x, y);
+            let ln_mass = tails.ln_probability(solved);
+            let residual = log_residual(solved, ln_mass, ln_target);
+            let slope = (tails.ln_prefactor - ln_mass).exp();
+            // Halley's step, as Newton's on `slope (1 - residual s / 2)`, with `s` the derivative of `ln slope`.
+            let ln_slope_derivative = self.a * y - self.b * x
+                + match solved {
+                    Tail::Lower => -slope,
+                    Tail::Upper => slope,
+                };
+            let halley_factor = 1.0 - 0.5 * residual * ln_slope_derivative / slope;
+            if (0.5..=2.0).contains(&halley_factor) {
+                (residual, slope * halley_factor)
+            } else {
+                (residual, slope)
+            }
+        });
+        self.refine(u, solved, ln_target)
+    }
+
+    /// The matched tail's leading-term root while it lies on that tail's side of the mean, else the normal
+    /// approximation to the log-odds, mean `ln(a / b)` and variance `1 / a + 1 / b`, at the level's `z`.
+    fn log_odds_seed(
+        &self,
+        solved: Tail,
+        solved_level: f64,
+        ln_x_leading: f64,
+        ln_y_leading: f64,
+    ) -> f64 {
+        let (a, b) = (self.a, self.b);
+        let (ln_x, ln_y) = (ln_x_leading, ln_y_leading);
+        let leading = match solved {
+            Tail::Lower => (ln_x < -(b / a).ln_1p()).then(|| ln_x - (-ln_x.exp()).ln_1p()),
+            Tail::Upper => (ln_y < -(a / b).ln_1p()).then(|| (-ln_y.exp()).ln_1p() - ln_y),
+        };
+        leading.unwrap_or_else(|| {
+            let z = SQRT_2 * erfc_inv(2.0 * solved_level);
+            let z = if solved == Tail::Lower { -z } else { z };
+            (a / b).ln() + z * (a.recip() + b.recip()).sqrt()
+        })
+    }
+
+    /// `x` at the log-odds `u`, after one Newton step in `x` itself where `x <= 1/2` is a normal float: the solve in
+    /// `u` resolves `x` only to `eps |u|` relative. Above `1/2` the rounding of `x` is the larger error. A step that is
+    /// not finite or leaves `(0, 1)` is dropped.
+    fn refine(&self, u: f64, solved: Tail, ln_target: f64) -> f64 {
+        let (x, y) = point_at_log_odds(u);
+        if !(x <= y && x.is_normal()) {
+            return x;
+        }
+        let ln_mass = self.tails(x, y).ln_probability(solved);
+        let step =
+            log_residual(solved, ln_mass, ln_target) * (ln_mass - self.ln_density(x, y)).exp();
+        let refined = x - step;
+        if refined > 0.0 && refined < 1.0 {
+            refined
+        } else {
+            x
+        }
+    }
+}
+
+/// `ln_mass - ln_target` for the tail `solved`, signed to increase in `x`.
+fn log_residual(solved: Tail, ln_mass: f64, ln_target: f64) -> f64 {
+    match solved {
+        Tail::Lower => ln_mass - ln_target,
+        Tail::Upper => ln_target - ln_mass,
+    }
+}
+
+/// `ln f64::MIN_POSITIVE`, below which `x` or `y` is subnormal.
+const LN_MIN_POSITIVE: f64 = -708.396_418_532_264_1;
+
+/// The log-odds bracket: within it both `x` and `y` are normal floats.
+const MAX_LOG_ODDS: f64 = -LN_MIN_POSITIVE;
+
+/// `(x, y)` at the log-odds `u = ln(x / y)`, the smaller one as `e^-|u| / (1 + e^-|u|)` rather than a complement.
+fn point_at_log_odds(u: f64) -> (f64, f64) {
+    let odds = (-u.abs()).exp();
+    let (small, large) = (odds / (1.0 + odds), (1.0 + odds).recip());
+    if u < 0.0 {
+        (small, large)
+    } else {
+        (large, small)
     }
 }
 
@@ -358,20 +520,6 @@ fn continued_fraction(a: f64, b: f64, x: f64, y: f64, lambda: f64) -> f64 {
     f64::NAN
 }
 
-fn value_keyed<Body>(inputs: &[Series], body: Body) -> PolarsResult<Series>
-where
-    Body: Fn(&Beta, f64) -> Option<f64>,
-{
-    value_keyed_ternary(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        build_dist,
-        body,
-    )
-}
-
 #[polars_expr(output_type=Float64)]
 fn beta_params(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, check_params)
@@ -426,71 +574,97 @@ fn beta_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series
     )
 }
 
-fn pdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.pdf(v))
-}
-
-fn ln_pdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.ln_pdf(v))
-}
-
-// The regularized incomplete beta behind `cdf` / `sf` panics on a `NaN` point; the drivers'
-// short-circuit is what keeps it out.
-
-fn cdf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.cdf(v))
-}
-
-fn sf_value(dist: &Beta, v: f64) -> Option<f64> {
-    Some(dist.sf(v))
-}
-
-fn ln_cdf_value(beta: &IncompleteBeta, v: f64) -> Option<f64> {
-    Some(if v <= 0.0 {
-        f64::NEG_INFINITY
-    } else if v >= 1.0 {
-        0.0
+/// The density outside the open interval: `0` past either end, and at an end the one-sided limit its shape sets,
+/// `+inf` below `1`, the other shape at `1`, `0` above. `None` inside.
+fn boundary_density(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    let limit = |shape: f64, other_shape: f64| {
+        if shape < 1.0 {
+            f64::INFINITY
+        } else if shape == 1.0 {
+            other_shape
+        } else {
+            0.0
+        }
+    };
+    if x == 0.0 {
+        Some(limit(beta.a, beta.b))
+    } else if x == 1.0 {
+        Some(limit(beta.b, beta.a))
     } else {
-        beta.tails(v, 1.0 - v).ln_probability(Tail::Lower)
-    })
-}
-
-fn ln_sf_value(beta: &IncompleteBeta, v: f64) -> Option<f64> {
-    Some(if v <= 0.0 {
-        0.0
-    } else if v >= 1.0 {
-        f64::NEG_INFINITY
-    } else {
-        beta.tails(v, 1.0 - v).ln_probability(Tail::Upper)
-    })
-}
-
-/// Null outside `[0, 1]`; `statrs` panics there. The endpoints map to the support bounds.
-fn ppf_value(dist: &Beta, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else {
-        Some(dist.inverse_cdf(q))
+        (!(0.0..=1.0).contains(&x)).then_some(0.0)
     }
 }
 
-fn isf_value(dist: &Beta, q: f64) -> Option<f64> {
-    ppf_value(dist, 1.0 - q)
+fn pdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(boundary_density(beta, x).unwrap_or_else(|| beta.ln_density(x, 1.0 - x).exp()))
+}
+
+fn ln_pdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(boundary_density(beta, x).map_or_else(|| beta.ln_density(x, 1.0 - x), f64::ln))
+}
+
+fn cdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        0.0
+    } else if x >= 1.0 {
+        1.0
+    } else {
+        beta.tails(x, 1.0 - x).probability(Tail::Lower)
+    })
+}
+
+fn sf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        1.0
+    } else if x >= 1.0 {
+        0.0
+    } else {
+        beta.tails(x, 1.0 - x).probability(Tail::Upper)
+    })
+}
+
+fn ln_cdf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        f64::NEG_INFINITY
+    } else if x >= 1.0 {
+        0.0
+    } else {
+        beta.tails(x, 1.0 - x).ln_probability(Tail::Lower)
+    })
+}
+
+fn ln_sf_value(beta: &IncompleteBeta, x: f64) -> Option<f64> {
+    Some(if x <= 0.0 {
+        0.0
+    } else if x >= 1.0 {
+        f64::NEG_INFINITY
+    } else {
+        beta.tails(x, 1.0 - x).ln_probability(Tail::Upper)
+    })
+}
+
+fn ppf_value(beta: &IncompleteBeta, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| beta.quantile(Tail::Lower, q), q)
+}
+
+/// Solved on `q` itself, never on `1 - q`.
+fn isf_value(beta: &IncompleteBeta, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| beta.quantile(Tail::Upper, q), q)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -500,7 +674,7 @@ fn beta_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, sf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -510,27 +684,27 @@ fn beta_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ppf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, isf_value)
+    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, isf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, pdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, cdf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -540,7 +714,7 @@ fn beta_ln_cdf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Ser
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, sf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -550,12 +724,12 @@ fn beta_ln_sf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Seri
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ppf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, isf_value)
+    kwargs.value_keyed(&inputs[0], IncompleteBeta::new, isf_value)
 }
 
 /// Differential entropy (nats), `ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)`:

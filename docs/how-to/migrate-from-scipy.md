@@ -22,11 +22,13 @@ The `scipy` snippets on this page are shown for comparison and are not executed 
 | `cdf` / `logcdf` | `cdf` / `log_cdf` | underscore |
 | `sf` / `logsf` | `sf` / `log_sf` | underscore |
 | `ppf` / `isf` | `ppf` / `isf` | same |
+| `interval(confidence)` | `interval(confidence)` | two `Float64` expressions, `interval_lower` and `interval_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `mean()` / `median()` / `std()` | `mean()` / `median()` / `std()` | same |
 | `var()` | `variance()` | renamed |
 | `entropy()` | `entropy()` | same, in nats |
+| `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
-| `fit`, `interval`, `moment`, `stats`, `expect`, `support` | none | see [what is missing](#what-has-no-equivalent) |
+| `fit`, `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
 
 ## Translate the parameters
 
@@ -147,6 +149,7 @@ Polars defaults to `ddof=1`.
 |---|---|---|
 | Missing data | no null type; `nan` in, `nan` out | `null` in, `null` out, and `NaN` in, `NaN` out |
 | Invalid parameter (`scale=-1`) | returns `nan` silently | raises `ComputeError` and fails the query |
+| `interval` with a `nan` confidence | `(nan, nan)` | raises, as it does outside `[0, 1]` in both libraries |
 | Undefined moment (`cauchy.mean()`) | `nan` | `null`, which a downstream `.mean()` / `.sum()` / `.drop_nulls()` absorbs silently |
 | Divergent moment (`pareto(b=1).mean()`) | `inf` | `inf`, the same |
 | Return type | NumPy array | `pl.Expr` |
@@ -154,12 +157,14 @@ Polars defaults to `ddof=1`.
 | Accuracy | reference implementation | matched to `1e-12` absolute in the parity suite, relaxed to `1e-9` / `1e-6` for erf-based and search-based `ppf` methods |
 | `DiscreteUniform.median()` | `randint.median()` is `ppf(0.5)`, a support point | the midpoint `(min + max) / 2`, which for an even support size is not a support point |
 | Discrete `ppf(0)` / `isf(1)` | the point below the support, `a - 1` (`geom.ppf(0)` is `0`, `binom.ppf(0)` is `-1`); continuous families answer the support bound | the smallest support point for every family (`Geometric.ppf(0)` is `1`), the value `ppf(q)` gives for every `q > 0` |
-| Discrete `ppf` / `isf` exactly on a cdf step | `geom(0.3).ppf(0.51)` is `2`, the answer for the decimal `0.51` | `3`, the answer for the stored double; on a step the two can differ by one support point, see [Numerical accuracy](../explanation/accuracy.md#structural) |
+| `Uniform` / `Triangular` `support()` upper bound | `loc + scale` with `scale = max - min`, which can round one ulp off `max` (`15.219999999999999` for `min = 6.2`, `max = 15.22`) | `max` itself |
+| Upper bound of `interval(c)` | `ppf((1 + c) / 2)`, which is the support's upper bound once `(1 + c) / 2` rounds to `1`: `norm.interval(1 - 2**-53)` is `(-8.29, inf)` | `isf((1 - c) / 2)`, the same quantile solved against the tail: `Normal().interval(1 - 2**-53)` is `(-8.29, 8.29)`; see [Numerical accuracy](../explanation/accuracy.md) for the families whose `isf` forms the complement |
+| Discrete `ppf` / `isf` / `interval` exactly on a cdf step | `geom(0.3).ppf(0.51)` is `2`, the answer for the decimal `0.51`; `randint(1, 21).interval(0.9)` is `(1, 19)` | `3` and `(1, 20)`, the answers for the stored doubles; on a step the two can differ by one support point, see [Numerical accuracy](../explanation/accuracy.md#structural) |
 
 ## What has no equivalent
 
 * `fit` and other estimators: compute them as Polars expressions, as above.
-* `interval`, `moment(n)`, `stats(moments=...)`, `expect(...)`, `support()`: not implemented.
+* `moment(n)`, `stats(moments=...)`, `expect(...)`: not implemented.
 * `loc` / `scale` shifting of arbitrary distributions: shift the input instead.
 * Distributions outside the [catalogue](../reference/index.md#catalogue), which is short but growing.
 * Multivariate distributions, `rv_histogram`, and hypothesis tests: out of scope.

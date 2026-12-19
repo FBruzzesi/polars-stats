@@ -50,7 +50,7 @@ The table below is the rule, which every distribution follows. Method by method:
 | `sample` / `samples` | **always** | Not derivable in Python. Usually `statrs`' own `Distribution::sample`. |
 | parameter validation | **always** | One validation-only round-trip per distribution, since a bare `pl.Expr` cannot raise per row. |
 | `pdf` / `pmf`, `cdf` | **always** | Native `Continuous::pdf` / `Discrete::pmf`, `*CDF::cdf` where `statrs` has them; a hand-written Rust body where the closed form is elementary. Branching on the value puts the validator inside an arm, so these cannot stay in Polars. |
-| `ppf` | **always** | `*CDF::inverse_cdf`, a closed form for some families and a binary search for others. Which one sets the parity tolerance. Elementary inverses are hand-written Rust bodies, for the same arm-masking reason, and so are `Gamma`'s (which `InverseGamma` reads at `scale / x` and `Chi` at `x^2 / 2`) and `StudentsT`'s, a bracketed Newton iteration on their log tails. |
+| `ppf` | **always** | `*CDF::inverse_cdf`, a closed form for some families and a binary search for others. Which one sets the parity tolerance. Elementary inverses are hand-written Rust bodies, for the same arm-masking reason, and so are `Gamma`'s (which `InverseGamma` reads at `scale / x` and `Chi` at `x^2 / 2`), `StudentsT`'s and `Beta`'s, a bracketed Newton iteration on their log tails. |
 | `log_pdf` / `log_pmf` | **always** | Bind the native `ln_pdf` / `ln_pmf` whenever `statrs` has one, otherwise hand-write the body; `pdf(x).log()` would underflow. |
 | `sf` | **always** | Bind native `*CDF::sf` when present: better upper-tail accuracy than `1 - cdf`. |
 | `log_cdf` / `log_sf` | **always** | `statrs` exposes neither, so there is nothing to bind and nothing safe to inherit; each is a hand-written Rust body. See [Contributing > Numerical stability](../contributing.md#numerical-stability). |
@@ -77,8 +77,10 @@ Every sampler needs one property: a deterministic, independent stream per row th
 the input, so `sample` is genuinely elementwise.
 
 The generator is `Pcg64Mcg` (`rand_pcg`): cheap to construct (no key schedule), good statistical quality, and output
-stable across releases and platforms, so seeded results stay reproducible. The root seed is resolved once per call
-(`SysRng` when `seed=None`); each row then derives its own generator from `(root_seed, row_index)`.
+stable across releases and platforms, so each row's random stream is the same everywhere. Seeded draws repeat bit for
+bit on one platform; [Sample reproducibly](../how-to/sampling.md#make-results-reproducible) covers the cross-platform
+case. The root seed is resolved once per call (`SysRng` when `seed=None`); each row then derives its own generator from
+`(root_seed, row_index)`.
 
 This replaced an earlier "single `ChaCha20Rng` advanced once per row in iteration order" design, which coupled rows
 across chunks (order-dependent, not streaming-safe). The naive fix, a `ChaCha20Rng` per row, made sampling markedly
@@ -104,14 +106,14 @@ path is selected only when the parameters are known scalars, so nothing column-v
 
 ### Constant parameters validate once, not per row
 
-The moments (`mean`, `variance`, `std`, `entropy`) do not build a distribution; they compute a Polars expression. But
-they still route their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`, `bernoulli_proba`,
-`binomial_params`, `lognormal_sigma`, `exponential_rate`, `geometric_p`, `beta_params`, `cauchy_scale`,
-`gumbel_scale`, `laplace_scale`, `pareto_shape`, `weibull_scale`, `poisson_rate`, `chisquared_dof`,
-`studentst_scale`, `triangular_max`) so an invalid parameterisation
-raises the same `ComputeError` as the sampler and value-keyed methods rather than silently producing a nonsense moment
-(see "Invalid parameters raise"). With column parameters that plugin checks each parameter column once, over the whole
-column, before any row is built.
+The moments (`mean`, `variance`, `std`, `entropy`) and `support` do not build a distribution; they compute a Polars
+expression. But they still route their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`,
+`bernoulli_proba`, `binomial_params`, `lognormal_sigma`, `exponential_rate`, `geometric_p`, `beta_params`,
+`cauchy_scale`, `gumbel_scale`, `laplace_scale`, `pareto_shape`, `weibull_scale`, `poisson_rate`, `chisquared_dof`,
+`studentst_scale`, `triangular_max`, `chi_dof`, `gamma_params`, `inversegamma_params`, `negativebinomial_params`) so
+an invalid parameterisation raises the same `ComputeError` as the sampler and value-keyed methods rather than silently
+producing a nonsense moment (see "Invalid parameters raise"). With column parameters that plugin checks each parameter
+column once, over the whole column, before any row is built.
 
 For all-scalar parameters the same plugin is called on length-1 `pl.lit` inputs, so its elementwise closure runs once.
 The validated quantity is returned behind a `pl.when(...)` validity gate, except for the `entropy` of `Beta`,
@@ -152,7 +154,7 @@ earlier construction of `size` separate `sample` calls glued by `concat_arr`.
 trial, so a sampled row costs `n` RNG draws. At `n = 10_000` that is 10,000 uniforms per row, turning the sampler
 `O(n)`; the constant-factor wins over scipy held only for small `n`. The binomial sampler therefore draws from
 `rand_distr::Binomial` (inversion for small `n*p`, BTPE otherwise, both `O(1)`-amortised), keeping sampling time flat
-in `n`. Every binomial value-keyed method (`pmf`, `cdf`, `ppf`, ...) still builds the `statrs` distribution.
+in `n`. The value-keyed methods (`pmf`, `cdf`, `ppf`, ...) and `entropy` are computed in the crate.
 
 The Poisson sampler draws from `rand_distr::Poisson` for accuracy, and is no slower for it: the two tie at `rate = 4.5`,
 where both use Knuth's method, and `rand_distr` is 2.5x to 3.5x faster from `rate = 20`. `statrs`' rejection sampler
@@ -177,6 +179,10 @@ a legitimately-null input. Raising is loud, uniform across distributions, and un
 because a scalar and a column pass through the same domain check. Construction rejects only wrong
 *types*. A closed-form distribution cannot raise from a bare `pl.Expr`, so it routes parameters through one small
 validating plugin (see [Architecture / Plugin granularity](architecture.md#plugin-granularity)).
+
+The `confidence` of `interval` follows the same rule, though it is a method argument: it says which interval to compute,
+so `interval(95)` is a mistake rather than a data point with no answer. A `q` outside `[0, 1]` is data, and `ppf` /
+`isf` answer null there. scipy splits them the same way: `norm.ppf(1.5)` is `nan` and `norm.interval(1.5)` raises.
 
 ### Moments that are undefined return null; divergent ones return `+inf`
 

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     DiscreteDistribution,
+    as_float64,
     coerce_count,
     coerce_float,
     scalar_float,
@@ -52,22 +53,26 @@ class Binomial(DiscreteDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._n, self._p)
 
+    def _support(self) -> tuple[float, pl.Expr]:
+        return (0.0, self._n)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("params", self._p)
 
     def mean(self) -> pl.Expr:
         """Expected value, ``n * p``."""
-        return self._moment(self._n * self._p)
+        return self._moment(as_float64(self._n) * as_float64(self._p))
 
     def variance(self) -> pl.Expr:
         """Variance, ``n * p * (1 - p)``."""
-        return self._moment(self._n * self._p * (1 - self._p))
+        p = as_float64(self._p)
+        return self._moment(as_float64(self._n) * p * (1 - p))
 
     def entropy(self) -> pl.Expr:
-        """Shannon entropy in nats, the exact support sum ``-sum_k pmf(k) log pmf(k)``.
+        """Shannon entropy in nats, the support sum ``-sum_k pmf(k) log pmf(k)``.
 
-        ``0`` at the degenerate endpoints ``p in {0, 1}``. There is no closed form, so ``binomial_entropy``
-        evaluates the sum in Rust.
+        ``0`` at the degenerate endpoints ``p in {0, 1}``. There is no closed form, so ``binomial_entropy`` evaluates
+        it in Rust.
         """
         return self._param_plugin("entropy")

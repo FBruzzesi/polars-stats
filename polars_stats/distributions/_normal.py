@@ -3,7 +3,13 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    ContinuousDistribution,
+    as_float64,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
 
 if TYPE_CHECKING:
     import polars as pl
@@ -43,6 +49,9 @@ class Normal(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._mu, self._sigma)
 
+    def _support(self) -> tuple[float, float]:
+        return (-math.inf, math.inf)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("sigma", self._sigma)
@@ -53,7 +62,7 @@ class Normal(ContinuousDistribution):
 
     def variance(self) -> pl.Expr:
         """Variance, ``sigma ** 2``."""
-        return self._moment(self._sigma**2)
+        return self._moment(as_float64(self._sigma) ** 2)
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``sigma``.
@@ -68,4 +77,4 @@ class Normal(ContinuousDistribution):
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``0.5 * log(2 * pi * e * sigma ** 2)``."""
-        return self._moment(0.5 * (math.tau * math.e * self._sigma**2).log())
+        return self._moment(0.5 * (math.tau * math.e * as_float64(self._sigma) ** 2).log())

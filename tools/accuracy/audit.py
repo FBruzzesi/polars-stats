@@ -126,10 +126,6 @@ the worst probe in the sweep, so a `1e-10` claim is the one thing that would be 
 LOG_RTOL = 1e-9
 """Log-scale methods, where a log-gamma prefactor sets the achievable number of digits."""
 
-DISCRETE_LOG_RTOL = 1e-8
-"""Discrete log-mass and support-sum entropy. `statrs`' `ln_pmf` composes `ln_binomial` with
-`(n - k) * (1 - p).ln()`, measured at `5.0e-9`; the entropy accumulates `n + 1` such terms."""
-
 DISCRETE_PPF_RTOL = 1e-6
 """Discrete `ppf`: a binary search resolved to the cdf's own precision at a step boundary."""
 
@@ -1320,12 +1316,41 @@ def ln_beta_fn(a: mp.mpf, b: mp.mpf) -> mp.mpf:
     return mp.loggamma(a) + mp.loggamma(b) - mp.loggamma(a + b)
 
 
+BETAINC_SHAPES = 1000.0
+"""`mp.betainc` serves the Beta oracles up to this shape; past it at balanced shapes it stops returning in useful time
+(2.9 s at 5000, no return at 50000), and [`beta_tails_by_series`] takes over."""
+
+
+class BetaTails(NamedTuple):
+    """`I_x(a, b)` and its complement."""
+
+    lower: mp.mpf
+    upper: mp.mpf
+
+
+def beta_tails_by_series(a: mp.mpf, b: mp.mpf, x: mp.mpf) -> BetaTails:
+    """The smaller tail summed by [`ln_beta_small_tail`], the other as its complement: milliseconds at shapes of `1e6`.
+
+    Past [`DIRECT_SERIES_ABOVE`], `x` below the mean or `1 - x` above it, only modest integer shapes return.
+    """
+    y = 1 - x
+    if x * (a + b) <= a:
+        lower = cast("mp.mpf", mp.e ** ln_beta_small_tail(a, b, x, y))
+        return BetaTails(lower, 1 - lower)
+    upper = cast("mp.mpf", mp.e ** ln_beta_small_tail(b, a, y, x))
+    return BetaTails(1 - upper, upper)
+
+
 def beta_cdf(params: Params, x: float) -> mp.mpf:
     """`I_x(a, b)`, clamped outside the support."""
     a, b = params
     if x <= 0:
         return mp.mpf(0)
-    return mp.mpf(1) if x >= 1 else mp.betainc(a, b, 0, x, regularized=True)
+    if x >= 1:
+        return mp.mpf(1)
+    if min(a, b) > BETAINC_SHAPES:
+        return beta_tails_by_series(mp.mpf(a), mp.mpf(b), mp.mpf(x)).lower
+    return mp.betainc(a, b, 0, x, regularized=True)
 
 
 def beta_sf(params: Params, x: float) -> mp.mpf:
@@ -1343,6 +1368,8 @@ def beta_sf(params: Params, x: float) -> mp.mpf:
         return mp.mpf(1)
     if x >= 1:
         return mp.mpf(0)
+    if min(a, b) > BETAINC_SHAPES:
+        return beta_tails_by_series(mp.mpf(a), mp.mpf(b), mp.mpf(x)).upper
     # `1 - x` is the argument, so the oracle needs enough digits to hold `x` *below* the leading 1:
     # at 50 digits `1 - 3.2e-57` is exactly `1` and the reflection returns a flat `1.0`, which then
     # reads as a library defect. Same widening as `std_normal_quantile`.
@@ -1672,12 +1699,12 @@ def binomial_log_pmf(params: Params, x: float) -> mp.mpf:
 
 
 def binomial_cdf(params: Params, x: float) -> mp.mpf:
-    """`P(X <= floor(x)) = I_{1-p}(n - k, k + 1)`."""
+    """`P(X <= floor(x)) = 1 - I_p(k + 1, n - k)`."""
     n, p = int(params[0]), mp.mpf(params[1])
     if x < 0:
         return mp.mpf(0)
     k = min(math.floor(x), n)
-    return mp.mpf(1) if k >= n else mp.betainc(n - k, k + 1, 0, 1 - p, regularized=True)
+    return mp.mpf(1) if k >= n else beta_tails_by_series(mp.mpf(k + 1), mp.mpf(n - k), p).upper
 
 
 def binomial_sf(params: Params, x: float) -> mp.mpf:
@@ -1686,7 +1713,7 @@ def binomial_sf(params: Params, x: float) -> mp.mpf:
     if x < 0:
         return mp.mpf(1)
     k = min(math.floor(x), n)
-    return mp.mpf(0) if k >= n else mp.betainc(k + 1, n - k, 0, p, regularized=True)
+    return mp.mpf(0) if k >= n else beta_tails_by_series(mp.mpf(k + 1), mp.mpf(n - k), p).lower
 
 
 def binomial_ppf(params: Params, q: float) -> mp.mpf:
@@ -1712,13 +1739,23 @@ def binomial_isf(params: Params, q: float) -> mp.mpf:
 
 
 def binomial_entropy(params: Params, _x: float) -> mp.mpf:
-    """`-sum_k pmf(k) ln pmf(k)` over the whole support, the sum statrs evaluates."""
-    n = int(params[0])
-    total = mp.mpf(0)
-    for k in range(n + 1):
+    """`-sum_k pmf(k) ln pmf(k)` outward from the mode, until a term is at most `1e-45` of the sum."""
+    n, p = int(params[0]), params[1]
+
+    def term(k: int) -> mp.mpf:
         mass = binomial_pmf(params, float(k))
-        if mass > 0:
-            total -= mass * mp.log(mass)
+        return -mass * mp.log(mass) if mass > 0 else mp.mpf(0)
+
+    mode = min(math.floor((n + 1) * p), n)
+    total = term(mode)
+    for direction in (-1, 1):
+        k = mode + direction
+        while 0 <= k <= n:
+            step = term(k)
+            total += step
+            if step <= mp.mpf(10) ** -45 * total:
+                break
+            k += direction
     return total
 
 
@@ -2506,11 +2543,18 @@ def bernoulli_points(_params: Params, rng: random.Random, count: int) -> list[Po
     return points
 
 
-def unit_interval_points(_params: Params, rng: random.Random, count: int) -> list[Point]:
-    """Beta evaluation points: both corners to the representable floor, plus the support edges."""
+def unit_interval_points(params: Params, rng: random.Random, count: int) -> list[Point]:
+    """Beta evaluation points: both corners to the representable floor, the support edges, and around the mean.
+
+    The mean is where a large pair of shapes holds all of its mass.
+    """
+    a, b = params
+    mean = a / (a + b)
+    sd = math.sqrt(mean * (1.0 - mean) / (a + b + 1.0))
     danger = (-0.5, 0.0, 1e-300, 1e-100, 1e-16, 1e-8, 1e-4, 0.001, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99)
     points: list[Point] = [(v, "danger") for v in danger]
     points.extend(((1 - 1e-8, "danger"), (1 - 1e-15, "danger"), (1.0, "danger"), (1.5, "danger")))
+    points.extend((mean + c * sd, "danger") for c in (-3, -1, 0, 1, 3))
     for _ in range(count):
         points.append((10.0 ** rng.uniform(-300.0, -0.31), "random"))
         points.append((1.0 - 10.0 ** rng.uniform(-15.0, -0.31), "random"))
@@ -2572,7 +2616,8 @@ class AuditedMethod:
     seeded_oracle: bool = False
     """The oracle is a [`SeededOracle`], refining the library's own answer."""
     max_first_param: float = math.inf
-    """Skip parameter sets above this, for an oracle that is an `O(n)` sum (Binomial `entropy`)."""
+    """Skip parameter sets above this, for an oracle that is an `O(n)` sum (Binomial `entropy`) or one that stops
+    returning (Beta `ppf`)."""
 
 
 @dataclass(frozen=True)
@@ -2602,8 +2647,8 @@ def moments(
 def replacing(specs: tuple[AuditedMethod, ...], *replacements: AuditedMethod) -> tuple[AuditedMethod, ...]:
     """Replace entries of a [`moments`] tuple by name, keeping the order.
 
-    Two distributions need it: Beta's `median` has no closed form (it inherits `ppf(0.5)`, so its
-    oracle is the seeded inverse), and Binomial's `entropy` oracle is an `O(n)` support sum.
+    Beta's `median` needs it: there is no closed form (it inherits `ppf(0.5)`), so its oracle is the
+    seeded inverse.
     """
     by_name = {spec.name: spec for spec in replacements}
     return tuple(by_name.get(spec.name, spec) for spec in specs)
@@ -2971,6 +3016,9 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 (1.0, 1.0),
                 (1000.0, 1000.0),
                 (0.1, 500.0),
+                # No inverse or `median` at the last two: their oracle refines through `mp.betainc`.
+                (1e6, 1e6),
+                (3e5, 7e5),
             ),
             methods=(
                 AuditedMethod("pdf", beta_pdf, SPECIAL_RTOL, unit_interval_points),
@@ -2979,8 +3027,12 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 AuditedMethod("log_cdf", stable_log(beta_cdf, beta_sf), LOG_RTOL, unit_interval_points),
                 AuditedMethod("sf", beta_sf, SPECIAL_RTOL, unit_interval_points),
                 AuditedMethod("log_sf", stable_log(beta_sf, beta_cdf), LOG_RTOL, unit_interval_points),
-                AuditedMethod("ppf", beta_ppf, SPECIAL_RTOL, quantile_points, seeded_oracle=True),
-                AuditedMethod("isf", beta_isf, SPECIAL_RTOL, survival_points, seeded_oracle=True),
+                AuditedMethod(
+                    "ppf", beta_ppf, SPECIAL_RTOL, quantile_points, seeded_oracle=True, max_first_param=BETAINC_SHAPES
+                ),
+                AuditedMethod(
+                    "isf", beta_isf, SPECIAL_RTOL, survival_points, seeded_oracle=True, max_first_param=BETAINC_SHAPES
+                ),
                 *replacing(
                     moments(
                         mean=lambda p, _x: mp.mpf(p[0]) / (mp.mpf(p[0]) + mp.mpf(p[1])),
@@ -2993,7 +3045,13 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                         entropy=beta_entropy,
                         tolerance=SPECIAL_RTOL,
                     ),
-                    AuditedMethod("median", at_median_seeded(beta_ppf), SPECIAL_RTOL, seeded_oracle=True),
+                    AuditedMethod(
+                        "median",
+                        at_median_seeded(beta_ppf),
+                        SPECIAL_RTOL,
+                        seeded_oracle=True,
+                        max_first_param=BETAINC_SHAPES,
+                    ),
                 ),
             ),
         ),
@@ -3001,11 +3059,9 @@ def build_registry() -> tuple[DistributionSpec, ...]:
             name="Binomial",
             build=lambda p: Binomial(n=p[0], p=p[1]),
             param_names=("n", "p"),
-            # `n` tops out at 5000 because the *oracle* does: `betainc` at balanced huge shapes is
-            # where mpmath's hypergeometric evaluation blows up (0.04 s at `n = 5000`, 2.9 s at
-            # 10000, 10 s at 20000, no return in useful time at 100000), and an audit that cannot
-            # finish is an audit nobody runs. Every qualitative regime is still covered: tiny `p`,
-            # `p` near 1, both degenerate endpoints, and a large `n` with a small `p`.
+            # `n` tops out at `1e6` because the inverses' tolerance is relative: past it, a support point one off
+            # is inside `DISCRETE_PPF_RTOL`. Not at a `p` near `0` or `1`, where the oracle's series needs 100 times the
+            # terms.
             params=(
                 (10, 0.5),
                 (1000, 0.5),
@@ -3015,25 +3071,24 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 (10, 0.0),
                 (10, 1.0),
                 (5000, 0.5),
+                (10**6, 0.5),
+                (10**6, 0.3),
             ),
             methods=(
                 AuditedMethod("pmf", binomial_pmf, SPECIAL_RTOL, discrete_points),
-                AuditedMethod("log_pmf", binomial_log_pmf, DISCRETE_LOG_RTOL, discrete_points),
+                AuditedMethod("log_pmf", binomial_log_pmf, LOG_RTOL, discrete_points),
                 AuditedMethod("cdf", binomial_cdf, SPECIAL_RTOL, discrete_points),
                 AuditedMethod("log_cdf", stable_log(binomial_cdf, binomial_sf), LOG_RTOL, discrete_points),
                 AuditedMethod("sf", binomial_sf, SPECIAL_RTOL, discrete_points),
                 AuditedMethod("log_sf", stable_log(binomial_sf, binomial_cdf), LOG_RTOL, discrete_points),
                 AuditedMethod("ppf", binomial_ppf, DISCRETE_PPF_RTOL, discrete_quantile_points),
                 AuditedMethod("isf", binomial_isf, DISCRETE_PPF_RTOL, survival_points),
-                *replacing(
-                    moments(
-                        mean=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]),
-                        variance=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]) * (1 - mp.mpf(p[1])),
-                        median=at_median(binomial_ppf),
-                        entropy=binomial_entropy,
-                        tolerance=SPECIAL_RTOL,
-                    ),
-                    AuditedMethod("entropy", binomial_entropy, DISCRETE_LOG_RTOL, max_first_param=1000.0),
+                *moments(
+                    mean=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]),
+                    variance=lambda p, _x: mp.mpf(p[0]) * mp.mpf(p[1]) * (1 - mp.mpf(p[1])),
+                    median=at_median(binomial_ppf),
+                    entropy=binomial_entropy,
+                    tolerance=SPECIAL_RTOL,
                 ),
             ),
         ),
@@ -3854,15 +3909,6 @@ def audit_registry(
             yield from found
 
 
-_STATRS_435 = "statrs #435, inverse_cdf does not terminate in the deep tail"
-
-# `beta.rs` still delegates to statrs' `ContinuousCDF::inverse_cdf`, which does not return for a
-# deep-tail quantile at a large shape (`Beta(200, 2).ppf(1e-100)`, confirmed 2026-09-13 on `main`).
-KNOWN_HANGS: dict[str, str] = {"Beta.ppf": _STATRS_435, "Beta.isf": _STATRS_435}
-"""Probes the sweep cannot run because the *library* does not return, keyed `<Distribution>.<method>`.
-Recorded in the report with their reason rather than dropped; `--skip` replaces them at the CLI."""
-
-
 def unaudited_distributions(registry: tuple[DistributionSpec, ...]) -> list[str]:
     """Exported concrete distributions with no oracle in `registry`.
 
@@ -3896,7 +3942,7 @@ def main(
     seed: int = DEFAULT_SEED,
     output: Path = DEFAULT_OUTPUT,
     controls: bool = True,
-    skip: Annotated[tuple[str, ...] | None, _MULTI_VALUE] = None,
+    skip: Annotated[tuple[str, ...], _MULTI_VALUE] = (),
 ) -> int:
     """Run the audit and write the report.
 
@@ -3910,8 +3956,7 @@ def main(
         seed: RNG seed, so a finding can be re-probed.
         output: Report path.
         controls: Run the two instrument self-tests first; `--no-controls` skips them.
-        skip: `Dist.method` pairs to skip, replacing the `KNOWN_HANGS` defaults. A bare `--skip`
-            replaces them with nothing, which runs the methods those defaults protect against.
+        skip: `Dist.method` pairs to skip, recorded in the report with their reason. Defaults to none.
     """
     control_results: list[ControlResult] = []
     if controls:
@@ -3936,9 +3981,8 @@ def main(
             print(f"no distribution matched {sorted(wanted)}. Available: {', '.join(available)}")
             return 1
 
-    skipped = KNOWN_HANGS if skip is None else dict.fromkeys(skip, "requested on the command line")
-    # A typo here is silent otherwise: the key matches nothing, the method runs, and for the
-    # `KNOWN_HANGS` pair that means the sweep never returns.
+    skipped = dict.fromkeys(skip, "requested on the command line")
+    # A typo here is silent otherwise: the key matches nothing and the method runs.
     if unknown := sorted(set(skipped) - auditable):
         print(f"--skip names no audited method: {', '.join(unknown)}. Expected `<Distribution>.<method>`.")
         return 1

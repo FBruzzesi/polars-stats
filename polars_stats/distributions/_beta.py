@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    ContinuousDistribution,
+    as_float64,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
 
 if TYPE_CHECKING:
     import polars as pl
@@ -42,17 +48,22 @@ class Beta(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._a, self._b)
 
+    def _support(self) -> tuple[float, float]:
+        return (0.0, 1.0)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("params", self._b)
 
     def mean(self) -> pl.Expr:
         """Expected value, ``a / (a + b)``."""
-        return self._moment(self._a / (self._a + self._b))
+        a, b = as_float64(self._a), as_float64(self._b)
+        return self._moment(a / (a + b))
 
     def variance(self) -> pl.Expr:
         """Variance, ``a * b / ((a + b)^2 * (a + b + 1))``."""
-        return self._moment(self._a * self._b / ((self._a + self._b) ** 2 * (self._a + self._b + 1)))
+        a, b = as_float64(self._a), as_float64(self._b)
+        return self._moment(a * b / ((a + b) ** 2 * (a + b + 1)))
 
     def entropy(self) -> pl.Expr:
         """Differential entropy in nats, ``ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)``.

@@ -9,8 +9,8 @@
 //!
 //! * A null in any input nulls the row before the body runs.
 //! * A `NaN` evaluation point is `NaN`, for every method including `ppf`, and never reaches a body:
-//!   the regularized incomplete beta behind `Beta::cdf` panics on `NaN`, and `NaN.floor() as u64` is
-//!   `0`, which would make Binomial answer a confident `P(X <= 0)`.
+//!   `NaN < 0.0` is false and `NaN.floor() as u64` is `0`, which would make Binomial answer a confident
+//!   `P(X <= 0)`.
 //! * An invalid parameter raises `ComputeError` from a pass over the whole column, before any row is
 //!   built, so it raises beside a null or `NaN` point too.
 //! * When every parameter is length 1 ([`params_are_constant`]) it is checked and built once and the
@@ -44,7 +44,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::f64::consts::SQRT_2;
 
-use polars::prelude::arity::{ternary_elementwise, try_binary_elementwise, unary_elementwise};
+use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
 use polars_arrow::array::{Array as _, PrimitiveArray};
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
@@ -278,8 +278,8 @@ pub(crate) fn validated_param(inputs: &[Series], domain: &ParamDomain) -> Polars
 }
 
 /// Two parameters and no evaluation point: `body(a, b)` per row, null where either is null, after
-/// `check_params`'s pass over both columns. Backs the two-parameter validators and the moments with
-/// no closed form (`entropy`). The output is named after the first input.
+/// `check_params`'s pass over both columns. Backs the two-parameter moments with no closed form
+/// (`entropy`). The output is named after the first input.
 pub(crate) fn param_keyed<A, B, CoerceA, CoerceB, Check, Body>(
     inputs: &[Series],
     coerce_a: CoerceA,
@@ -332,6 +332,25 @@ pub(crate) fn single_param_moment(
     Ok(out.into_series())
 }
 
+/// `column` nulled wherever `other` is, over `column`'s own value buffers. Both must have one length.
+fn with_nulls_of<T: PolarsNumericType>(
+    column: Float64Chunked,
+    other: &ChunkedArray<T>,
+) -> Float64Chunked {
+    if other.null_count() == 0 {
+        return column;
+    }
+    let (column, other) = align_chunks_binary(&column, other);
+    let chunks = column
+        .downcast_iter()
+        .zip(other.downcast_iter())
+        .map(|(chunk, other)| {
+            let validity = combine_validities_and(chunk.validity(), other.validity());
+            chunk.clone().with_validity(validity)
+        });
+    Float64Chunked::from_chunk_iter(column.name().clone(), chunks)
+}
+
 /// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
@@ -343,7 +362,13 @@ where
     CoerceA: Fn(&Series) -> PolarsResult<ChunkedArray<A>>,
     Check: Fn(&ChunkedArray<A>, &Float64Chunked) -> PolarsResult<()>,
 {
-    param_keyed(inputs, coerce_a, coerce_f64, check_params, |_, b| Ok(b))
+    let inputs = align_inputs(inputs)?;
+    let a = coerce_a(&inputs[0])?;
+    let b = coerce_f64(&inputs[1])?;
+    check_params(&a, &b)?;
+
+    let validated = with_nulls_of(b, &a);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// The constant-parameter value-keyed path: `body(state, value)` over the evaluation column, with
@@ -767,11 +792,8 @@ where
     let c = coerce_f64(&inputs[2])?;
     check_params(&a, &b, &c)?;
 
-    let out: Float64Chunked = ternary_elementwise(&a, &b, &c, |a, b, c| match (a, b, c) {
-        (Some(_), Some(_), Some(c)) => Some(c),
-        _ => None,
-    });
-    Ok(out.into_series())
+    let validated = with_nulls_of(with_nulls_of(c, &a), &b);
+    Ok(validated.with_name(a.name().clone()).into_series())
 }
 
 /// `2^-53`, below which `t^2 / 2` is under half an ulp of `t` and `exp(t) - 1` is `t` itself. The
@@ -845,6 +867,36 @@ pub(crate) fn ln_quotient(a: f64, b: f64) -> f64 {
     } else {
         a.ln() - b.ln()
     }
+}
+
+/// A support-sum term below this fraction of the sum so far ends that direction of the sum.
+const ENTROPY_TERM_FRACTION: f64 = f64::EPSILON / 2.0;
+
+/// Shannon entropy (nats), `-sum p ln p` over the support `0..=support_max`, from `mode` outward, each mass from
+/// `ln_mass`. The terms fall with the masses away from the mode, except where a mass exceeds `1 / e`; each term is
+/// added before the stopping test, which steps over that one rise.
+pub(crate) fn entropy_from_the_mode(
+    ln_mass: impl Fn(f64) -> f64,
+    mode: f64,
+    support_max: f64,
+) -> f64 {
+    let entropy_term = |k: f64| {
+        let ln_p = ln_mass(k);
+        -ln_p.exp() * ln_p
+    };
+    let mut sum = entropy_term(mode);
+    for direction in [-1.0, 1.0] {
+        let mut k = mode + direction;
+        while (0.0..=support_max).contains(&k) {
+            let term = entropy_term(k);
+            sum += term;
+            if term <= ENTROPY_TERM_FRACTION * sum {
+                break;
+            }
+            k += direction;
+        }
+    }
+    sum
 }
 
 /// `c_0 + c_1 x + c_2 x^2 + ...` by Horner's rule.
@@ -962,17 +1014,16 @@ impl Tails {
     }
 }
 
-/// Relative slack on the discrete inverses' step comparison, as `binomial.rs`'s `PPF_CDF_TOL`. The tails are
-/// compared as logs, where it is an absolute slack, so `cdf(k)` or `sf(k)` itself inverts to `k` whichever way its
-/// last ulp rounded. Once the tail compared is `1 - q` below about `5e-5`, the rounding of `q` exceeds the slack and
-/// the answer can be `k + 1`.
+/// Relative slack on the discrete inverses' step comparison. The tails are compared as logs, where it is an absolute
+/// slack, so `cdf(k)` or `sf(k)` itself inverts to `k` whichever way its last ulp rounded. Once the tail compared is
+/// `1 - q` below about `5e-5`, the rounding of `q` exceeds the slack and the answer can be `k + 1`.
 const STEP_TOLERANCE: f64 = 1e-12;
 
 /// The smallest support point `k` with `P(X <= k) >= level` when `tail` is `cdf`, or with `P(X > k) <= level`
-/// otherwise, for `level` in `[0, 1]` and `tails_at(k)` the two tails at `k` (`None` at `+inf`, which holds the
-/// whole mass below it). Past `level = 1/2` it compares the other tail at `ln(1 - level)`, exact by Sterbenz, so the
-/// comparison is always on the smaller tail. A target of `ln 0` is the support edge: `ppf(0)` and `isf(1)` are `0`,
-/// `ppf(1)` and `isf(0)` are `+inf`. `seed_at(z)`, `z` the normal quantile of the cdf level, starts the search; a
+/// otherwise, for `level` in `[0, 1]` and `tails_at(k)` the two tails at `k` (`None` where the whole mass is at or
+/// below `k`, `+inf` included). Past `level = 1/2` it compares the other tail at `ln(1 - level)`, exact by Sterbenz,
+/// so the comparison is always on the smaller tail. A target of `ln 0` is the support edge: `ppf(0)` and `isf(1)` are
+/// `0`, `ppf(1)` and `isf(0)` are `+inf`. `seed_at(z)`, `z` the normal quantile of the cdf level, starts the search; a
 /// `NaN` seed starts it at `0`. A tail that evaluates to `NaN` makes the answer `NaN`.
 fn discrete_quantile(
     tails_at: impl Fn(f64) -> Option<Tails>,
@@ -1069,7 +1120,7 @@ trait DiscreteTails {
     /// The tail that is `P(X <= k)`; its complement is `P(X > k)`.
     const CDF: Tail;
 
-    /// Both tails at a point `k >= 0`, or `None` at `k = +inf`, which has the whole mass below it.
+    /// Both tails at a point `k >= 0`, or `None` where the whole mass is at or below `k`, `+inf` included.
     fn tails_at(&self, k: f64) -> Option<Tails>;
 
     /// `ln P(X = k)` at a support point.

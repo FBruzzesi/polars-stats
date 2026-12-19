@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import pareto as scipy_pareto
 
 from polars_stats import Pareto
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # `shape` crosses both divergence thresholds, so the `+inf` moments are compared against scipy's own.
 _PARAMS = [(1.0, 1.0), (1.5, 3.0), (0.5, 0.75), (2.0, 2.0), (100.0, 10.0)]
@@ -24,11 +25,14 @@ _CASES: list[Case[Pareto]] = [
     Case("log_sf", "value", lambda p, x: p.log_sf(x), "logsf"),
     Case("ppf", "quantile", lambda p, x: p.ppf(x), "ppf"),
     Case("isf", "quantile", lambda p, x: p.isf(x), "isf"),
+    Case("interval_lower", "confidence", lambda p, x: p.interval(x)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda p, x: p.interval(x)[1], "isf"),
     Case("mean", "scalar", lambda p, _: p.mean(), "mean"),
     Case("variance", "scalar", lambda p, _: p.variance(), "var"),
     Case("std", "scalar", lambda p, _: p.std(), "std"),
     Case("median", "scalar", lambda p, _: p.median(), "median"),
     Case("entropy", "scalar", lambda p, _: p.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 
@@ -56,6 +60,15 @@ def test_method_matches_scipy(case: Case[Pareto], scale: float, shape: float) ->
         value_grid=_value_grid(scale),
         quantiles=_QUANTILES,
     )
+
+
+def test_support_follows_a_scale_column() -> None:
+    """With a `scale` column, each row's lower bound is its own `scale`, as scipy's array-valued `support()` gives."""
+    scales = [0.5, 1.0, 2.5, 1e-3, 1e10]
+    got = pl.DataFrame({"scale": scales}).select(*Pareto(scale="scale", shape=2.0).support())
+    lower, upper = scipy_pareto(b=2.0, scale=scales).support()
+    assert got["support_lower"].to_list() == np.asarray(lower).tolist()
+    assert got["support_upper"].to_list() == np.asarray(upper).tolist()
 
 
 # A subnormal `scale` under a normal answer: at `shape = 1e-3`, `t ~ 1435` and `q^(-1 / shape)` alone

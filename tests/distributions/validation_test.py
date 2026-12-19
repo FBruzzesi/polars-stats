@@ -31,11 +31,12 @@ import polars as pl
 import pytest
 
 from polars_stats import Binomial, DiscreteUniform, Uniform
-from tests._polars_compat import assert_series_equal, collect_on
+from tests._polars_compat import ENGINES, assert_series_equal, collect_on
 from tests._registry import (
     ALL_SPECS,
     CONTRACT_FRAME,
     DRIVER_REGIMES,
+    INTERVAL_BOUNDS,
     MOMENTS,
     all_value_keyed,
     implemented_moments,
@@ -103,8 +104,18 @@ def _frame(spec: DistSpec, overrides: _Overrides, x: float | None) -> pl.DataFra
     )
 
 
+def _support_calls(dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
+    """`(label, expression)` for each bound of `dist.support()`, labelled by its output name."""
+    return [(bound.meta.output_name(), bound) for bound in dist.support()]
+
+
+def _interval_calls(dist: _UnivariateDistribution, confidence: float | pl.Expr) -> list[tuple[str, pl.Expr]]:
+    """`(label, expression)` for both bounds of `interval(confidence)`."""
+    return list(zip(INTERVAL_BOUNDS, dist.interval(confidence), strict=True))
+
+
 def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, ...]) -> list[_Probe]:
-    """Every value-keyed method at every point, then the moments and both samplers."""
+    """Every value-keyed method at every point, then `interval(0.95)`, the moments, `support` and both samplers."""
     dist = spec.build("name")
     probes = [
         _Probe(
@@ -117,23 +128,26 @@ def _probes(spec: DistSpec, overrides: _Overrides, points: tuple[float | None, .
         for method in all_value_keyed(dist)
     ]
     row = _frame(spec, overrides, spec.on_support_point)
+    probes += [_Probe(label, row, expr) for label, expr in _interval_calls(dist, 0.95)]
     probes += [
         _Probe(method, row, getattr(dist, method)(), not moment_is_undefined(spec.name, method))
         for method in implemented_moments(spec.name)
     ]
+    probes += [_Probe(label, row, expr) for label, expr in _support_calls(dist)]
     probes += [_Probe("sample", row, dist.sample(seed=0)), _Probe("samples", row, dist.samples(3, seed=0))]
     return probes
 
 
 def _every_call(spec: DistSpec, dist: _UnivariateDistribution) -> list[tuple[str, pl.Expr]]:
-    """`(label, expression)` for every public method: the value-keyed ones, the moments, both samplers.
+    """`(label, expression)` for every public method: value-keyed, `interval`, moments, `support`, both samplers.
 
     The label is what a failure names, so a refusal that only some methods make points at the method
     rather than at the distribution.
     """
     calls: list[tuple[str, pl.Expr]] = [(m, getattr(dist, m)(pl.col(point_column(m)))) for m in all_value_keyed(dist)]
+    calls += _interval_calls(dist, 0.95)
     calls += [(m, getattr(dist, m)()) for m in implemented_moments(spec.name)]
-    return [*calls, ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
+    return [*calls, *_support_calls(dist), ("sample", dist.sample(seed=0)), ("samples", dist.samples(3, seed=0))]
 
 
 def _unreported(spec: DistSpec, overrides: _Overrides, case: InvalidCase) -> list[tuple[str, str | None]]:
@@ -271,9 +285,8 @@ def test_a_nan_evaluation_point_propagates_as_nan(spec: DistSpec, regime: Regime
     """`NaN` in, `NaN` out: not null, and not a confident constant.
 
     The short-circuit is repeated in each Rust driver rather than shared, so both parameter regimes
-    run. Two things go wrong without it: statrs' regularized incomplete beta *panics* on a `NaN`
-    point and takes the whole query down, and `NaN < 0.0` is false while `NaN.floor() as u64`
-    saturates to `0`, so an unguarded `Binomial` body returns a confident `P(X <= 0)`.
+    run. Without it, `NaN < 0.0` is false while `NaN.floor() as u64` saturates to `0`, so an unguarded
+    `Binomial` body returns a confident `P(X <= 0)`.
     """
     frame = pl.DataFrame(
         {"x": [spec.on_support_point, math.nan], "q": [0.5, math.nan]},
@@ -309,8 +322,6 @@ _FILLER_ROW = slice(3, 4)
 """Where a null row copies its other columns from. Every method answers there, so the row is null only because
 of what it nulls."""
 
-_ENGINES: tuple[Engine, ...] = ("in-memory", "streaming")
-
 
 def _null_free_frame() -> pl.DataFrame:
     """`CONTRACT_FRAME`'s parameters cycled beside `_POINTS`, each column split into two chunks at its own row.
@@ -333,7 +344,7 @@ _VALUE_KEYED_CASES = [
 ]
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("aligned", [True, False], ids=["aligned-chunks", "staggered-chunks"])
 @pytest.mark.parametrize("layout", _LAYOUTS)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
@@ -390,7 +401,7 @@ _SCATTERED_NULLS: tuple[tuple[_NullInput, tuple[int, ...]], ...] = (("point", (2
 """After the first chunk, one chunk per input, null at these rows of that input and present elsewhere."""
 
 
-@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize(("spec", "method"), _VALUE_KEYED_CASES)
 def test_scattered_null_inputs_in_later_chunks_leave_other_rows_unchanged(
     spec: DistSpec, method: Method, engine: Engine
@@ -433,8 +444,8 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
     """Every probe that computes, or raises without naming `column`, with `column` recast to `dtype`.
 
     A moment may refuse with polars' own `InvalidOperationError` instead: its closed-form arithmetic
-    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods and
-    samplers reach the plugin first.
+    (`Uniform.mean()` on a `String` `min`) meets the column before the plugin does. Value-keyed methods,
+    the support bounds and samplers reach the plugin first.
     """
     fragment = f"'{column}' must be a numeric column"
     refusals = [
@@ -452,14 +463,16 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
 def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     """Every method the dtype gate stands in front of, all reading `column` as their evaluation point.
 
-    When `column` is a parameter the samplers join in, since they read parameters but no point. The
-    closed-form moments stay out of the *value* half: they are polars arithmetic on the parameter
-    itself, so their dtype behaviour is polars', not the gate's.
+    When `column` is a parameter the support bounds and the samplers join in, since they read parameters
+    but no point. The moments stay out: the ones that return a parameter unchanged keep its dtype.
     """
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
     probes = [_Probe(method, frame, getattr(dist, method)(pl.col("x"))) for method in all_value_keyed(dist)]
+    in_unit_interval = _frame(spec, {}, 0.5)  # `interval` raises on a support point outside `[0, 1]`
+    probes += [_Probe(label, in_unit_interval, expr) for label, expr in _interval_calls(dist, pl.col("x"))]
     if column != "x":
+        probes += [_Probe(label, frame, expr) for label, expr in _support_calls(dist)]
         probes += [_Probe("sample", frame, dist.sample(seed=0)), _Probe("samples", frame, dist.samples(3, seed=0))]
     return probes
 
@@ -518,9 +531,13 @@ def test_a_decimal_column_computes_as_its_float64_cast(spec: DistSpec, column: s
 @pytest.mark.parametrize(("spec", "column"), _GATED_COLUMNS)
 def test_a_null_dtype_column_nulls_every_answer(spec: DistSpec, column: str) -> None:
     """A `Null`-typed column passes the gate as all-null `Float64`."""
+    probes = _dtype_probes(spec, column)
+    if column != "x":
+        frame = _frame(spec, {}, spec.on_support_point)
+        probes += [_Probe(m, frame, getattr(spec.build("name"), m)()) for m in implemented_moments(spec.name)]
     answered = [
         probe.label
-        for probe in _dtype_probes(spec, column)
+        for probe in probes
         if any(a is not None for a in probe.frame.with_columns(pl.lit(None).alias(column)).select(r=probe.expr)["r"])
     ]
     assert not answered, f"{spec.name} answered with a Null-typed `{column}`: {answered}"
@@ -632,15 +649,12 @@ def test_the_whole_u64_range_of_a_trial_count_is_accepted() -> None:
     assert all(0 <= drawn <= n for drawn, n in zip(got["draw"].to_list(), trials, strict=True))
 
 
-def test_the_binomial_entropy_raises_at_the_u64_maximum() -> None:
-    """statrs iterates `(0..n + 1)`, which wraps to an empty range at `u64::MAX` in release.
-
-    It returned a confident `0.0` where the true value is ~22.9 nats. The one value the test above
-    cannot extend to entropy, refused loudly instead.
-    """
+def test_the_binomial_entropy_is_finite_at_the_u64_maximum() -> None:
+    """`n + 1` wraps at `u64::MAX`, where a support sum over `0..n + 1` would be empty and return `0.0`."""
     frame = pl.DataFrame({"n": [2**64 - 1], "p": [0.5]}, schema={"n": pl.UInt64, "p": pl.Float64})
-    with pytest.raises(pl.exceptions.ComputeError, match="overflows the entropy support sum"):
-        frame.select(r=Binomial(pl.col("n"), pl.col("p")).entropy())
+    got = frame.select(r=Binomial(pl.col("n"), pl.col("p")).entropy()).item()
+    assert math.isfinite(got)
+    assert got > 0.0
 
 
 def test_a_null_dtype_trial_count_column_propagates() -> None:

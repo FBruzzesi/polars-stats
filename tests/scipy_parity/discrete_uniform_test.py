@@ -5,7 +5,7 @@ import pytest
 from scipy.stats import randint as scipy_randint
 
 from polars_stats import DiscreteUniform
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Both bounds are INCLUSIVE here; scipy's `high` is exclusive, so every frozen reference is built
 # with `high=max + 1`. A swapped convention would fail every row below.
@@ -37,10 +37,13 @@ _CASES: list[Case[DiscreteUniform]] = [
     Case("log_sf", "value", lambda d, c: d.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda d, c: d.ppf(c), "ppf"),
     Case("isf", "quantile", lambda d, c: d.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda d, c: d.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda d, c: d.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda d, _: d.mean(), "mean"),
     Case("variance", "scalar", lambda d, _: d.variance(), "var"),
     Case("std", "scalar", lambda d, _: d.std(), "std"),
     Case("entropy", "scalar", lambda d, _: d.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

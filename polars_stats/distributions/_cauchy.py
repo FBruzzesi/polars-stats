@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     UNDEFINED_MOMENT,
     ContinuousDistribution,
+    as_float64,
     coerce_float,
     scalar_float,
     scalar_kwargs,
@@ -51,6 +52,9 @@ class Cauchy(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._loc, self._scale)
 
+    def _support(self) -> tuple[float, float]:
+        return (-math.inf, math.inf)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("scale", self._scale)
@@ -69,4 +73,4 @@ class Cauchy(ContinuousDistribution):
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``log(4 * pi * scale)``."""
-        return self._moment(_LOG_FOUR_PI + self._scale.log())
+        return self._moment(_LOG_FOUR_PI + as_float64(self._scale).log())

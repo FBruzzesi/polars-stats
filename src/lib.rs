@@ -1,4 +1,6 @@
+mod bounds;
 mod distributions;
+mod interval;
 mod rng;
 
 use pyo3::prelude::*;

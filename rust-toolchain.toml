@@ -4,5 +4,5 @@
 # `imports_granularity` options. `rustfmt` is deliberately not a component here, so
 # a plain `cargo fmt` fails loudly instead of reformatting with stable's rules.
 [toolchain]
-channel = "1.97.1"
+channel = "1.100.1"
 components = ["clippy"]

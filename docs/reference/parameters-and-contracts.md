@@ -68,11 +68,10 @@ A column in either position must be numeric: any `Int*` or `UInt*` width up to `
 `Float32` / `Float64`, or `Decimal`. A `Null`-typed column counts as numeric and propagates nulls. Numeric columns
 are cast to `Float64` at evaluation, so an integer column works wherever a float is expected.
 
-That cast is the plugin's. The closed-form moments are polars arithmetic on the parameter itself, so there polars
-decides: a moment that is the parameter (`Normal(mu="mu").mean()`) keeps the column's dtype, and a `Decimal` or
-`Null`-typed `sigma` raises `InvalidOperationError` where polars has no kernel for it on the bare column (`pow`,
-`log`, `exp`: `Normal`'s `variance` and `entropy`, `LogNormal`'s `mean`, `variance`, `std` and `entropy`, `Pareto`'s
-`entropy`, `Weibull`'s `entropy`).
+The closed-form moments cast the same way before their arithmetic, so an integer, `Decimal` or `Float32` column gives
+the moment of its `Float64` cast, as a `Float64`. The exception is a moment that returns a parameter column unchanged
+(`Normal`'s `mean`, `std` and `median`, `Laplace`'s `mean` and `median`, the `median` of `Cauchy` and `StudentsT`): it
+keeps the column's dtype.
 
 The integer parameters are the exception to the cast: the count `n` and `DiscreteUniform`'s bounds must already hold
 integers, of any integer dtype, because casting a float one would silently truncate. `n` widens to `UInt64` and the
@@ -84,9 +83,9 @@ In **either position** the Rust plugin enforces that rule on every method: a `Bo
 `Enum`, `Struct`, `Object` or temporal column raises `ComputeError` naming the column and the dtype the plugin
 received (`Object` arrives as `binary`), and no row computes. Nothing is parsed and nothing is read as `0` / `1`.
 The one variation is the exception type: where a closed-form moment's own polars arithmetic meets a parameter
-column before the plugin does (`n * p` on a `String` `p`), polars raises `InvalidOperationError` instead. Cast a
-column to `Float64` when you mean a number. (On polars older than 1.25, an `Object` column in either position raises
-`PanicException` from polars' own arrow export instead.)
+column before the plugin does (`Uniform.mean()` on a `String` `min`), polars raises `InvalidOperationError` instead.
+Cast a column to `Float64` when you mean a number. (On polars older than 1.25, an `Object` column in either position
+raises `PanicException` from polars' own arrow export instead.)
 
 ## Parameter validity
 
@@ -154,7 +153,7 @@ Element dtype is per distribution and is not normalised to `Float64`:
 | Aspect | Behaviour |
 |---|---|
 | Output length | the surrounding context: frame length under `select` / `with_columns`, partition length under `over` / `group_by`; a context with no rows, `pl.select(...)` included, draws nothing |
-| `seed=<int>` | deterministic across OS, architecture, chunking, thread count, and engine (in-memory or streaming) |
+| `seed=<int>` | deterministic on one platform across chunking, thread count, and engine (in-memory or streaming); [between platforms](../how-to/sampling.md#make-results-reproducible) draws can differ |
 | `seed=None` | non-reproducible by design (OS entropy), resolved once per call |
 | Output name | `"sample"` / `"samples"` when every parameter is a scalar, otherwise the first parameter expression's root name |
 | `samples(1, seed)` | bit-identical to `sample(seed)`; growing `size` extends each row's array without changing existing draws |
@@ -174,9 +173,10 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 | Non-numeric column in either position (`Boolean`, `String`, `Categorical`, `Enum`, `Struct`, `Object`, temporal) | Rust evaluation | `ComputeError` naming the column and its dtype, no row computes; polars' `InvalidOperationError` where a closed-form moment's arithmetic meets a parameter column first (see [Accepted inputs](#accepted-inputs)) |
 | Invalid *present* parameter value: outside its domain, `NaN`, `+inf` or `-inf`, as a scalar or on any column row | Rust evaluation | `ComputeError`, fails the whole evaluation, never silently nulls, whatever else is on the row: a null sibling parameter, a null or `NaN` evaluation point |
 | The same, on a **0-row** frame | Rust evaluation | A *constant* parameterisation still raises; a parameter *column* returns an empty result (see below) |
+| `confidence` outside `[0, 1]` or `NaN` in `interval` | Python call for a number, Rust evaluation for a column | `ValueError` for a number; `ComputeError` for a column, fails the whole evaluation, whatever else is on the row. `1` maps to `(ppf(0), isf(0))`, the bounds of `support()`, though a point mass can give its one point (`Geometric(1.0)` gives `(1, 1)`); `0` maps to `(ppf(0.5), isf(0.5))` |
 | `rows * size` in `samples` too large to address or allocate | Rust evaluation | `ComputeError`, fails the whole evaluation (see [Sampling](#sampling)) |
-| `null` parameter on a row | per row | `null` on that row, on every method and at every evaluation point, `NaN` and off-support included (see below) |
-| `null` value or quantile argument on a row | per row | `null` on that row |
+| `null` parameter on a row | per row | `null` on that row, on every method and at every evaluation point, `NaN` and off-support included (see below); a null struct, not a struct of nulls, with `as_struct=True` |
+| `null` value, quantile or `confidence` argument on a row | per row | `null` on that row, or a null struct with `as_struct=True` |
 | A moment the distribution does not have (`Cauchy.mean()`, `variance()`, `std()`; `StudentsT`'s at `dof <= 1`) | per row | `null` on every valid row; an invalid parameter on the row still raises |
 | A moment whose integral diverges (`Pareto.mean()` and `InverseGamma.mean()` at `shape <= 1`, `variance()` / `std()` at `shape <= 2`; `StudentsT.variance()` / `std()` at `1 < dof <= 2`) | per row | `+inf`, as scipy returns; a `null` is reserved for a moment with no value at all |
 | `NaN` value or quantile argument on a row | per row | `NaN` on that row, `ppf` / `isf` included (matches scipy) |
@@ -198,7 +198,8 @@ any row is read, so `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` 
 parameter column is validated over its values, and an empty column has none, so `Uniform(pl.col("lo"), pl.col("hi"))`
 returns an empty result instead. This applies to a value the strict cast refuses (`Binomial(n=pl.lit(-5))`) as much as
 to one outside its domain. The same once-per-call check runs before the value column's dtype gate, so when both are
-invalid a constant parameterisation reports the parameter and a parameter column reports the value column.
+invalid a constant parameterisation reports the parameter and a parameter column reports the value column. `interval`
+checks a `confidence` column first, so it reports that column either way.
 
 `Cauchy` and `StudentsT` (at `dof <= 1`) are the shipped distributions with a moment that has no value, and `Pareto`,
 `InverseGamma` and `StudentsT` (at `1 < dof <= 2`) the ones with a moment that diverges on part of its parameter range;

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     EULER_GAMMA,
     ContinuousDistribution,
+    as_float64,
     coerce_float,
     scalar_float,
     scalar_kwargs,
@@ -45,6 +47,9 @@ class Weibull(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._shape, self._scale)
 
+    def _support(self) -> tuple[float, float]:
+        return (0.0, math.inf)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("scale", self._scale)
@@ -69,4 +74,5 @@ class Weibull(ContinuousDistribution):
 
         Summed as ``log(scale) - log(shape)``: the ratio over- and underflows where neither log does.
         """
-        return self._moment(EULER_GAMMA * (1 - 1 / self._shape) + self._scale.log() - self._shape.log() + 1)
+        shape = as_float64(self._shape)
+        return self._moment(EULER_GAMMA * (1 - 1 / shape) + as_float64(self._scale).log() - shape.log() + 1)

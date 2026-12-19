@@ -51,6 +51,9 @@ class Uniform(ContinuousDistribution):
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
         return (self._min, self._max)
 
+    def _support(self) -> tuple[pl.Expr, pl.Expr]:
+        return (self._min, self._max)
+
     @property
     def _validated_params(self) -> pl.Expr:
         return self._validated("range", self._max - self._min)

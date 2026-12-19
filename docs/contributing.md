@@ -56,6 +56,7 @@ polars-stats/
 ├── rust-toolchain.toml
 ├── src/
 │   ├── lib.rs                # pymodule entry + global allocator
+│   ├── interval.rs           # `interval_tail`, the `confidence` column check
 │   ├── rng.rs                # per-row RNG + the sampler drivers every plugin shells over
 │   └── distributions/        # one Rust file per distribution
 ├── polars_stats/
@@ -230,7 +231,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
     * Nothing for the value-keyed methods. The base hooks (`_pdf` / `_pmf`, `_log_*`, `_cdf`, `_sf`, `_ppf`, `_isf`)
       each call `self._value_plugin("<method>", value)`, which resolves `<name>_<method>` (`ln_` for the log forms).
       Override a hook only where the Rust body does not exist.
-    * `_validated_params`, the validating plugin call the moments gate on. In Rust, a plugin returning a reused
+    * `_validated_params`, the validating plugin call the moments gate on, abstract on the base so every
+      distribution defines one, even when all its moments are their own plugins. In Rust, a plugin returning a reused
       quantity that raises on invalid parameters and nulls on a null one (`uniform_range` returns `max - min`,
       `normal_sigma` the validated `sigma`); its suffix must be in `ParamFunction`. Cast each input, run the domain
       pass, then return the quantity: `validated_param(inputs, &DOMAIN)` returns the checked column itself for one
@@ -244,10 +246,14 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       parameters and once, on length-1 literals, for constants; or `self._param_plugin("<suffix>")` when the plugin's
       own output is the answer on both routings (`DiscreteUniform.support_size`, whose `Float64` count must not be
       recomputed in polars).
-    * The closed-form moments, as `self._moment(<formula over the raw parameters>)`: one validator mention however
-      many times the formula names a parameter. A moment whose formula *is* the validated quantity reads
-      `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no closed
-      form, or one that divides one parameter by another, is its own parameter-keyed plugin,
+    * `_support`, the support's `(lower, upper)` as constants or raw parameter exprs (`(0.0, math.inf)`,
+      `(self._min, self._max)`); the base's `support()` gates them on `_validated_params`, casts and names them.
+    * The closed-form moments, as `self._moment(<formula over the parameters>)`: one validator mention however many
+      times the formula names a parameter. Pass each parameter the formula does arithmetic on through `as_float64`, so
+      an integer or `Decimal` column does not wrap or keep its scale; a moment that returns a parameter unchanged
+      (`Normal.mean`) skips the cast and keeps the column's dtype. A moment whose formula *is* the validated quantity
+      reads `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no
+      closed form, or one that divides one parameter by another, is its own parameter-keyed plugin,
       `self._param_plugin("<moment>")`, validating inside.
 
     **Never override the public `pdf` / `cdf` / ... methods**, nor the base-owned `sample` / `samples` /
@@ -268,10 +274,10 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       `sample_dtype`, the finite out-of-domain `invalid` table, and `integration_bounds` (continuous) or
       `support` (discrete). Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters
       of one distribution may share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which
-      is what types the row and the six sparse tables below. Every shared contract reads the row, and
+      is what types the row and the seven sparse tables below. Every shared contract reads the row, and
       `tests/distributions/registry_test.py` fails if a distribution is exported without one, so this is the one
       place the old silent-skip cannot happen.
-    * Possibly a row in one of the six **sparse** tables, which a `DistSpec` field cannot hold because most
+    * Possibly a row in one of the seven **sparse** tables, which a `DistSpec` field cannot hold because most
       distributions have no entry. `support_test.py::_DENSITY_AT_ENDPOINT` (the density *at* a finite support
       endpoint, whose value is the distribution's own rather than a saturated constant) is **required** when the
       support has a finite endpoint, and fails red when missing. `_registry.py::DEGENERATE` (parameterisations
@@ -281,6 +287,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       (moments that exist but raise `NotImplementedError`, which the shared moment contracts skip) and
       `moments_test.py::_STD_IS_NOT_THE_ROOT` (a direct-form `std` that `variance().sqrt()` rounds differently) are
       all opt-in; add to either tolerance table only from a failing bit-exactness assertion, never to quiet one.
+      `moments_test.py::_PASS_THROUGH_MOMENTS` lists every moment that returns a parameter unchanged, and the
+      narrow-dtype test fails red on one missing from it.
     * Any **bespoke** facts, appended to the file that owns their subject in `tests/distributions/`: an algebraic
       reduction to another distribution goes in `identities_test.py`, a numerical-regime fact with no scipy oracle
       in `precision_test.py`. Everything a shared contract already states needs no new test at all; see
@@ -334,8 +342,8 @@ cannot fire per-row from inside the engine, and a Python-side scalar-only warnin
 symmetry the architecture guarantees.
 
 **Claim a tolerance and justify it**: `1e-12` for elementary closed forms, `1e-10` for special-function methods
-(`2e-10` through `erfc`, which is what `statrs` holds), `1e-9` for log-scale, `1e-8` for discrete log-mass and
-support-sum entropy, `1e-6` or integer-valued for a discrete binary-search `ppf`. A relaxed tolerance needs a one-line
+(`2e-10` through `erfc`, which is what `statrs` holds), `1e-9` for log-scale, `1e-8` for a support-sum
+entropy, `1e-6` or integer-valued for a discrete binary-search `ppf`. A relaxed tolerance needs a one-line
 reason in the `Case`, not a shrug.
 
 **`statrs`' `inverse_cdf` is not a safe default**: for the discrete families it is a binary search, so its parity

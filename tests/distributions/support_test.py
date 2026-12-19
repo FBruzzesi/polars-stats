@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pytest
 
+from tests._polars_compat import ENGINES, collect_on
 from tests._registry import CONTINUOUS_SPECS, DRIVER_REGIMES, density, log_density
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
     from polars_stats._typing import DistributionName
     from polars_stats.distributions._base import _UnivariateDistribution
+    from tests._polars_compat import Engine
     from tests._registry import DistSpec, FamilyAgnosticMethod, Regime
 
 _NEG_INF = -math.inf
@@ -157,3 +159,31 @@ def test_the_density_at_a_finite_endpoint_is_the_recorded_value(spec: DistSpec, 
 
     assert got["d"].to_list() == pytest.approx([v[0] for v in recorded.values()], rel=1e-14)
     assert got["ld"].to_list() == pytest.approx([v[1] for v in recorded.values()], rel=1e-14)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_support_is_the_recorded_bounds(spec: DistSpec, regime: Regime) -> None:
+    """One pair for constant parameters, one per row for columns, both `spec.bounds` as `Float64`."""
+    frame = pl.DataFrame({"x": [0.0, 1.0]})
+    got = frame.select(*spec.build(regime).support())
+    assert got.schema == pl.Schema({"support_lower": pl.Float64, "support_upper": pl.Float64})
+    assert got.rows() == [spec.bounds] * (1 if regime == "scalar" else frame.height)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_null_in_any_parameter_nulls_only_its_rows_bounds_across_chunks(spec: DistSpec, engine: Engine) -> None:
+    """Parameter `i` is null on row `i` and split into two chunks after it, so no two parameters share a layout.
+
+    `pl.len()` beside the call keeps the in-memory engine from splitting the frame into one call per chunk.
+    """
+    valid_rows = 2
+    columns = []
+    for i, (param, value) in enumerate(spec.pairs()):
+        values = [param.cast(value)] * (len(spec.parameters) + valid_rows)
+        column = pl.Series(param.column, [*values[:i], None, *values[i + 1 :]], dtype=param.dtype)
+        columns.append(pl.concat([column[: i + 1], column[i + 1 :]], rechunk=False))
+    frame = pl.DataFrame(columns)
+    assert {column.n_chunks() for column in frame.get_columns()} == {2}  # guard against a silent rechunk
+
+    got = collect_on(frame.lazy().select(*spec.build("name").support(), pl.len()), engine)
+    assert got.drop("len").rows() == [(None, None)] * len(spec.parameters) + [spec.bounds] * valid_rows

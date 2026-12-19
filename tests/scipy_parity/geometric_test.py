@@ -8,7 +8,7 @@ from scipy.stats import geom as scipy_geom
 
 from polars_stats import Geometric
 from tests._polars_compat import assert_series_equal
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 # The support is `0 < p <= 1`; scipy accepts `p = 0` (degenerate answers) but this crate rejects it,
@@ -31,11 +31,14 @@ _CASES: list[Case[Geometric]] = [
     Case("log_sf", "value", lambda g, c: g.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda g, c: g.ppf(c), "ppf"),
     Case("isf", "quantile", lambda g, c: g.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda g, c: g.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda g, c: g.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda g, _: g.mean(), "mean"),
     Case("variance", "scalar", lambda g, _: g.variance(), "var"),
     Case("std", "scalar", lambda g, _: g.std(), "std"),
     Case("median", "scalar", lambda g, _: g.median(), "median"),
     Case("entropy", "scalar", lambda g, _: g.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

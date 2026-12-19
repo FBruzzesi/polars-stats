@@ -4,7 +4,7 @@ import inspect
 import math
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, TypeGuard
+from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, overload
 
 import polars as pl
 from polars.exceptions import PolarsError
@@ -42,6 +42,16 @@ EULER_GAMMA = 0.5772156649015329
 UNDEFINED_MOMENT = pl.lit(None, dtype=pl.Float64)
 """A moment with no value. Typed, so the output schema stays `Float64` rather than `Null`, and so a `when` branch
 returning it never folds into `_moment`'s untyped `otherwise`, which would let polars drop the validating gate."""
+
+
+def as_float64(param: pl.Expr) -> pl.Expr:
+    """`param` as `Float64`, for a moment formula's arithmetic.
+
+    On an integer column polars arithmetic wraps silently, and on a `Decimal` one it keeps the scale or has no kernel.
+    The constructor does not cast, so the plugins' dtype gate still sees the column's own dtype.
+    """
+    return param.cast(pl.Float64())
+
 
 _ROW_INDEX_NAME = "__polars_stats_row_index__"
 ROW_INDEX_EXPR = pl.int_range(0, pl.len(), dtype=pl.UInt64).alias(_ROW_INDEX_NAME)
@@ -267,6 +277,17 @@ def log_abs_expm1(t: pl.Expr) -> pl.Expr:
     return math.log(2.0) + half + half.sinh().abs().log()
 
 
+def _pair_or_struct(
+    method: Literal["interval", "support"], lower: pl.Expr, upper: pl.Expr, *, as_struct: bool
+) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+    """The pair `<method>_lower`, `<method>_upper`, or one struct `method`, null where the bounds are null."""
+    if as_struct:
+        return register_plugin_function(
+            plugin_path=_LIB, function_name="bounds_struct", args=(lower, upper), is_elementwise=True
+        ).alias(method)
+    return lower.alias(f"{method}_lower"), upper.alias(f"{method}_upper")
+
+
 class _UnivariateDistribution(ABC):
     """A univariate probability distribution whose methods return polars expressions.
 
@@ -276,7 +297,7 @@ class _UnivariateDistribution(ABC):
 
     A public value-keyed method only coerces its argument; the `_x` hook it calls answers every row,
     null and `NaN` rows included. Every hook defaults to the Rust plugin `<name>_<method>`, so a
-    subclass declares its parameters, its validator and its closed-form moments and nothing else.
+    subclass declares only its parameters, its validator, its support bounds and its closed-form moments.
     """
 
     _distribution_name: ClassVar[DistributionName]
@@ -300,16 +321,14 @@ class _UnivariateDistribution(ABC):
         """
 
     @property
+    @abstractmethod
     def _validated_params(self) -> pl.Expr:
-        """The validating plugin call that `_moment` gates on, defined by every distribution that calls `_moment`.
+        """The validating plugin call that `_moment` gates on.
 
         A Rust plugin expr that raises on an invalid parameterisation and is null when any parameter
         is null; every validator returns non-null only when all its parameters are. Built with
-        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output). A distribution
-        whose moments are all their own plugins validates inside them and has none.
+        `_validated` (a reused quantity) or `_param_plugin` (the plugin's own output).
         """
-        msg = f"{type(self).__name__} validates its moments inside their own plugins and has no `_validated_params`"
-        raise NotImplementedError(msg)
 
     def __repr__(self) -> str:
         """One line shaped like the constructor call, e.g. `Normal(mu=0.0, sigma=col("s"))`.
@@ -477,11 +496,11 @@ class _UnivariateDistribution(ABC):
             return self._param_plugin(function)
         return pl.when(self._param_plugin(function).is_not_null()).then(quantity)
 
-    def _moment(self, formula: pl.Expr) -> pl.Expr:
+    def _moment(self, formula: pl.Expr | float) -> pl.Expr:
         """`formula` gated on `_validated_params`, so it raises on an invalid parameterisation and nulls on a null one.
 
-        `formula` reads the raw parameter exprs: the gate is the one validator mention, so a moment
-        that names a parameter several times still crosses FFI once.
+        `formula` reads the ungated parameter exprs, through `as_float64` wherever it does arithmetic: the
+        gate is the one validator mention, so a moment that names a parameter several times still crosses FFI once.
         """
         return pl.when(self._validated_params.is_not_null()).then(formula)
 
@@ -537,6 +556,79 @@ class _UnivariateDistribution(ABC):
         """`<name>_isf`, solved against `quantile` itself: `ppf(1 - quantile)` quantises a small quantile first."""
         return self._value_plugin("isf", quantile)
 
+    @overload
+    def interval(
+        self, confidence: float | IntoExprColumn, *, as_struct: Literal[False] = False
+    ) -> tuple[pl.Expr, pl.Expr]: ...
+
+    @overload
+    def interval(self, confidence: float | IntoExprColumn, *, as_struct: Literal[True]) -> pl.Expr: ...
+
+    @overload
+    def interval(self, confidence: float | IntoExprColumn, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
+
+    def interval(
+        self, confidence: float | IntoExprColumn, *, as_struct: bool = False
+    ) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+        """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
+
+        With `as_struct=True`, one struct expression named `interval`, with fields `lower` and `upper`.
+
+        The bounds are `ppf(tail)` and `isf(tail)`, with `tail = (1 - confidence) / 2`. They hold `confidence` of
+        the mass, or more for a discrete distribution, whose bounds are support points.
+
+        `interval(1)` equals `support()`, though a point mass such as `Geometric(1.0)` can give its one point.
+        `interval(0)` is `(ppf(0.5), isf(0.5))`, and rounding can leave `lower` just above `upper`.
+
+        A `confidence` outside `[0, 1]` or `NaN` raises: `ValueError` at the call for a number, `ComputeError` at
+        evaluation for a column. A null nulls both bounds on its row, or the whole struct.
+
+        Examples:
+            The same reading, judged at two levels:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"reading": [9.0, 14.5, 14.5], "confidence": [0.5, 0.95, 0.99]})
+            >>> lower, upper = ps.Normal(mu=10.0, sigma=2.0).interval("confidence")
+            >>> df.with_columns(lower, upper, inside=pl.col("reading").is_between(lower, upper))
+            shape: (3, 5)
+            ┌─────────┬────────────┬────────────────┬────────────────┬────────┐
+            │ reading ┆ confidence ┆ interval_lower ┆ interval_upper ┆ inside │
+            │ ---     ┆ ---        ┆ ---            ┆ ---            ┆ ---    │
+            │ f64     ┆ f64        ┆ f64            ┆ f64            ┆ bool   │
+            ╞═════════╪════════════╪════════════════╪════════════════╪════════╡
+            │ 9.0     ┆ 0.5        ┆ 8.65102        ┆ 11.34898       ┆ true   │
+            │ 14.5    ┆ 0.95       ┆ 6.080072       ┆ 13.919928      ┆ false  │
+            │ 14.5    ┆ 0.99       ┆ 4.848341       ┆ 15.151659      ┆ true   │
+            └─────────┴────────────┴────────────────┴────────────────┴────────┘
+
+            Two levels side by side:
+
+            >>> norm = ps.Normal(mu=10.0, sigma=2.0)
+            >>> pl.select(ci50=norm.interval(0.5, as_struct=True), ci95=norm.interval(0.95, as_struct=True))
+            shape: (1, 2)
+            ┌────────────────────┬──────────────────────┐
+            │ ci50               ┆ ci95                 │
+            │ ---                ┆ ---                  │
+            │ struct[2]          ┆ struct[2]            │
+            ╞════════════════════╪══════════════════════╡
+            │ {8.65102,11.34898} ┆ {6.080072,13.919928} │
+            └────────────────────┴──────────────────────┘
+        """
+        if _is_number(confidence):
+            if not 0 <= confidence <= 1:
+                msg = f"confidence must be in [0, 1], got {confidence}"
+                raise ValueError(msg)
+            tail = pl.lit((1 - confidence) / 2)
+        else:
+            tail = register_plugin_function(
+                plugin_path=_LIB,
+                function_name="interval_tail",
+                args=(coerce_float(confidence, name="confidence"),),
+                is_elementwise=True,
+            )
+        return _pair_or_struct("interval", self._ppf(tail), self._isf(tail), as_struct=as_struct)
+
     @abstractmethod
     def mean(self) -> pl.Expr:
         """Expected value `E[X]`."""
@@ -556,6 +648,59 @@ class _UnivariateDistribution(ABC):
     @abstractmethod
     def entropy(self) -> pl.Expr:
         """Differential or Shannon entropy, in nats."""
+
+    @overload
+    def support(self, *, as_struct: Literal[False] = False) -> tuple[pl.Expr, pl.Expr]: ...
+
+    @overload
+    def support(self, *, as_struct: Literal[True]) -> pl.Expr: ...
+
+    @overload
+    def support(self, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
+
+    def support(self, *, as_struct: bool = False) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+        """Bounds of the support, as two `Float64` expressions named `support_lower` and `support_upper`.
+
+        With `as_struct=True`, one struct expression named `support`, with fields `lower` and `upper`.
+
+        An unbounded side is `-inf` / `inf`, and an integer bound rounds above `2**53`. An invalid parameterisation
+        raises; a null parameter nulls both bounds on its row, or the whole struct. Constant parameters give length-1
+        expressions.
+
+        Whether an endpoint belongs to the support is left to `is_between(..., closed=...)`: `Gamma`'s density at `0`
+        is finite only for `shape >= 1`.
+
+        `clip` casts the bounds to the column's dtype and no integer holds `inf`, so cast an integer column to `Float64`
+        first. It leaves a row with null bounds unclipped.
+
+        Examples:
+            Keep each reading that lies inside its own row's range:
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"x": [0.5, 3.0, 9.0], "lo": [0.0, 1.0, 2.0], "hi": [1.0, 2.0, 10.0]})
+            >>> df.filter(pl.col("x").is_between(*ps.Uniform(min="lo", max="hi").support()))
+            shape: (2, 3)
+            ┌─────┬─────┬──────┐
+            │ x   ┆ lo  ┆ hi   │
+            │ --- ┆ --- ┆ ---  │
+            │ f64 ┆ f64 ┆ f64  │
+            ╞═════╪═════╪══════╡
+            │ 0.5 ┆ 0.0 ┆ 1.0  │
+            │ 9.0 ┆ 2.0 ┆ 10.0 │
+            └─────┴─────┴──────┘
+        """
+        lower, upper = self._support()
+        return _pair_or_struct(
+            "support",
+            self._moment(lower).cast(pl.Float64),
+            self._moment(upper).cast(pl.Float64),
+            as_struct=as_struct,
+        )
+
+    @abstractmethod
+    def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
+        """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
 
 
 class DiscreteDistribution(_UnivariateDistribution, ABC):

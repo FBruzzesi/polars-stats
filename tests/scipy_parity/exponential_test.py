@@ -7,7 +7,7 @@ import pytest
 from scipy.stats import expon as scipy_expon
 
 from polars_stats import Exponential
-from tests.scipy_parity._harness import Case, assert_case_matches_scipy
+from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches_scipy
 
 # Parameter and evaluation grids for the parity sweep. Owned by this test category and independent.
 _PARAMS = [0.1, 0.5, 1.0, 2.0, 5.0]
@@ -27,11 +27,14 @@ _CASES: list[Case[Exponential]] = [
     Case("log_sf", "value", lambda e, c: e.log_sf(c), "logsf"),
     Case("ppf", "quantile", lambda e, c: e.ppf(c), "ppf"),
     Case("isf", "quantile", lambda e, c: e.isf(c), "isf"),
+    Case("interval_lower", "confidence", lambda e, c: e.interval(c)[0], "ppf"),
+    Case("interval_upper", "confidence", lambda e, c: e.interval(c)[1], "isf"),
     Case("mean", "scalar", lambda e, _: e.mean(), "mean"),
     Case("variance", "scalar", lambda e, _: e.variance(), "var"),
     Case("std", "scalar", lambda e, _: e.std(), "std"),
     Case("median", "scalar", lambda e, _: e.median(), "median"),
     Case("entropy", "scalar", lambda e, _: e.entropy(), "entropy"),
+    *SUPPORT_CASES,
 ]
 
 

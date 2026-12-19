@@ -14,8 +14,9 @@ use rand_distr::Poisson as PoissonSampler;
 use crate::distributions::gamma::{IncompleteGamma, LN_2PI_E};
 use crate::distributions::{
     discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
-    discrete_ppf, discrete_quantile, discrete_sf, polynomial, single_param_moment, validated_param,
-    value_keyed_derived_binary, DiscreteTails, ParamDomain, ScalarParams, SingleParam, Tail, Tails,
+    discrete_ppf, discrete_quantile, discrete_sf, entropy_from_the_mode, polynomial,
+    single_param_moment, validated_param, value_keyed_derived_binary, DiscreteTails, ParamDomain,
+    ScalarParams, SingleParam, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
@@ -208,15 +209,9 @@ const ENTROPY_SERIES: [f64; 8] = [
     57281.0 / 1440.0,
 ];
 
-/// A support-sum term below this fraction of the sum so far ends that direction of the sum.
-const ENTROPY_TERM_FRACTION: f64 = f64::EPSILON / 2.0;
-
 /// Shannon entropy (nats). From [`ENTROPY_SERIES_FROM`] it is the asymptotic series, its
 /// `ln(2 pi e rate)` read as `ln(2 pi e) + ln(rate)`, which stays finite where the product overflows.
-/// Below, `-sum p ln p` over the support from the mode outward, each mass through the `ln_pmf` body.
-/// The terms fall with the masses away from the mode, except from `k = 0` to `1` below `rate = 1`,
-/// where `pmf(0)` exceeds `1 / e`; each term is added before the stopping test, which steps over that
-/// one rise.
+/// Below, the support sum from the mode outward, each mass through the `ln_pmf` body.
 fn entropy(rate: f64) -> f64 {
     if rate >= ENTROPY_SERIES_FROM {
         let inverse_rate = rate.recip();
@@ -224,24 +219,7 @@ fn entropy(rate: f64) -> f64 {
             - polynomial(&ENTROPY_SERIES, inverse_rate) * inverse_rate;
     }
     let poisson = Poisson::new(rate);
-    let entropy_term = |k: f64| {
-        let ln_mass = poisson.ln_mass(k);
-        -ln_mass.exp() * ln_mass
-    };
-    let mode = rate.floor();
-    let mut sum = entropy_term(mode);
-    for direction in [-1.0, 1.0] {
-        let mut k = mode + direction;
-        while k >= 0.0 {
-            let term = entropy_term(k);
-            sum += term;
-            if term <= ENTROPY_TERM_FRACTION * sum {
-                break;
-            }
-            k += direction;
-        }
-    }
-    sum
+    entropy_from_the_mode(|k| poisson.ln_mass(k), rate.floor(), f64::INFINITY)
 }
 
 /// Shannon entropy (nats): the support sum below [`ENTROPY_SERIES_FROM`] has no Polars expression to
