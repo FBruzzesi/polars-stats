@@ -22,9 +22,16 @@
   schedule: [
     'before 6am on monday',
   ],
-  // Refreshes the transitive pins in uv.lock and Cargo.lock that no direct update touches.
+  labels: [
+    'dependencies',
+  ],
+  // A release must be two days old before Renovate proposes it, time for a compromised release to be caught and yanked.
+  minimumReleaseAge: '2 days',
+  // Refreshes the transitive pins in uv.lock and Cargo.lock that no direct update touches. Renovate cannot age these
+  // pins, so the age gate is left to the package manager: uv applies `exclude-newer` from pyproject.toml.
   lockFileMaintenance: {
     enabled: true,
+    minimumReleaseAge: null,
   },
   // One PR per ecosystem. The two crate groups below come later and override theirs; majors still get their own PR.
   packageRules: [
@@ -47,6 +54,9 @@
       groupName: 'GitHub Actions',
       matchManagers: [
         'github-actions',
+      ],
+      addLabels: [
+        'github_actions',
       ],
     },
     {
