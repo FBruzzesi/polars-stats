@@ -14,6 +14,8 @@
 #   release: pull-request.yml skips its build/test jobs on the `bump-version` branch, so
 #   the suite is not paid twice
 # - the sdist job builds and imports the source package in a clean environment
+# - the x86_64 macOS wheel is cross-built on an Apple Silicon runner, which builds it in a
+#   fraction of an Intel runner's time; test-wheels still runs it on Intel
 # - a `tag-is-main-plus-bump` guard job fails the run early unless the tagged commit is
 #   a commit of main plus a change to Cargo.toml and Cargo.lock only, so a tag cannot
 #   publish code that is not on main
@@ -191,7 +193,7 @@ jobs:
     strategy:
       matrix:
         platform:
-          - runner: macos-15-intel
+          - runner: macos-latest
             target: x86_64
           - runner: macos-latest
             target: aarch64
@@ -214,8 +216,8 @@ jobs:
           name: wheels-macos-${{ matrix.platform.target }}
           path: dist
 
-  # The aarch64 linux wheel is cross-built on x86_64, so each wheel is tested in its own job
-  # on a runner of its platform. The wheel is abi3, so one Python version covers it. `-I`
+  # The aarch64 linux and x86_64 macOS wheels are cross-built, so each wheel is tested in its
+  # own job on a runner of its platform. The wheel is abi3, so one Python version covers it. `-I`
   # keeps the checkout's `polars_stats/` off the path of the import check.
   test-wheels:
     name: test-wheels / ${{ matrix.wheel }}
