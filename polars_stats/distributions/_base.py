@@ -43,6 +43,16 @@ UNDEFINED_MOMENT = pl.lit(None, dtype=pl.Float64)
 """A moment with no value. Typed, so the output schema stays `Float64` rather than `Null`, and so a `when` branch
 returning it never folds into `_moment`'s untyped `otherwise`, which would let polars drop the validating gate."""
 
+
+def as_float64(param: pl.Expr) -> pl.Expr:
+    """`param` as `Float64`, for a moment formula's arithmetic.
+
+    On an integer column polars arithmetic wraps silently, and on a `Decimal` one it keeps the scale or has no kernel.
+    The constructor does not cast, so the plugins' dtype gate still sees the column's own dtype.
+    """
+    return param.cast(pl.Float64())
+
+
 _ROW_INDEX_NAME = "__polars_stats_row_index__"
 ROW_INDEX_EXPR = pl.int_range(0, pl.len(), dtype=pl.UInt64).alias(_ROW_INDEX_NAME)
 """Per-row position `0..len`, the per-row sub-seed of the constant-parameter samplers.
@@ -489,8 +499,8 @@ class _UnivariateDistribution(ABC):
     def _moment(self, formula: pl.Expr | float) -> pl.Expr:
         """`formula` gated on `_validated_params`, so it raises on an invalid parameterisation and nulls on a null one.
 
-        `formula` reads the raw parameter exprs: the gate is the one validator mention, so a moment
-        that names a parameter several times still crosses FFI once.
+        `formula` reads the ungated parameter exprs, through `as_float64` wherever it does arithmetic: the
+        gate is the one validator mention, so a moment that names a parameter several times still crosses FFI once.
         """
         return pl.when(self._validated_params.is_not_null()).then(formula)
 
