@@ -3,7 +3,13 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    ContinuousDistribution,
+    as_float64,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
 
 if TYPE_CHECKING:
     import polars as pl
@@ -55,14 +61,14 @@ class Laplace(ContinuousDistribution):
 
     def variance(self) -> pl.Expr:
         """Variance, ``2 * scale ** 2``."""
-        return self._moment(self._scale**2 * 2.0)
+        return self._moment(as_float64(self._scale) ** 2 * 2.0)
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``sqrt(2) * scale``.
 
         Not ``variance().sqrt()``: squaring and unsquaring ``scale`` saturates across roughly 300 decades.
         """
-        return self._moment(self._scale * math.sqrt(2.0))
+        return self._moment(as_float64(self._scale) * math.sqrt(2.0))
 
     def median(self) -> pl.Expr:
         """Median, ``loc``."""
@@ -70,4 +76,4 @@ class Laplace(ContinuousDistribution):
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``log(2 * e * scale)``."""
-        return self._moment(_LOG_TWO_E + self._scale.log())
+        return self._moment(_LOG_TWO_E + as_float64(self._scale).log())

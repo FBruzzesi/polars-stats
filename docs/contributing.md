@@ -248,10 +248,12 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       recomputed in polars).
     * `_support`, the support's `(lower, upper)` as constants or raw parameter exprs (`(0.0, math.inf)`,
       `(self._min, self._max)`); the base's `support()` gates them on `_validated_params`, casts and names them.
-    * The closed-form moments, as `self._moment(<formula over the raw parameters>)`: one validator mention however
-      many times the formula names a parameter. A moment whose formula *is* the validated quantity reads
-      `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no closed
-      form, or one that divides one parameter by another, is its own parameter-keyed plugin,
+    * The closed-form moments, as `self._moment(<formula over the parameters>)`: one validator mention however many
+      times the formula names a parameter. Pass each parameter the formula does arithmetic on through `as_float64`, so
+      an integer or `Decimal` column does not wrap or keep its scale; a moment that returns a parameter unchanged
+      (`Normal.mean`) skips the cast and keeps the column's dtype. A moment whose formula *is* the validated quantity
+      reads `_validated_params` directly (`Bernoulli.mean`, `Exponential`'s five, `Uniform.range`). A moment with no
+      closed form, or one that divides one parameter by another, is its own parameter-keyed plugin,
       `self._param_plugin("<moment>")`, validating inside.
 
     **Never override the public `pdf` / `cdf` / ... methods**, nor the base-owned `sample` / `samples` /
@@ -272,10 +274,10 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       `sample_dtype`, the finite out-of-domain `invalid` table, and `integration_bounds` (continuous) or
       `support` (discrete). Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters
       of one distribution may share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which
-      is what types the row and the six sparse tables below. Every shared contract reads the row, and
+      is what types the row and the seven sparse tables below. Every shared contract reads the row, and
       `tests/distributions/registry_test.py` fails if a distribution is exported without one, so this is the one
       place the old silent-skip cannot happen.
-    * Possibly a row in one of the six **sparse** tables, which a `DistSpec` field cannot hold because most
+    * Possibly a row in one of the seven **sparse** tables, which a `DistSpec` field cannot hold because most
       distributions have no entry. `support_test.py::_DENSITY_AT_ENDPOINT` (the density *at* a finite support
       endpoint, whose value is the distribution's own rather than a saturated constant) is **required** when the
       support has a finite endpoint, and fails red when missing. `_registry.py::DEGENERATE` (parameterisations
@@ -285,6 +287,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       (moments that exist but raise `NotImplementedError`, which the shared moment contracts skip) and
       `moments_test.py::_STD_IS_NOT_THE_ROOT` (a direct-form `std` that `variance().sqrt()` rounds differently) are
       all opt-in; add to either tolerance table only from a failing bit-exactness assertion, never to quiet one.
+      `moments_test.py::_PASS_THROUGH_MOMENTS` lists every moment that returns a parameter unchanged, and the
+      narrow-dtype test fails red on one missing from it.
     * Any **bespoke** facts, appended to the file that owns their subject in `tests/distributions/`: an algebraic
       reduction to another distribution goes in `identities_test.py`, a numerical-regime fact with no scipy oracle
       in `precision_test.py`. Everything a shared contract already states needs no new test at all; see

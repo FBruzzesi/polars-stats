@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     DiscreteDistribution,
+    as_float64,
     coerce_count,
     coerce_float,
     scalar_float,
@@ -61,11 +62,12 @@ class Binomial(DiscreteDistribution):
 
     def mean(self) -> pl.Expr:
         """Expected value, ``n * p``."""
-        return self._moment(self._n * self._p)
+        return self._moment(as_float64(self._n) * as_float64(self._p))
 
     def variance(self) -> pl.Expr:
         """Variance, ``n * p * (1 - p)``."""
-        return self._moment(self._n * self._p * (1 - self._p))
+        p = as_float64(self._p)
+        return self._moment(as_float64(self._n) * p * (1 - p))
 
     def entropy(self) -> pl.Expr:
         """Shannon entropy in nats, the support sum ``-sum_k pmf(k) log pmf(k)``.

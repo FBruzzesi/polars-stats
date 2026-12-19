@@ -27,6 +27,7 @@ from tests._registry import (
     UNDEFINED_MOMENTS,
     UNIMPLEMENTED_MOMENTS,
     compares_bit_exactly,
+    implemented_moments,
     moment_is_undefined,
 )
 
@@ -217,3 +218,77 @@ def test_a_students_t_moment_is_null_infinite_or_finite_by_dof(
         else:
             assert math.isfinite(value), f"{moment} at dof={dof}: {value}"
     assert all(dtype == pl.Float64 for dtype in got.dtypes), got.schema
+
+
+_NARROW_DTYPES = (pl.Int8(), pl.Int32(), pl.Int64(), pl.UInt8(), pl.UInt64(), pl.Decimal(10, 2), pl.Float32())
+
+_NARROW_ROWS: dict[DistributionName, tuple[tuple[float, ...], ...]] = {
+    "bernoulli": ((1,),),
+    "binomial": ((7, 0.33), (7, 1)),
+    "geometric": ((1,),),
+    "poisson": ((4,),),
+    "negativebinomial": ((3, 1),),
+    "normal": ((0, 50_000), (0, 20)),
+    "cauchy": ((1, 20),),
+    "laplace": ((0, 50_000), (0, 20)),
+    "gumbel": ((0, 50_000), (0, 20)),
+    "studentst": ((5, 0, 50_000), (5, 0, 20)),
+    "uniform": ((1, 9),),
+    "triangular": ((1, 9, 10), (-100, 0, 100)),
+    "lognormal": ((1, 12), (100, 1)),
+    "exponential": ((3,),),
+    "pareto": ((3, 7),),
+    "weibull": ((3, 7),),
+    "gamma": ((3, 7),),
+    "beta": ((5, 6), (2000, 3000), (2_000_000, 3_000_000)),
+}
+"""Rows beside each `example`, sized to overflow a narrow integer and to round at a `Decimal` scale.
+
+Each dtype keeps only the rows it holds exactly, so every distribution needs one integer row that fits
+`Int8` and `UInt8`.
+"""
+
+_PASS_THROUGH_MOMENTS: frozenset[tuple[DistributionName, Moment]] = frozenset(
+    {
+        ("normal", "mean"),
+        ("normal", "std"),
+        ("normal", "median"),
+        ("laplace", "mean"),
+        ("laplace", "median"),
+        ("cauchy", "median"),
+        ("studentst", "median"),
+    }
+)
+"""The moments that return a parameter unchanged, and so keep its column's dtype."""
+
+
+def _narrow_frame(spec: DistSpec, dtype: pl.DataType) -> pl.DataFrame:
+    """Every row of `spec`'s table that `dtype` holds exactly, in `dtype`, then a row of nulls.
+
+    An integer-only parameter takes `dtype` only when it is an integer dtype, and its own otherwise.
+    """
+    rows = (spec.example, *_NARROW_ROWS.get(spec.name, ()))
+    wide = pl.DataFrame({p.column: [float(row[i]) for row in rows] for i, p in enumerate(spec.parameters)})
+    narrow = wide.cast(
+        {p.column: dtype if dtype.is_integer() or not p.integer else p.dtype for p in spec.parameters}, strict=False
+    )
+    exact = (narrow.cast(pl.Float64) == wide).select(pl.all_horizontal(pl.all()).fill_null(value=False)).to_series()
+    return pl.concat([narrow.filter(exact), narrow.clear(1)])
+
+
+@pytest.mark.parametrize("dtype", _NARROW_DTYPES, ids=str)
+def test_a_narrow_parameter_column_answers_as_its_float64_cast(spec: DistSpec, dtype: pl.DataType) -> None:
+    """Every moment on an integer, `Decimal` or `Float32` column is the moment on the same column cast to `Float64`.
+
+    The answer is `Float64` unless the moment returns a parameter unchanged, and a null parameter row answers null.
+    """
+    narrow = _narrow_frame(spec, dtype)
+    assert narrow.height > 1, f"{spec.name}: no row is exact in {dtype}"
+    wide = narrow.cast({p.column: p.dtype for p in spec.parameters})
+    dist = spec.cls(**{p.name: p.column for p in spec.parameters})
+    for moment in implemented_moments(spec.name):
+        got = narrow.select(r=getattr(dist, moment)())["r"]
+        want = wide.select(r=getattr(dist, moment)())["r"]
+        assert got.dtype == (dtype if (spec.name, moment) in _PASS_THROUGH_MOMENTS else pl.Float64), moment
+        assert got[-1] is None, moment
+        assert_series_equal(got.cast(pl.Float64), want, check_names=False, check_exact=True)

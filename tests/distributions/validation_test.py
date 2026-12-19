@@ -444,8 +444,8 @@ def _accepted(column: str, dtype: pl.DataType, probes: list[_Probe]) -> list[tup
     """Every probe that computes, or raises without naming `column`, with `column` recast to `dtype`.
 
     A moment may refuse with polars' own `InvalidOperationError` instead: its closed-form arithmetic
-    (`n * p` on a `String` `p`) meets the column before the plugin does. Value-keyed methods, the
-    support bounds and samplers reach the plugin first.
+    (`Uniform.mean()` on a `String` `min`) meets the column before the plugin does. Value-keyed methods,
+    the support bounds and samplers reach the plugin first.
     """
     fragment = f"'{column}' must be a numeric column"
     refusals = [
@@ -464,8 +464,7 @@ def _dtype_probes(spec: DistSpec, column: str) -> list[_Probe]:
     """Every method the dtype gate stands in front of, all reading `column` as their evaluation point.
 
     When `column` is a parameter the support bounds and the samplers join in, since they read parameters
-    but no point. The closed-form moments stay out: they are polars arithmetic on the parameter itself,
-    so their dtype behaviour is polars', not the gate's.
+    but no point. The moments stay out: the ones that return a parameter unchanged keep its dtype.
     """
     dist = spec.build("name")
     frame = _frame(spec, {}, spec.on_support_point)
@@ -532,9 +531,13 @@ def test_a_decimal_column_computes_as_its_float64_cast(spec: DistSpec, column: s
 @pytest.mark.parametrize(("spec", "column"), _GATED_COLUMNS)
 def test_a_null_dtype_column_nulls_every_answer(spec: DistSpec, column: str) -> None:
     """A `Null`-typed column passes the gate as all-null `Float64`."""
+    probes = _dtype_probes(spec, column)
+    if column != "x":
+        frame = _frame(spec, {}, spec.on_support_point)
+        probes += [_Probe(m, frame, getattr(spec.build("name"), m)()) for m in implemented_moments(spec.name)]
     answered = [
         probe.label
-        for probe in _dtype_probes(spec, column)
+        for probe in probes
         if any(a is not None for a in probe.frame.with_columns(pl.lit(None).alias(column)).select(r=probe.expr)["r"])
     ]
     assert not answered, f"{spec.name} answered with a Null-typed `{column}`: {answered}"

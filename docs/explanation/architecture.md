@@ -45,12 +45,12 @@ moments, so a public override is bypassed by everything built on it.
 `_isf` is solved against `q` itself, in Rust: `_ppf(1 - q)` quantises a small quantile before the inverse runs, and
 polars would form `1 - q` ahead of the Rust dtype gate.
 
-The moments follow the same split at the parameter level. A closed-form moment is a polars expression over the raw
-parameters, gated by `_moment` on the distribution's `_validated_params`: one validating plugin call (`normal_sigma`,
-`uniform_range`, ...) that raises on an invalid parameterisation and is null on a null one. `support` gates its two
-bounds the same way. A moment with no closed form (`Beta.entropy`, `Binomial.entropy`), or one that divides one
-parameter by another (`Gamma.mean`), calls its own parameter-keyed plugin through `_param_plugin`, which validates
-inside. Both run once, on length-1 literals, when the parameters are constant.
+The moments follow the same split at the parameter level. A closed-form moment is a polars expression over the
+parameters, cast to `Float64` inside the formula, gated by `_moment` on the distribution's `_validated_params`: one
+validating plugin call (`normal_sigma`, `uniform_range`, ...) that raises on an invalid parameterisation and is null on
+a null one. `support` gates its two bounds the same way. A moment with no closed form (`Beta.entropy`,
+`Binomial.entropy`), or one that divides one parameter by another (`Gamma.mean`), calls its own parameter-keyed plugin
+through `_param_plugin`, which validates inside. Both run once, on length-1 literals, when the parameters are constant.
 
 ## Column-valued parameters
 

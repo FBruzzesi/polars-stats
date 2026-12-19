@@ -3,7 +3,13 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    ContinuousDistribution,
+    as_float64,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
 
 if TYPE_CHECKING:
     import polars as pl
@@ -72,4 +78,5 @@ class Pareto(ContinuousDistribution):
 
         Summed as ``log(scale) - log(shape)``: the ratio over- and underflows where neither log does.
         """
-        return self._moment(self._scale.log() - self._shape.log() + 1 / self._shape + 1)
+        shape = as_float64(self._shape)
+        return self._moment(as_float64(self._scale).log() - shape.log() + 1 / shape + 1)

@@ -68,11 +68,10 @@ A column in either position must be numeric: any `Int*` or `UInt*` width up to `
 `Float32` / `Float64`, or `Decimal`. A `Null`-typed column counts as numeric and propagates nulls. Numeric columns
 are cast to `Float64` at evaluation, so an integer column works wherever a float is expected.
 
-That cast is the plugin's. The closed-form moments are polars arithmetic on the parameter itself, so there polars
-decides: a moment that is the parameter (`Normal(mu="mu").mean()`) keeps the column's dtype, and a `Decimal` or
-`Null`-typed `sigma` raises `InvalidOperationError` where polars has no kernel for it on the bare column (`pow`,
-`log`, `exp`: `Normal`'s `variance` and `entropy`, `LogNormal`'s `mean`, `variance`, `std` and `entropy`, `Pareto`'s
-`entropy`, `Weibull`'s `entropy`).
+The closed-form moments cast the same way before their arithmetic, so an integer, `Decimal` or `Float32` column gives
+the moment of its `Float64` cast, as a `Float64`. The exception is a moment that returns a parameter column unchanged
+(`Normal`'s `mean`, `std` and `median`, `Laplace`'s `mean` and `median`, the `median` of `Cauchy` and `StudentsT`): it
+keeps the column's dtype.
 
 The integer parameters are the exception to the cast: the count `n` and `DiscreteUniform`'s bounds must already hold
 integers, of any integer dtype, because casting a float one would silently truncate. `n` widens to `UInt64` and the
@@ -84,9 +83,9 @@ In **either position** the Rust plugin enforces that rule on every method: a `Bo
 `Enum`, `Struct`, `Object` or temporal column raises `ComputeError` naming the column and the dtype the plugin
 received (`Object` arrives as `binary`), and no row computes. Nothing is parsed and nothing is read as `0` / `1`.
 The one variation is the exception type: where a closed-form moment's own polars arithmetic meets a parameter
-column before the plugin does (`n * p` on a `String` `p`), polars raises `InvalidOperationError` instead. Cast a
-column to `Float64` when you mean a number. (On polars older than 1.25, an `Object` column in either position raises
-`PanicException` from polars' own arrow export instead.)
+column before the plugin does (`Uniform.mean()` on a `String` `min`), polars raises `InvalidOperationError` instead.
+Cast a column to `Float64` when you mean a number. (On polars older than 1.25, an `Object` column in either position
+raises `PanicException` from polars' own arrow export instead.)
 
 ## Parameter validity
 

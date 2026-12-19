@@ -7,6 +7,7 @@ import polars as pl
 
 from polars_stats.distributions._base import (
     ContinuousDistribution,
+    as_float64,
     coerce_float,
     scalar_float,
     scalar_kwargs,
@@ -71,19 +72,19 @@ class Triangular(ContinuousDistribution):
 
     @property
     def _width(self) -> pl.Expr:
-        return self._max - self._min
+        return as_float64(self._max) - as_float64(self._min)
 
     @property
     def _below_mode(self) -> pl.Expr:
-        return self._mode - self._min
+        return as_float64(self._mode) - as_float64(self._min)
 
     @property
     def _above_mode(self) -> pl.Expr:
-        return self._max - self._mode
+        return as_float64(self._max) - as_float64(self._mode)
 
     def mean(self) -> pl.Expr:
         """Expected value, ``(min + mode + max) / 3``, read off ``mode`` so a symmetric triangle's mean is ``mode``."""
-        return self._moment(self._mode + (self._above_mode - self._below_mode) * _ONE_THIRD)
+        return self._moment(as_float64(self._mode) + (self._above_mode - self._below_mode) * _ONE_THIRD)
 
     def variance(self) -> pl.Expr:
         """Variance, ``(min**2 + mode**2 + max**2 - min * mode - min * max - mode * max) / 18``."""
@@ -111,8 +112,8 @@ class Triangular(ContinuousDistribution):
         half_width = self._width * 0.5
         return self._moment(
             pl.when(self._below_mode >= half_width)
-            .then(self._min + half_width.sqrt() * self._below_mode.sqrt())
-            .otherwise(self._max - half_width.sqrt() * self._above_mode.sqrt())
+            .then(as_float64(self._min) + half_width.sqrt() * self._below_mode.sqrt())
+            .otherwise(as_float64(self._max) - half_width.sqrt() * self._above_mode.sqrt())
         )
 
     def entropy(self) -> pl.Expr:

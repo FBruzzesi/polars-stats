@@ -8,6 +8,7 @@ import polars as pl
 from polars_stats.distributions._base import (
     UNDEFINED_MOMENT,
     ContinuousDistribution,
+    as_float64,
     coerce_float,
     register_plugin,
     scalar_float,
@@ -79,14 +80,16 @@ class StudentsT(ContinuousDistribution):
 
     def variance(self) -> pl.Expr:
         """Variance, ``scale**2 * dof / (dof - 2)`` for ``dof > 2``, ``+inf`` for ``1 < dof <= 2``, else **null**."""
-        return self._moment(self._spread_by_dof(self._scale**2 * (self._dof / (self._dof - 2))))
+        dof = as_float64(self._dof)
+        return self._moment(self._spread_by_dof(as_float64(self._scale) ** 2 * (dof / (dof - 2))))
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``scale * sqrt(dof / (dof - 2))``, and ``+inf`` or **null** where ``variance`` is.
 
         Not ``variance().sqrt()``: squaring and unsquaring the scale saturates about 300 decades earlier.
         """
-        return self._moment(self._spread_by_dof(self._scale * (self._dof / (self._dof - 2)).sqrt()))
+        dof = as_float64(self._dof)
+        return self._moment(self._spread_by_dof(as_float64(self._scale) * (dof / (dof - 2)).sqrt()))
 
     def median(self) -> pl.Expr:
         """Median, ``loc``."""
@@ -99,7 +102,7 @@ class StudentsT(ContinuousDistribution):
         log(sqrt(dof) * B(dof / 2, 1 / 2))``.
         """
         standard = register_plugin(self._distribution_name, "entropy", (self._dof,))
-        return self._moment(self._scale.log() + standard)
+        return self._moment(as_float64(self._scale).log() + standard)
 
     def _spread_by_dof(self, finite: pl.Expr) -> pl.Expr:
         """`finite` past the variance's divergence, `+inf` up to it, and null where the mean has no value."""
