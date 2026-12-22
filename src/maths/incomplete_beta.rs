@@ -68,8 +68,8 @@ fn stirling_remainder_increment(z: f64, a: f64) -> f64 {
 }
 
 /// From [`STIRLING_FROM`] on in both shapes the prefactor is DiDonato and Morris' `brcomp` form, which has
-/// no `a ln a`-sized terms to cancel; below it `ln B(a, b)` is read off [`series_offset`] at the smaller shape, so
-/// no term goes through statrs' `ln_gamma` and its `1e-14`.
+/// no `a ln a`-sized terms to cancel; below it `ln B(a, b)` is read off [`ln_leading_coefficient`] at the smaller
+/// shape, so no term goes through statrs' `ln_gamma` and its `1e-14`.
 #[derive(Clone)]
 enum LnPrefactor {
     LnBeta(f64),
@@ -98,10 +98,10 @@ pub(crate) struct IncompleteBeta {
     sum_correction: f64,
     prefactor: LnPrefactor,
     /// `-ln(s B(a, b))` for the smaller shape `s`, relatively exact, where `s <= 1` and its series reads it.
-    small_series: Option<f64>,
+    small_ln_coefficient: Option<f64>,
     /// The same for the larger shape where it is at most `1` too, computed on first use: a point reads one side's
     /// series, and a build per row evaluates one point.
-    large_series: OnceCell<f64>,
+    large_ln_coefficient: OnceCell<f64>,
 }
 
 /// Terms after which the series or the continued fraction gives up and answers `NaN`, `3.5 ms` of work. Only points
@@ -110,8 +110,9 @@ pub(crate) struct IncompleteBeta {
 /// `1e6`.
 const MAX_TERMS: u32 = 1_000_000;
 
-/// `-ln(a B(a, b))` as `ln Gamma(a + b) - ln Gamma(b) - ln Gamma(1 + a)`, every term `O(a)` as `a -> 0`.
-fn series_offset(a: f64, b: f64) -> f64 {
+/// `-ln(a B(a, b))`, the log coefficient of the leading term `x^a / (a B(a, b))` of `I_x(a, b)`, as
+/// `ln Gamma(a + b) - ln Gamma(b) - ln Gamma(1 + a)`: every term is `O(a)` as `a -> 0`.
+fn ln_leading_coefficient(a: f64, b: f64) -> f64 {
     ln_gamma_increment(b, a) - ln_gamma_increment(1.0, a)
 }
 
@@ -127,9 +128,10 @@ impl IncompleteBeta {
     pub(crate) fn new(a: f64, b: f64) -> Self {
         let (small, large) = if a <= b { (a, b) } else { (b, a) };
         let sum = a + b;
-        let small_offset = (small < STIRLING_FROM).then(|| series_offset(small, large));
-        let prefactor = match small_offset {
-            Some(offset) => LnPrefactor::LnBeta(-offset - small.ln()),
+        let small_ln_coefficient =
+            (small < STIRLING_FROM).then(|| ln_leading_coefficient(small, large));
+        let prefactor = match small_ln_coefficient {
+            Some(ln_coefficient) => LnPrefactor::LnBeta(-ln_coefficient - small.ln()),
             None => {
                 let remainders =
                     stirling_remainder(a) + stirling_remainder(b) - stirling_remainder(sum);
@@ -153,8 +155,8 @@ impl IncompleteBeta {
             sum,
             sum_correction: small - (sum - large),
             prefactor,
-            small_series: small_offset.filter(|_| small <= 1.0),
-            large_series: OnceCell::new(),
+            small_ln_coefficient: small_ln_coefficient.filter(|_| small <= 1.0),
+            large_ln_coefficient: OnceCell::new(),
         }
     }
 
@@ -172,7 +174,7 @@ impl IncompleteBeta {
     }
 
     /// `-ln(shape B(a, b))` for `shape` = `a` ([`Tail::Lower`]) or `b`, where that shape is at most `1`.
-    pub(crate) fn series_offset_on(&self, side: Tail) -> Option<f64> {
+    pub(crate) fn ln_leading_coefficient_on(&self, side: Tail) -> Option<f64> {
         let (shape, other) = match side {
             Tail::Lower => (self.a, self.b),
             Tail::Upper => (self.b, self.a),
@@ -180,12 +182,12 @@ impl IncompleteBeta {
         if shape > 1.0 {
             None
         } else if (side == Tail::Lower) == (self.a <= self.b) {
-            self.small_series
+            self.small_ln_coefficient
         } else {
             Some(
                 *self
-                    .large_series
-                    .get_or_init(|| series_offset(shape, other)),
+                    .large_ln_coefficient
+                    .get_or_init(|| ln_leading_coefficient(shape, other)),
             )
         }
     }
@@ -193,7 +195,7 @@ impl IncompleteBeta {
     /// `lambda = a - (a + b) x = (a + b) y - b`, by `fma` off the smaller of `x` and `y`, which the caller holds
     /// exactly. The rounding of `a + b` is added back: the mean is `sqrt(a + b)` standard deviations from `0`, so it
     /// would cost `1e-11` relative at shapes of `1e9`.
-    fn excess(&self, x: f64, y: f64) -> f64 {
+    fn lambda(&self, x: f64, y: f64) -> f64 {
         if x <= y {
             (-self.sum).mul_add(x, self.a) - self.sum_correction * x
         } else {
@@ -203,7 +205,7 @@ impl IncompleteBeta {
 
     /// `ln(x^a y^b / B(a, b))` at a point given as `x`, `y = 1 - x` and their logarithms. In the Stirling form it
     /// is `a (ln(1 + e) - e) + b (ln(1 + f) - f)` plus its value at the mean, with `x = x0 (1 + e)`,
-    /// `y = y0 (1 + f)` and `a e + b f = 0`, the excess `lambda = a - (a + b) x` read by [`Self::excess`].
+    /// `y = y0 (1 + f)` and `a e + b f = 0`, the excess `lambda = a - (a + b) x` read by [`Self::lambda`].
     pub(crate) fn ln_prefactor(&self, x: f64, y: f64, ln_x: f64, ln_y: f64) -> f64 {
         let (a, b) = (self.a, self.b);
         match self.prefactor {
@@ -213,7 +215,7 @@ impl IncompleteBeta {
                 ln_x0,
                 ln_y0,
             } => {
-                let lambda = self.excess(x, y);
+                let lambda = self.lambda(x, y);
                 scaled_ln_1p_mx(a, -lambda / a, || ln_x - ln_x0)
                     + scaled_ln_1p_mx(b, lambda / b, || ln_y - ln_y0)
                     + at_mean
@@ -243,11 +245,11 @@ impl IncompleteBeta {
     pub(crate) fn tails(&self, x: f64, y: f64) -> Tails {
         let (a, b) = (self.a, self.b);
         if x == 0.0 || y == 0.0 {
-            let smaller = if x == 0.0 { Tail::Lower } else { Tail::Upper };
+            let direct = if x == 0.0 { Tail::Lower } else { Tail::Upper };
             return Tails {
                 ln_prefactor: f64::NEG_INFINITY,
-                smaller,
-                ln_smaller: f64::NEG_INFINITY,
+                direct,
+                ln_direct: f64::NEG_INFINITY,
             };
         }
         let (ln_x, ln_y) = ln_complements(x, y);
@@ -258,13 +260,13 @@ impl IncompleteBeta {
             y > (b + 1.0) / (self.sum + 2.0)
         };
         let series = if on_lower_side {
-            self.series_offset_on(Tail::Lower)
-                .map(|offset| (Tail::Lower, a, b, x, a * ln_x + offset))
+            self.ln_leading_coefficient_on(Tail::Lower)
+                .map(|ln_coefficient| (Tail::Lower, a, b, x, a * ln_x + ln_coefficient))
         } else {
-            self.series_offset_on(Tail::Upper)
-                .map(|offset| (Tail::Upper, b, a, y, b * ln_y + offset))
+            self.ln_leading_coefficient_on(Tail::Upper)
+                .map(|ln_coefficient| (Tail::Upper, b, a, y, b * ln_y + ln_coefficient))
         };
-        let (smaller, ln_smaller) = if let Some((side, shape, other_shape, u, exponent)) = series {
+        let (direct, ln_direct) = if let Some((side, shape, other_shape, u, exponent)) = series {
             let (ln_side, ln_other) = power_series(shape, other_shape, u, exponent);
             if ln_side <= ln_other {
                 (side, ln_side)
@@ -272,7 +274,7 @@ impl IncompleteBeta {
                 (side.complement(), ln_other)
             }
         } else {
-            let lambda = self.excess(x, y);
+            let lambda = self.lambda(x, y);
             let (side, shape, other_shape, u, v) = if lambda >= 0.0 {
                 (Tail::Lower, a, b, x, y)
             } else {
@@ -283,8 +285,8 @@ impl IncompleteBeta {
         };
         Tails {
             ln_prefactor,
-            smaller,
-            ln_smaller,
+            direct,
+            ln_direct,
         }
     }
 
@@ -295,9 +297,10 @@ impl IncompleteBeta {
             Tail::Lower => self.a,
             Tail::Upper => self.b,
         };
-        let ln_shape_beta = self
-            .series_offset_on(tail)
-            .map_or_else(|| shape.ln() + self.ln_beta(), |offset| -offset);
+        let ln_shape_beta = self.ln_leading_coefficient_on(tail).map_or_else(
+            || shape.ln() + self.ln_beta(),
+            |ln_coefficient| -ln_coefficient,
+        );
         (ln_mass + ln_shape_beta) / shape
     }
 

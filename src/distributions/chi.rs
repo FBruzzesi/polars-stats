@@ -98,7 +98,7 @@ impl PositiveTails for StandardChi {
 
     /// `sqrt(2) e^(u / 2)` at the `u = ln t` where the gamma's `tail` is `q`.
     fn quantile(&self, tail: Tail, q: f64) -> f64 {
-        SQRT_2 * (0.5 * self.standard.ln_quantile_at(tail, q)).exp()
+        SQRT_2 * (0.5 * self.standard.ln_quantile(tail, q)).exp()
     }
 }
 

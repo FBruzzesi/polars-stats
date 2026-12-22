@@ -3,9 +3,8 @@
 
 use std::f64::consts::LN_2;
 
-/// `2^-53`, below which `t^2 / 2` is under half an ulp of `t` and `exp(t) - 1` is `t` itself. The
-/// identity in [`expm1`] agrees down to `t ~ 4.5e-308` and then halves `t` into the subnormals,
-/// which costs its last bit and flushes the smallest subnormal to `0`, so `t` is returned outright.
+/// `2^-53`, below which `exp(t) - 1` rounds to `t`. [`expm1`] returns `t` outright there: its identity halves `t`,
+/// which costs a subnormal its last bit.
 const EXPM1_IS_IDENTITY_BELOW: f64 = 1.1102230246251565e-16;
 
 /// `exp(t) - 1` as `2 exp(t / 2) sinh(t / 2)`, which has no subtraction to cancel. Not
@@ -20,13 +19,12 @@ pub(crate) fn expm1(t: f64) -> f64 {
     2.0 * half.exp() * half.sinh()
 }
 
-/// `ln|exp(t) - 1|` as `ln(2) + t / 2 + ln|sinh(t / 2)|`: [`expm1`] read term by term on the log
-/// scale, so the rounding stays relative where `expm1(t).ln()` would round the answer away. The
-/// absolute value carries `t < 0`, where this is the log of `1 - exp(t)`.
+/// `ln|exp(t) - 1|` as `ln(2) + t / 2 + ln|sinh(t / 2)|`, which stays relative where `expm1(t).ln()` would round the
+/// answer away. For `t < 0` it is the log of `1 - exp(t)`.
 #[inline]
 pub(crate) fn ln_abs_expm1(t: f64) -> f64 {
     let half = t / 2.0;
-    std::f64::consts::LN_2 + half + half.sinh().abs().ln()
+    LN_2 + half + half.sinh().abs().ln()
 }
 
 /// `ln(a / b)` for positive `a` and `b`: from the quotient where it is normal, and from `ln a - ln b` only where it is
@@ -184,8 +182,7 @@ pub(crate) fn unstandardise(loc: f64, scale: f64, z: f64) -> f64 {
     }
 }
 
-/// The step budget, past which [`bracketed_newton`] answers `NaN` rather than an unconverged iterate. Only a
-/// pathological seed spends it on bisection.
+/// Only a pathological seed, which falls back to bisection, spends this budget.
 const MAX_NEWTON_STEPS: usize = 200;
 
 /// Two Newton steps in a row, `p` then `s`, put the next one at about `s^3 / p^2`. Once that is below

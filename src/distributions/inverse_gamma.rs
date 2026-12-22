@@ -87,7 +87,7 @@ impl PositiveTails for ScaledInverseGamma {
 
     /// `scale / t` at the `t` where the gamma's `tail` is `q`.
     fn quantile(&self, tail: Tail, q: f64) -> f64 {
-        scale_exp(self.scale, -self.standard.ln_quantile_at(tail, q))
+        scale_exp(self.scale, -self.standard.ln_quantile(tail, q))
     }
 }
 

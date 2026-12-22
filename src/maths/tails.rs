@@ -32,34 +32,35 @@ impl Tail {
     }
 }
 
-/// The smaller of the two tails at a point, on the log scale; the other one is its complement.
+/// Both tails at a point, from the one that was computed directly; the other is its complement. The direct one is at or
+/// near the smaller, so the complement keeps its digits.
 pub(crate) struct Tails {
     /// The log of the prefactor the tails' series share: `ln(t^a e^-t / Gamma(a + 1))` for the incomplete
     /// gamma, `ln(x^a y^b / B(a, b))` for the incomplete beta.
     pub(crate) ln_prefactor: f64,
-    pub(crate) smaller: Tail,
-    pub(crate) ln_smaller: f64,
+    pub(crate) direct: Tail,
+    pub(crate) ln_direct: f64,
 }
 
 impl Tails {
     pub(crate) fn ln_probability(&self, tail: Tail) -> f64 {
-        if self.smaller == tail {
-            self.ln_smaller
+        if self.direct == tail {
+            self.ln_direct
         } else {
-            (-self.ln_smaller.exp()).ln_1p()
+            (-self.ln_direct.exp()).ln_1p()
         }
     }
 
-    /// The complement is `-expm1` of the smaller tail's log only while that tail is not small: the
+    /// The complement is `-expm1` of the direct tail's log only while that tail is not small: the
     /// `sinh` identity behind [`expm1`] overflows past `|ln| ~ 1420`, and below `e^-1` the plain
     /// `1 - exp` has nothing to cancel.
     pub(crate) fn probability(&self, tail: Tail) -> f64 {
-        if self.smaller == tail {
-            self.ln_smaller.exp()
-        } else if self.ln_smaller > -1.0 {
-            -expm1(self.ln_smaller)
+        if self.direct == tail {
+            self.ln_direct.exp()
+        } else if self.ln_direct > -1.0 {
+            -expm1(self.ln_direct)
         } else {
-            1.0 - self.ln_smaller.exp()
+            1.0 - self.ln_direct.exp()
         }
     }
 }

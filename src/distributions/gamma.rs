@@ -108,7 +108,7 @@ impl PositiveTails for ScaledGamma {
     /// `exp(u) / rate` as `(exp(u / 2) / rate) exp(u / 2)`: `exp(u)` alone is subnormal or infinite where the
     /// quantile under a small or large `rate` is not.
     fn quantile(&self, tail: Tail, q: f64) -> f64 {
-        let half = (self.standard.ln_quantile_at(tail, q) / 2.0).exp();
+        let half = (self.standard.ln_quantile(tail, q) / 2.0).exp();
         (half / self.rate) * half
     }
 }

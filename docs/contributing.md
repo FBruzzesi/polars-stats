@@ -352,7 +352,7 @@ reason in the `Case`, not a shrug.
 tolerance is the search's convergence rather than a formula's: state the `1e-6` loosening in the `Case`. Where it is
 *not* a binary search it has been wrong in several ways, including `8.7e-10` for `Gamma(2, 1)` at `q = 1e-30`, whose
 quantile is `1.4e-15`, and panicking, hanging *and* saturating for `Beta`. A bounded solve with every Newton proposal
-clamped into a bisection bracket is the pattern to copy; `IncompleteGamma::ln_quantile` in
+clamped into a bisection bracket is the pattern to copy; `IncompleteGamma::solve_ln_quantile` in
 `src/maths/incomplete_gamma.rs` is one.
 
 **Run `make audit` for a new distribution**, and add its oracle to the registry in `tools/accuracy/audit.py`. A

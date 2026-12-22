@@ -210,8 +210,7 @@ const ERFCX_TAYLOR: [f64; 32] = [
 /// `erfcx(w) = e^(w^2) erfc(w)` for `w >= 0`, the scaled complementary error function: its Taylor
 /// polynomial below [`ERFCX_TAYLOR_BELOW`], and above it Laplace's continued fraction
 /// `1 / (sqrt(pi) (w + (1/2) / (w + 1 / (w + (3/2) / (w + ...)))))` evaluated backward from
-/// `200 / w^2 + 10` levels, which holds `3e-16` from `w = 2` on. Both stay relative where `erfc(w)`
-/// cancels against `1` or `e^(-w^2)` underflows, and neither calls statrs' `erfc`.
+/// `200 / w^2 + 10` levels, which holds `3e-16` from `w = 2` on.
 fn erfcx(w: f64) -> f64 {
     if w < ERFCX_TAYLOR_BELOW {
         return polynomial(&ERFCX_TAYLOR, w - 1.0);
@@ -230,8 +229,7 @@ fn erfcx(w: f64) -> f64 {
 pub(crate) struct IncompleteGamma {
     pub(crate) a: f64,
     ln_a: f64,
-    /// `ln Gamma(a + 1)`, Stirling's formula from [`STIRLING_FROM`] on, so no shape of that size
-    /// calls statrs' `ln_gamma`.
+    /// `ln Gamma(a + 1)`, by Stirling's formula from [`STIRLING_FROM`] on.
     ln_gamma_1p: f64,
     /// `ln Gamma(a)`, relatively exact across the zero at `a = 1`.
     ln_gamma: f64,
@@ -317,7 +315,7 @@ impl IncompleteGamma {
             .then(|| (t - a) / a)
             .filter(|excess| excess.abs() < TEMME_WITHIN);
         if let (Some(excess), Some(stirling_offset)) = (temme_excess, self.stirling_offset) {
-            return self.temme(excess, stirling_offset);
+            return self.temme_tails(excess, stirling_offset);
         }
         let ln_prefactor = self.ln_prefactor(t, u);
         let lower_is_smaller = if t > 1.1 {
@@ -327,7 +325,7 @@ impl IncompleteGamma {
         } else {
             1.1 * t < a
         };
-        let (smaller, ln_smaller) = if lower_is_smaller {
+        let (direct, ln_direct) = if lower_is_smaller {
             (Tail::Lower, ln_prefactor + self.ln_lower_series(t))
         } else if t > 1.1 {
             let ln_q = ln_prefactor + self.ln_a - u - self.ln_upper_fraction(t);
@@ -337,8 +335,8 @@ impl IncompleteGamma {
         };
         Tails {
             ln_prefactor,
-            smaller,
-            ln_smaller,
+            direct,
+            ln_direct,
         }
     }
 
@@ -348,7 +346,7 @@ impl IncompleteGamma {
     /// is factored out and added on the log scale, and the bracket cannot cancel: it is
     /// `1 / (|excess| sqrt(2 pi a))` to leading order. The prefactor is `-w^2` less the Stirling
     /// offset, bit for bit the `a ln_1p_mx(excess)` bracket [`Self::ln_prefactor`] reads there.
-    fn temme(&self, excess: f64, stirling_offset: f64) -> Tails {
+    fn temme_tails(&self, excess: f64, stirling_offset: f64) -> Tails {
         let a = self.a;
         let half_eta_squared = -ln_1p_mx(excess);
         let eta = (2.0 * half_eta_squared).sqrt().copysign(excess);
@@ -356,15 +354,15 @@ impl IncompleteGamma {
         let series = polynomial(&TEMME_COEFFICIENTS.map(|c| polynomial(c, eta)), a.recip());
         let remainder = series / (TAU * a).sqrt();
         let half_erfcx = 0.5 * erfcx(w_squared.sqrt());
-        let (smaller, bracket) = if excess < 0.0 {
+        let (direct, bracket) = if excess < 0.0 {
             (Tail::Lower, half_erfcx - remainder)
         } else {
             (Tail::Upper, half_erfcx + remainder)
         };
         Tails {
             ln_prefactor: -w_squared - stirling_offset,
-            smaller,
-            ln_smaller: bracket.ln() - w_squared,
+            direct,
+            ln_direct: bracket.ln() - w_squared,
         }
     }
 
@@ -440,16 +438,15 @@ impl IncompleteGamma {
         -expm1(ln_power) - a * ln_power.exp() * sum
     }
 
-    /// The `u = ln t` with `ln(tail(e^u)) = ln_target`, `ln_target <= ln(1/2)`: Newton on the log of
-    /// the tail as a function of `u`, guarded by a bracket that starts finite and bisects any step
-    /// leaving it.
+    /// The `u = ln t` with `ln(tail(e^u)) = ln_target`, `ln_target <= ln(1/2)`: [`bracketed_newton`] on the log of
+    /// the tail as a function of `u`.
     ///
     /// In `u` both tails are concave, since the log of a gamma variate has a log-concave density, so
     /// from the first iterate on Newton approaches the root from one side and the bracket only
     /// catches rounding. The bracket's ends are bounds that hold for every shape: `P <= t^a /
     /// Gamma(a + 1)` below, the median below the mean `a` for `P`, and Chernoff's
     /// `Q <= 2^a e^(-t / 2)` above.
-    fn ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
+    fn solve_ln_quantile(&self, tail: Tail, ln_target: f64) -> f64 {
         let a = self.a;
         let (lo, hi, seed) = match tail {
             Tail::Lower => {
@@ -518,7 +515,7 @@ impl IncompleteGamma {
     /// The `u = ln t` where `tail` is `q`, for `q` in `[0, 1]`, and `u = -inf` or `+inf` at the support edges. Past
     /// `q = 1/2` it solves the complement at `ln(1 - q)`, exact by Sterbenz, so the solve always targets the smaller
     /// tail.
-    pub(crate) fn ln_quantile_at(&self, tail: Tail, q: f64) -> f64 {
+    pub(crate) fn ln_quantile(&self, tail: Tail, q: f64) -> f64 {
         let (tail, ln_target) = if q <= 0.5 {
             (tail, q.ln())
         } else {
@@ -531,6 +528,6 @@ impl IncompleteGamma {
                 f64::INFINITY
             };
         }
-        self.ln_quantile(tail, ln_target)
+        self.solve_ln_quantile(tail, ln_target)
     }
 }

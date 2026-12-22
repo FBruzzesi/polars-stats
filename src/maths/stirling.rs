@@ -6,12 +6,12 @@ pub(crate) const LN_2PI: f64 = 1.8378770664093453;
 
 pub(crate) const LN_2PI_E: f64 = 2.8378770664093453;
 
-/// From this shape the prefactor is read off Stirling's formula, which cancels the `a ln a` terms
-/// exactly instead of rounding each of them.
+/// From this argument on `ln Gamma` is read off Stirling's formula, so a caller can cancel the `a ln a` terms exactly
+/// instead of rounding each of them.
 pub(crate) const STIRLING_FROM: f64 = 10.0;
 
-/// `B_2k / (2k (2k - 1))` for `k = 1..=7`: the asymptotic series of Binet's remainder
-/// `mu(a) = ln Gamma(a + 1) - (a + 1/2) ln a + a - ln(2 pi) / 2`, truncated at `3e-17` at `a = 10`.
+/// `B_2k / (2k (2k - 1))` for `k = 1..=7`: the asymptotic series of [`stirling_remainder`], truncated at `3e-17` at
+/// `z = 10`.
 pub(super) const STIRLING_REMAINDER_SERIES: [f64; 7] = [
     0.08333333333333333,
     -0.002777777777777778,

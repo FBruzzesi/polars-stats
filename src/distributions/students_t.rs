@@ -128,8 +128,11 @@ impl StandardT {
     /// `ln((dof / 2) B(dof / 2, 1 / 2))`, relatively exact as `dof -> 0`.
     fn ln_half_dof_beta(&self) -> f64 {
         self.beta
-            .series_offset_on(Tail::Lower)
-            .map_or_else(|| self.half_dof.ln() + self.ln_beta, |offset| -offset)
+            .ln_leading_coefficient_on(Tail::Lower)
+            .map_or_else(
+                || self.half_dof.ln() + self.ln_beta,
+                |ln_coefficient| -ln_coefficient,
+            )
     }
 
     /// The ratio at an undivided `t`. `ln_scale` is the log of the parameter itself, which `undivided` may have halved.
@@ -192,15 +195,15 @@ impl StandardT {
         let ln_x = -(ln_r + (-ln_r).exp().ln_1p());
         let ln_y = -ln_x.exp();
         let ln_far = self.half_dof * ln_x - self.ln_half_dof_beta();
-        let (smaller, ln_smaller) = if ln_far <= -LN_2 {
+        let (direct, ln_direct) = if ln_far <= -LN_2 {
             (Tail::Lower, ln_far)
         } else {
             (Tail::Upper, ln_one_minus_exp(ln_far))
         };
         Tails {
             ln_prefactor: self.half_dof * ln_x + 0.5 * ln_y - self.ln_beta,
-            smaller,
-            ln_smaller,
+            direct,
+            ln_direct,
         }
     }
 
@@ -413,16 +416,16 @@ impl<'s> ScaledT<'s> {
     }
 
     /// The log of [`Self::lower_tail`]. On the near side it is `ln(1 - I_x / 2)` or `ln((1 + I_y) / 2)`, whichever
-    /// incomplete beta is the smaller, so neither rounds a small answer away.
+    /// incomplete beta was computed directly, so neither rounds a small answer away.
     fn ln_lower_tail(&self, undivided_t: UndividedZ) -> f64 {
         let tails = self.tails_at(undivided_t);
         if undivided_t.distance < 0.0 {
             return tails.ln_probability(Tail::Lower) - LN_2;
         }
-        let smaller = tails.ln_smaller.exp();
-        match tails.smaller {
-            Tail::Lower => (-0.5 * smaller).ln_1p(),
-            Tail::Upper => smaller.ln_1p() - LN_2,
+        let direct = tails.ln_direct.exp();
+        match tails.direct {
+            Tail::Lower => (-0.5 * direct).ln_1p(),
+            Tail::Upper => direct.ln_1p() - LN_2,
         }
     }
 
