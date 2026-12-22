@@ -77,16 +77,16 @@ class LogNormal(ContinuousDistribution):
 
     @property
     def _std(self) -> pl.Expr:
-        """``sqrt(1 - exp(-sigma ** 2)) * exp(mu + sigma ** 2)``, the exponential applied as two halves.
+        """``sqrt(1 - exp(-sigma ** 2)) * exp(mu + sigma ** 2)``, the exponential applied as four quarters.
 
         ``1 - exp(-t)`` is ``2 * tanh(t / 2) / (1 + tanh(t / 2))``, which does not cancel. The root is at most ``1``,
-        and where it is tiny the whole exponential can overflow beside a finite product.
+        and where it is tiny the exponential, or even its half, can overflow beside a finite product.
         """
         sigma = as_float64(self._sigma)
         tanh = self._half_sigma_sq.tanh()
         root = pl.when(sigma < _ROOT_IS_SIGMA_BELOW).then(sigma).otherwise((2 * tanh / (1 + tanh)).sqrt())
-        half_exp = ((self._mu_f64 + self._sigma_sq) / 2).exp()
-        return root * half_exp * half_exp
+        quarter_exp = ((self._mu_f64 + self._sigma_sq) / 4).exp()
+        return root * quarter_exp * quarter_exp * quarter_exp * quarter_exp
 
     def variance(self) -> pl.Expr:
         """Variance, ``(exp(sigma ** 2) - 1) * exp(2 * mu + sigma ** 2)``.
