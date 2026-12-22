@@ -41,10 +41,12 @@ pub(crate) fn ln_quotient(a: f64, b: f64) -> f64 {
 
 /// `c_0 + c_1 x + c_2 x^2 + ...` by Horner's rule.
 pub(crate) fn polynomial(coefficients: &[f64], x: f64) -> f64 {
-    coefficients
-        .iter()
+    let Some((&leading, rest)) = coefficients.split_last() else {
+        return 0.0;
+    };
+    rest.iter()
         .rev()
-        .fold(0.0, |acc, coefficient| acc * x + coefficient)
+        .fold(leading, |acc, coefficient| acc * x + coefficient)
 }
 
 /// `scale * exp(t)` within 1.5 ulp of the exact value wherever it is a finite `f64`, a subnormal `scale`
