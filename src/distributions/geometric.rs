@@ -3,9 +3,10 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 
 use crate::distributions::{
-    expm1, ln_abs_expm1, on_unit_interval, validated_param, value_keyed_derived_binary,
-    ParamDomain, Rule, ScalarParams, Sides, SingleParam,
+    on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain, Rule, ScalarParams,
+    Sides, SingleParam,
 };
+use crate::maths::elementary::{expm1, ln_abs_expm1};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
     samples_u64_output, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

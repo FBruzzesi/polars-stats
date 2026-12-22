@@ -12,12 +12,16 @@ use rand::distr::Distribution as RandDistribution;
 use rand_distr::Poisson as PoissonSampler;
 
 use crate::distributions::gamma::{IncompleteGamma, LN_2PI_E};
-use crate::distributions::{
+use crate::distributions::tail_methods::{
     discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
-    discrete_ppf, discrete_quantile, discrete_sf, entropy_from_the_mode, polynomial,
-    single_param_moment, validated_param, value_keyed_derived_binary, DiscreteTails, ParamDomain,
-    ScalarParams, SingleParam, Tail, Tails,
+    discrete_ppf, discrete_sf, entropy_from_the_mode, DiscreteTails,
 };
+use crate::distributions::{
+    single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
+    SingleParam,
+};
+use crate::maths::elementary::polynomial;
+use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
     samples_u64_output, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

@@ -12,11 +12,16 @@ use statrs::distribution::Gamma;
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::IncompleteGamma;
-use crate::distributions::{
-    ln_quotient, polynomial, positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf,
-    positive_ppf, positive_sf, scale_exp, single_param_moment, validated_param,
-    value_keyed_derived_binary, ParamDomain, PositiveTails, ScalarParams, SingleParam, Tail, Tails,
+use crate::distributions::tail_methods::{
+    positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
+    PositiveTails,
 };
+use crate::distributions::{
+    single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
+    SingleParam,
+};
+use crate::maths::elementary::{ln_quotient, polynomial, scale_exp};
+use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
     samples_per_row_binary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

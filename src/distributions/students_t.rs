@@ -17,10 +17,13 @@ use statrs::function::gamma::digamma;
 use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
-    bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    single_param_moment, unstandardise, validated_triple, value_keyed_quaternary, ParamDomain,
-    ParamTriple, ScalarParams, Tail, Tails, UndividedZ,
+    cauchy, coerce_f64, on_unit_interval, single_param_moment, validated_triple,
+    value_keyed_quaternary, ParamDomain, ParamTriple, ScalarParams,
 };
+use crate::maths::elementary::{
+    bracketed_newton, ln_abs_expm1, polynomial, scale_exp, unstandardise, UndividedZ,
+};
+use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
     samples_per_row_quaternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs,

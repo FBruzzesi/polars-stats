@@ -19,9 +19,11 @@ use crate::distributions::gamma::{
     STIRLING_REMAINDER_SERIES,
 };
 use crate::distributions::{
-    bracketed_newton, coerce_f64, expm1, on_unit_interval, param_keyed, validated_pair,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, Tail, Tails,
+    coerce_f64, on_unit_interval, param_keyed, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
+use crate::maths::elementary::{bracketed_newton, expm1};
+use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

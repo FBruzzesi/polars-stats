@@ -11,11 +11,16 @@ use rand_distr::{Open01, StandardNormal};
 use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::gamma::{self, IncompleteGamma};
-use crate::distributions::{
-    coerce_f64, ln_quotient, moment, positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf,
-    positive_ppf, positive_sf, scale_exp, validated_pair, value_keyed_derived_ternary, ParamDomain,
-    ParamPair, PositiveTails, ScalarParams, Tail, Tails,
+use crate::distributions::tail_methods::{
+    positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
+    PositiveTails,
 };
+use crate::distributions::{
+    coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair,
+    ScalarParams,
+};
+use crate::maths::elementary::{ln_quotient, scale_exp};
+use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

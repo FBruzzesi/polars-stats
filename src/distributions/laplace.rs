@@ -7,9 +7,10 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Laplace;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, standardise, unstandardise, validated_pair,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
+use crate::maths::elementary::{standardise, unstandardise};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

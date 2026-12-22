@@ -13,12 +13,15 @@ use rand_distr::Poisson as PoissonSampler;
 use statrs::distribution::Gamma;
 
 use crate::distributions::beta::{ln_complements, IncompleteBeta};
-use crate::distributions::{
-    coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, moment, validated_pair,
-    value_keyed_derived_ternary, DiscreteTails, ParamDomain, ParamPair, Rule, ScalarParams, Tail,
-    Tails,
+use crate::distributions::tail_methods::{
+    discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
+    discrete_ppf, discrete_sf, DiscreteTails,
 };
+use crate::distributions::{
+    coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, Rule,
+    ScalarParams,
+};
+use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,
     samples_u64_output, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,
