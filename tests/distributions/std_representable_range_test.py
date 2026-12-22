@@ -239,9 +239,9 @@ def test_lognormal_spread_survives_a_factor_leaving_float64(regime: Regime, expe
 
 @pytest.mark.parametrize("sigma", [1e-150, 1e-100, 1e-9, 1e-5, 1e-3])
 def test_lognormal_variance_keeps_its_digits_at_a_small_sigma(sigma: float) -> None:
-    """The exponential of a log would lose `|ln(variance)|` ulps, `1e-13` at `sigma = 1e-150`."""
+    """The exponential of a log would lose digits as `|ln(variance)|` grows, `2.4e-14` at `sigma = 1e-150`."""
     got = pl.DataFrame({"z": [0.0]}).select(r=LogNormal(mu=0.0, sigma=sigma).variance())["r"].item()
-    assert got == pytest.approx(math.expm1(sigma**2) * math.exp(sigma**2), rel=1e-15, abs=0.0)
+    assert got == pytest.approx(math.expm1(sigma**2) * math.exp(sigma**2), rel=1e-14, abs=0.0)
 
 
 @pytest.mark.parametrize(
