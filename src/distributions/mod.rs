@@ -1249,48 +1249,73 @@ fn positive_isf<D: PositiveTails>(dist: &D, q: f64) -> Option<f64> {
 }
 
 /// `(value - loc) / scale`, or `value / scale - loc / scale` where the distance overflows (`value` and `loc` of
-/// opposite signs near `f64::MAX`). An infinite `value` keeps the direct form: the split one reads `inf - inf` once
-/// `loc / scale` overflows.
+/// opposite signs near `f64::MAX`). An infinite `value` is its own answer: the split form reads `inf - inf` once
+/// `loc / scale` overflows. That arm is `#[cold]`, which keeps it out of the row loop.
 #[inline]
 pub(crate) fn standardise(loc: f64, scale: f64, value: f64) -> f64 {
     let distance = value - loc;
-    if distance.is_finite() || value.is_infinite() {
+    if distance.is_finite() {
         distance / scale
+    } else {
+        standardise_overflowed(loc, scale, value)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn standardise_overflowed(loc: f64, scale: f64, value: f64) -> f64 {
+    if value.is_infinite() {
+        value
     } else {
         value / scale - loc / scale
     }
 }
 
-/// `value - loc` beside `scale`, both in units of `e^ln_unit`, for a form that reads the pair without dividing it. The
-/// unit is `1`, or `2` where the distance overflows as in [`standardise`]: halving always would drop the last bit of a
+/// `z = distance / scale` kept as the pair, for a form that survives the quotient over- or underflowing. Both are in
+/// units of `e^ln_unit`: `1`, or `2` where `value - loc` overflows. Halving always would drop the last bit of a
 /// subnormal `scale`.
 #[derive(Clone, Copy)]
-pub(crate) struct Offset {
+pub(crate) struct UndividedZ {
     pub(crate) distance: f64,
     pub(crate) scale: f64,
     pub(crate) ln_unit: f64,
 }
 
-impl Offset {
+impl UndividedZ {
     #[inline]
     pub(crate) fn new(loc: f64, scale: f64, value: f64) -> Self {
         let distance = value - loc;
-        if distance.is_finite() || value.is_infinite() {
+        if distance.is_finite() {
             Self {
                 distance,
                 scale,
                 ln_unit: 0.0,
             }
         } else {
-            Self {
-                distance: 0.5 * value - 0.5 * loc,
-                scale: 0.5 * scale,
-                ln_unit: LN_2,
-            }
+            Self::overflowed(loc, scale, value)
         }
     }
 
-    /// `ln|value - loc|`, finite where the distance is not.
+    #[cold]
+    #[inline(never)]
+    fn overflowed(loc: f64, scale: f64, value: f64) -> Self {
+        Self {
+            distance: 0.5 * value - 0.5 * loc,
+            scale: 0.5 * scale,
+            ln_unit: LN_2,
+        }
+    }
+
+    /// The pair at `2 loc - value`, whose cdf is the sf at `value` for a symmetric distribution.
+    #[inline]
+    pub(crate) fn mirrored(self) -> Self {
+        Self {
+            distance: -self.distance,
+            ..self
+        }
+    }
+
+    /// `ln|value - loc|`, finite where the difference is not.
     #[inline]
     pub(crate) fn ln_distance(self) -> f64 {
         self.distance.abs().ln() + self.ln_unit
