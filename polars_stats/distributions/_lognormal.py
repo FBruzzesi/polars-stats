@@ -9,7 +9,6 @@ from polars_stats.distributions._base import (
     ContinuousDistribution,
     as_float64,
     coerce_float,
-    log_abs_expm1,
     scalar_float,
     scalar_kwargs,
 )
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
 
 
 _SMALL_SIGMA = 1e-8
-"""Below this `exp(sigma ** 2) - 1` is `sigma ** 2` to every digit, and the square can underflow."""
+"""Below this `1 - exp(-sigma ** 2)` is `sigma ** 2` to every digit, and the square can underflow."""
 
 
 class LogNormal(ContinuousDistribution):
@@ -78,15 +77,21 @@ class LogNormal(ContinuousDistribution):
 
     @property
     def _log_std(self) -> pl.Expr:
-        """``0.5 * log(exp(sigma ** 2) - 1) + mu + sigma ** 2 / 2``, finite where a factor of the moment is not."""
+        """``mu + sigma ** 2 + 0.5 * log(1 - exp(-sigma ** 2))``, finite where a factor of the moment is not.
+
+        ``1 - exp(-t)`` is read as ``2 * tanh(t / 2) / (1 + tanh(t / 2))``, which neither cancels nor overflows.
+        """
         sigma = as_float64(self._sigma)
-        half_log_expm1 = pl.when(sigma < _SMALL_SIGMA).then(sigma.log()).otherwise(0.5 * log_abs_expm1(self._sigma_sq))
-        return half_log_expm1 + self._mu_f64 + self._half_sigma_sq
+        tanh = self._half_sigma_sq.tanh()
+        half_log_complement = (
+            pl.when(sigma < _SMALL_SIGMA).then(sigma.log()).otherwise(0.5 * (2 * tanh / (1 + tanh)).log())
+        )
+        return self._mu_f64 + self._sigma_sq + half_log_complement
 
     def variance(self) -> pl.Expr:
         """Variance, ``(exp(sigma ** 2) - 1) * exp(2 * mu + sigma ** 2)``.
 
-        Read as the exponential of twice the log of `std`: one factor can overflow while the other underflows.
+        Read as the exponential of twice the log of `std`, since one factor can overflow while the other underflows.
         """
         return self._moment((2 * self._log_std).exp())
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, overload
@@ -253,22 +252,6 @@ def register_plugin(
         kwargs=None if kwargs is None else dict(kwargs),
         is_elementwise=True,
     )
-
-
-_SINH_CAP = 700.0
-"""Below the overflow of `sinh`, near `710.5`."""
-
-
-def log_abs_expm1(t: pl.Expr) -> pl.Expr:
-    """`log|exp(t) - 1|` as `log(2) + t / 2 + log|sinh(t / 2)|`, which has no cancelling subtraction.
-
-    Polars exposes no `expm1`, and the literal form cancels to `log(0)` below `|t| ~ 1.1e-16`. Each term is large
-    exactly where the answer is large, so rounding stays relative. `sinh(t / 2)` overflows above `t ~ 1420`, so it is
-    read at `t / 2` capped, where `log(2 sinh(h))` is `h` to every digit, and the excess is added back.
-    """
-    half = t / 2
-    capped = half.clip(upper_bound=_SINH_CAP)
-    return math.log(2.0) + half + capped.sinh().abs().log() + (half - capped)
 
 
 def _pair_or_struct(
