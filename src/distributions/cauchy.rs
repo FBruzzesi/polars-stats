@@ -7,8 +7,8 @@ use statrs::consts::LN_PI;
 use statrs::distribution::Cauchy;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, standardise, unstandardise, validated_pair,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, UndividedZ,
+    coerce_f64, on_the_line, on_unit_interval, scale_exp, standardise, unstandardise,
+    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, UndividedZ,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -117,8 +117,8 @@ fn derive_sf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
 /// The tail mass itself leaves `f64` range once `scale / |d|` does, near `|d| / scale ~ 2e323`, and
 /// its log is still an ordinary number there (`-747` at `scale = 1e-300`, `d = -1e24`). Below the
 /// smallest normal the small-angle limit `atan(t) = t` is exact to far beyond `f64`, so that arm
-/// reads `ln(scale) - ln|d| - ln(pi)` and never logs a rounded-away tail. `scale` is the parameter
-/// itself: `undivided` may hold half of it, which is `0` for the smallest one.
+/// reads `ln(scale) - ln|d| - ln(pi)` and never logs a rounded-away tail. `scale` is the parameter:
+/// `undivided` may hold half of it, which is `0` for the smallest one.
 fn ln_lower_tail(scale: f64, undivided: UndividedZ) -> f64 {
     let tail = undivided.scale.atan2(undivided.distance.abs()) / PI;
     if undivided.distance >= 0.0 {
@@ -154,13 +154,40 @@ pub(super) fn standard_quantile(q: f64) -> f64 {
     }
 }
 
+/// `ln|z|` for the standard quantile `z` at a `q` so small that `z` overflows, below `1.8e-309`: `tan` is its argument
+/// there, so `|z| = 1 / (pi q)`.
+pub(super) fn ln_overflowed_quantile(q: f64) -> f64 {
+    -q.ln() - LN_PI
+}
+
+/// `scale |z|` at such a `q`, which a small `scale` brings back into range.
+#[cold]
+#[inline(never)]
+fn scaled_overflowed_quantile(scale: f64, q: f64) -> f64 {
+    scale_exp(scale, ln_overflowed_quantile(q))
+}
+
 fn derive_ppf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |q: f64| unstandardise(loc, scale, standard_quantile(q))
+    move |q: f64| {
+        let z = standard_quantile(q);
+        if z > f64::NEG_INFINITY {
+            unstandardise(loc, scale, z)
+        } else {
+            loc - scaled_overflowed_quantile(scale, q)
+        }
+    }
 }
 
 /// `isf(q) = ppf(1 - q)` through the symmetry `2 loc - ppf(q)`, solved on `q` itself.
 fn derive_isf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |q: f64| unstandardise(loc, scale, -standard_quantile(q))
+    move |q: f64| {
+        let z = standard_quantile(q);
+        if z > f64::NEG_INFINITY {
+            unstandardise(loc, scale, -z)
+        } else {
+            loc + scaled_overflowed_quantile(scale, q)
+        }
+    }
 }
 
 #[polars_expr(output_type=Float64)]

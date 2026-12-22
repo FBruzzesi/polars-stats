@@ -175,9 +175,7 @@ def test_std_survives_where_the_variance_overflows(mu: float, sigma: float, expe
     assert got == pytest.approx(expected, rel=1e-14)
 
 
-# The `variance` regression, same identity from the other end: `exp(sigma**2) - 1` cancels for a
-# small `sigma`, losing 8 of 16 digits at `sigma = 1e-4`. Spelled `2 * exp(t/2) * sinh(t/2)` instead,
-# which is `expm1(t)` exactly (polars has no `expm1`). Oracled by `math.expm1`, which does have one.
+# `exp(sigma**2) - 1` cancels for a small `sigma`, losing 8 of 16 digits at `sigma = 1e-4`.
 @pytest.mark.parametrize("sigma", [1e-6, 1e-4, 1e-3, 0.01, 0.5])
 def test_variance_and_std_keep_precision_for_a_tiny_sigma(sigma: float) -> None:
     """The moments hold their `1e-12` claim where the naive difference of exponentials cancels."""

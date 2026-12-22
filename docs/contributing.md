@@ -362,11 +362,12 @@ rather than an argument to accept. Both rules were bought the same way: a `pdf`-
 found again elsewhere, and three distributions cleared from the `isf` fix by reasoning that each fell to the first
 probe aimed at it.
 
-**Where the recipes live**: `exponential.rs`'s `derive_ln_sf` (an exact closed form), its `derive_cdf` and
-`LogNormal.variance` (the `sinh` identity standing in for the `expm1` Polars does not expose), its `derive_ln_cdf` and
+**Where the recipes live**: `exponential.rs`'s `derive_ln_sf` (an exact closed form), its `derive_cdf` (the
+`sinh` identity standing in for `expm1`), `_lognormal.py`'s `_std` (`1 - exp(-t)` through `tanh`, since Polars
+exposes no `expm1`), `exponential.rs`'s `derive_ln_cdf` and
 `uniform.rs`'s `derive_ln_cdf` (`log1p` on the near-certain side), `geometric.rs`'s `smallest_support_point` (the
 one-ulp tie rule of a discrete inverse, decided in the log domain both sides entered through), `normal.rs`'s `ln_erfc`
-(a special function ported to log space, the pattern for the hard cases), the `isf_value` bodies in `normal.rs` (a
+(a special function ported to log space, the pattern for the hard cases), `derive_isf` in `normal.rs` (a
 symmetry) and `lognormal.rs` (composing one), `Sides::read_at` in `mod.rs` with `pareto.rs`'s and `weibull.rs`'s
 `log_ratio` (one distribution read as another on a transformed variate, the transform formed from an exact difference
 so the support edge keeps its digits), `weibull.rs`'s `second_moment_terms` (a difference of two special-function

@@ -18,8 +18,8 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    single_param_moment, validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple,
-    ScalarParams, Tail, Tails, UndividedZ,
+    single_param_moment, unstandardise, validated_triple, value_keyed_quaternary, ParamDomain,
+    ParamTriple, ScalarParams, Tail, Tails, UndividedZ,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -67,8 +67,8 @@ const FAR_FROM_LN_RATIO: f64 = 690.0; // keep in sync with `tools/accuracy/audit
 /// The largest `r` whose `ln` is not above [`FAR_FROM_LN_RATIO`], so a normal `r` is classified without its `ln`.
 const FAR_FROM_RATIO: f64 = 4.604_606_404_783_251e299;
 
-/// From this `dof` on the quantile is the normal's, which it matches to `O(1 / dof)`: past `~1e275` the ratio `t^2 / dof`
-/// the solver reads is subnormal next to the median.
+/// From this `dof` on the quantile is the normal's, equal to it up to `O(1 / dof)`: past `~1e275` the solver's
+/// `t^2 / dof` is subnormal next to the median.
 const NORMAL_QUANTILE_FROM_DOF: f64 = 1e270;
 
 /// `r = t^2 / dof` at a standardised point `t`: itself up to [`FAR_FROM_LN_RATIO`], its logarithm past it.
@@ -210,7 +210,12 @@ impl StandardT {
             return Magnitude::Value(0.0);
         }
         if self.dof == 1.0 {
-            Magnitude::Value(-cauchy::standard_quantile(p))
+            let t = -cauchy::standard_quantile(p);
+            if t.is_finite() {
+                Magnitude::Value(t)
+            } else {
+                Magnitude::Log(cauchy::ln_overflowed_quantile(p))
+            }
         } else if self.dof == 2.0 {
             Magnitude::Value((1.0 - 2.0 * p) / (2.0 * p * (1.0 - p)).sqrt())
         } else if self.dof == 4.0 {
@@ -357,26 +362,9 @@ fn quartic_quantile_magnitude(p: f64) -> f64 {
 }
 
 /// A standard quantile's magnitude, or its logarithm where `|t|` overflows while `scale |t|` may not.
-#[derive(Clone, Copy)]
 enum Magnitude {
     Value(f64),
     Log(f64),
-}
-
-impl Magnitude {
-    fn scaled(self, scale: f64) -> f64 {
-        match self {
-            Self::Value(t) => scale * t,
-            Self::Log(ln_t) => scale_exp(scale, ln_t),
-        }
-    }
-
-    fn halved(self) -> Self {
-        match self {
-            Self::Value(t) => Self::Value(0.5 * t),
-            Self::Log(ln_t) => Self::Log(ln_t - LN_2),
-        }
-    }
 }
 
 /// `StudentsT(dof, loc, scale)`: the standard distribution read at `t = (x - loc) / scale`, which is never formed
@@ -435,8 +423,8 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    /// The point where `tail` is `q`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`). It is summed at half
-    /// size where `scale |t|` overflows, since `loc` may bring it back.
+    /// The point where `tail` is `q`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`). `loc` may bring back a
+    /// `scale |t|` that overflows, so neither arm adds an infinite distance.
     fn quantile(&self, tail: Tail, q: f64) -> f64 {
         let (tail, p) = if q <= 0.5 {
             (tail, q)
@@ -444,12 +432,16 @@ impl<'s> ScaledT<'s> {
             (tail.complement(), 1.0 - q)
         };
         let sign = if tail == Tail::Lower { -1.0 } else { 1.0 };
-        let magnitude = self.standard.quantile_magnitude(p);
-        let offset = sign * magnitude.scaled(self.scale);
-        if offset.is_finite() {
-            self.loc + offset
-        } else {
-            2.0 * (0.5 * self.loc + sign * magnitude.halved().scaled(self.scale))
+        match self.standard.quantile_magnitude(p) {
+            Magnitude::Value(t) => unstandardise(self.loc, self.scale, sign * t),
+            Magnitude::Log(ln_t) => {
+                let distance = scale_exp(self.scale, ln_t);
+                if distance.is_finite() {
+                    self.loc + sign * distance
+                } else {
+                    2.0 * (0.5 * self.loc + sign * scale_exp(self.scale, ln_t - LN_2))
+                }
+            },
         }
     }
 

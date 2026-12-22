@@ -66,7 +66,7 @@ def _spelled(cls: type[DistT], regime: Regime, *params: float) -> DistT:
 def _assert_answers(
     dist: _UnivariateDistribution, method: Method, point: float, expected: float, *, rel: float = 1e-12
 ) -> None:
-    """`dist.<method>(point)` is `expected` to `rel` on every row, the frame long enough for the column drivers."""
+    """`dist.<method>(point)` is `expected` to `rel`, on more than one row so column parameters reach the row driver."""
     got = pl.DataFrame({"x": [point] * 4}).select(r=getattr(dist, method)("x"))["r"].to_list()
     assert got == pytest.approx([expected] * 4, rel=rel, abs=0.0)
 
@@ -1060,6 +1060,17 @@ def test_cauchy_quantile_survives_an_offset_that_loc_brings_back(regime: Regime)
     _assert_answers(_spelled(Cauchy, regime, 1.5e308, 5e307), "isf", 0.95, -1.6568757573375187e308)
 
 
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("q", "expected"), [(1e-310, 3183098861.8379165), (5e-324, 6.4426638213592816e22)])
+def test_cauchy_quantile_survives_an_overflowing_standard_quantile(regime: Regime, q: float, expected: float) -> None:
+    """`1 / (pi q)` overflows below `q ~ 1.8e-309`, where `scale = 1e-300` brings it back. `mpmath` at 60 digits."""
+    for dist in (_spelled(Cauchy, regime, 0.0, 1e-300), _spelled(StudentsT, regime, 1.0, 0.0, 1e-300)):
+        _assert_answers(dist, "ppf", q, -expected)
+        _assert_answers(dist, "isf", q, expected)
+        _assert_answers(dist, "ppf", 0.0, -math.inf)
+        _assert_answers(dist, "ppf", 1.0, math.inf)
+
+
 @pytest.mark.parametrize("cls", [Cauchy, Normal], ids=["cauchy", "normal"])
 @pytest.mark.parametrize("params", [(1e308, 0.1), (0.0, 1.5e308), (-1e308, 1e308)], ids=str)
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
@@ -1083,12 +1094,12 @@ def test_an_infinite_point_is_the_support_end_at_an_extreme_parameter(
 # --------------------------------------------------------------------------------------------------
 
 
-def _erfc_rel(method: Method) -> float:
+def _rel_tolerance(method: Method) -> float:
     """The tails hold `statrs`' `erfc`, `1e-10` relative at any `sigma`; the other methods do not read it."""
     return 2e-10 if method in {"cdf", "sf", "log_cdf", "log_sf"} else 1e-12
 
 
-class _Answer(NamedTuple):
+class _ExtremeCase(NamedTuple):
     mu: float
     sigma: float
     method: Method
@@ -1098,59 +1109,62 @@ class _Answer(NamedTuple):
 
 _NORMAL_EXTREME = [
     # `sigma * sqrt(2)` overflows.
-    _Answer(0.0, 1.5e308, "ppf", 0.5, 0.0),
-    _Answer(0.0, 1.5e308, "isf", 0.5, 0.0),
-    _Answer(0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
-    _Answer(0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
-    _Answer(0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
-    _Answer(0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
-    _Answer(0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.5, 0.0),
+    _ExtremeCase(0.0, 1.5e308, "isf", 0.5, 0.0),
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
+    _ExtremeCase(0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
+    _ExtremeCase(0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
+    _ExtremeCase(0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
+    _ExtremeCase(0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
+    # `sigma * z` overflows, and `mu` brings it back.
+    _ExtremeCase(-1.5e308, 5e307, "ppf", 0.9999999, 1.0996687911453306e308),
+    _ExtremeCase(1.5e308, 5e307, "isf", 0.9999999, -1.0996687911453306e308),
     # `sigma * sqrt(2)` is subnormal.
-    _Answer(0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
-    _Answer(0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
+    _ExtremeCase(0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
+    _ExtremeCase(0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
     # `x - mu` overflows.
-    _Answer(1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
-    _Answer(1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
-    _Answer(1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
-    _Answer(1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
+    _ExtremeCase(1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
+    _ExtremeCase(1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
+    _ExtremeCase(1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
+    _ExtremeCase(1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
     # `exp(-z^2 / 2)` underflows.
-    _Answer(0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
+    _ExtremeCase(0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize("answer", _NORMAL_EXTREME, ids=str)
-def test_normal_answers_where_an_intermediate_leaves_float64(regime: Regime, answer: _Answer) -> None:
+@pytest.mark.parametrize("case", _NORMAL_EXTREME, ids=str)
+def test_normal_answers_where_an_intermediate_leaves_float64(regime: Regime, case: _ExtremeCase) -> None:
     """The answer is representable in every row; only the quantity its comment names is not."""
-    dist = _spelled(Normal, regime, answer.mu, answer.sigma)
-    _assert_answers(dist, answer.method, answer.point, answer.expected, rel=_erfc_rel(answer.method))
+    dist = _spelled(Normal, regime, case.mu, case.sigma)
+    _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
 
 
 _LOGNORMAL_EXTREME = [
-    _Answer(0.0, 1.5e308, "ppf", 0.5, 1.0),
-    _Answer(0.0, 1.5e308, "isf", 0.5, 1.0),
-    _Answer(-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
-    _Answer(-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
-    _Answer(-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
-    _Answer(-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
-    _Answer(0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.5, 1.0),
+    _ExtremeCase(0.0, 1.5e308, "isf", 0.5, 1.0),
+    _ExtremeCase(-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
+    _ExtremeCase(-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
+    _ExtremeCase(-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
+    _ExtremeCase(-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
+    _ExtremeCase(0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
     # `x * sigma` underflows, then overflows.
-    _Answer(0.0, 1e-300, "pdf", 1e-300, 0.0),
-    _Answer(0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
-    _Answer(0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
+    _ExtremeCase(0.0, 1e-300, "pdf", 1e-300, 0.0),
+    _ExtremeCase(0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
+    _ExtremeCase(0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
     # `exp(-z^2 / 2)` underflows.
-    _Answer(0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
+    _ExtremeCase(0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
     # `x * sqrt(2 pi)` is subnormal beside a normal `x * sqrt(2 pi) * sigma`.
-    _Answer(0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
+    _ExtremeCase(0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize("answer", _LOGNORMAL_EXTREME, ids=str)
-def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, answer: _Answer) -> None:
+@pytest.mark.parametrize("case", _LOGNORMAL_EXTREME, ids=str)
+def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, case: _ExtremeCase) -> None:
     """`0` and `-inf` only where the answer itself leaves `float64`."""
-    dist = _spelled(LogNormal, regime, answer.mu, answer.sigma)
-    _assert_answers(dist, answer.method, answer.point, answer.expected, rel=_erfc_rel(answer.method))
+    dist = _spelled(LogNormal, regime, case.mu, case.sigma)
+    _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
 
 
 # --------------------------------------------------------------------------------------------------
@@ -1617,7 +1631,7 @@ def test_weibull_density_survives_a_subnormal_power(regime: Regime) -> None:
 
     With the power's log folded into the exponent the subnormal `t` only enters as `exp(-t) = 1`;
     formed as `shape t exp(-t) / x` it would carry the subnormal's missing digits into an ordinary
-    answer. The exponent route costs `|(shape - 1) ln(x / scale)| * 1.1e-16` relative, `4e-14` here.
+    case. The exponent route costs `|(shape - 1) ln(x / scale)| * 1.1e-16` relative, `4e-14` here.
     """
     dist = _spelled(Weibull, regime, 2.0, 1.0)
     got = pl.DataFrame({"x": [1e-160] * 4}).select(pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x"))
