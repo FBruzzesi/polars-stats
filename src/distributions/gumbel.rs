@@ -5,9 +5,10 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::{Distribution as RandDistribution, Open01};
 
 use crate::distributions::{
-    coerce_f64, expm1, ln_abs_expm1, on_the_line, on_unit_interval, standardise, unstandardise,
-    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
+use crate::maths::elementary::{expm1, ln_abs_expm1, standardise, unstandardise};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

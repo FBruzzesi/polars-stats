@@ -2122,7 +2122,7 @@ SMALLER_TAIL_SWITCH = 0.5
 
 QUANTILE_TIE = mp.mpf(10) ** -12
 """A smaller tail within this of its log target reaches it: the library's search compares with the same absolute slack
-(`STEP_TOLERANCE` in `src/distributions/mod.rs`), its documented step-boundary contract. At a step boundary such as
+(`STEP_TOLERANCE` in `src/maths/tails.rs`), its documented step-boundary contract. At a step boundary such as
 `NegativeBinomial(1, 1e-3).isf(0.999)`, where `sf(0) = 1 - p` and `q` differ only by the rounding of the two literals,
 the answer is the step's own `k`."""
 

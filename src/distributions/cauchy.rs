@@ -7,9 +7,10 @@ use statrs::consts::LN_PI;
 use statrs::distribution::Cauchy;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, scale_exp, standardise, unstandardise,
-    validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, UndividedZ,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
+use crate::maths::elementary::{scale_exp, standardise, unstandardise, UndividedZ};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

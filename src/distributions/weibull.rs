@@ -9,10 +9,10 @@ use statrs::distribution::Weibull;
 use statrs::function::gamma::ln_gamma;
 
 use crate::distributions::{
-    coerce_f64, expm1, exponential, frexp, ldexp_exp, moment, on_unit_interval, polynomial,
-    scale_exp, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
-    Sides,
+    coerce_f64, exponential, moment, on_unit_interval, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams, Sides,
 };
+use crate::maths::elementary::{expm1, frexp, ldexp_exp, polynomial, scale_exp};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

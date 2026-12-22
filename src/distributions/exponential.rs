@@ -4,9 +4,10 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Exp;
 
 use crate::distributions::{
-    expm1, on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain,
-    ScalarParams, Sides, SingleParam,
+    on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
+    Sides, SingleParam,
 };
+use crate::maths::elementary::expm1;
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
     samples_per_row_binary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

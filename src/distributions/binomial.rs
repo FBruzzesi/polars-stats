@@ -1,4 +1,4 @@
-//! The tails and quantiles of `Binomial(n, p)` read `beta.rs`'s incomplete beta at `x = p`: `P(X > k) = I_p(k + 1, n - k)`
+//! The tails and quantiles of `Binomial(n, p)` read the incomplete beta at `x = p`: `P(X > k) = I_p(k + 1, n - k)`
 //! and `P(X <= k)` is its complement. The textbook cdf `I_{1-p}(n - k, k + 1)` rounds `1 - p` to `1` at a tiny `p` and
 //! loses the whole upper tail. The mass is Loader's saddle-point form.
 
@@ -7,16 +7,19 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use rand_distr::Binomial as BinomialSampler;
 
-use crate::distributions::beta::{ln_complements, IncompleteBeta};
-use crate::distributions::gamma::{
-    scaled_ln_1p_mx, stirling_remainder, LN_2PI, LN_2PI_E, STIRLING_FROM,
+use crate::distributions::tail_methods::{
+    discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
+    discrete_ppf, discrete_sf, entropy_from_the_mode, DiscreteTails,
 };
 use crate::distributions::{
-    coerce_f64, discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf,
-    discrete_pmf, discrete_ppf, discrete_quantile, discrete_sf, entropy_from_the_mode, ln_quotient,
-    param_keyed, polynomial, validated_pair, value_keyed_scalar, value_keyed_ternary,
-    DiscreteTails, ParamDomain, Tail, Tails,
+    coerce_f64, param_keyed, validated_pair, value_keyed_scalar, value_keyed_ternary, ParamDomain,
 };
+use crate::maths::elementary::{ln_quotient, polynomial};
+use crate::maths::incomplete_beta::{ln_complements, IncompleteBeta};
+use crate::maths::stirling::{
+    scaled_ln_1p_mx, stirling_remainder, LN_2PI, LN_2PI_E, STIRLING_FROM,
+};
+use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,
     samples_u64_output, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,

@@ -39,8 +39,8 @@ What is missing is that the result is a NumPy array rather than a `pl.Expr`. Tha
 
 `polars-stats` makes a distribution an expression builder. Every method returns a `pl.Expr`, so it composes in a lazy
 plan; every parameter accepts a column, so one instance describes a different distribution per row; nulls stay nulls;
-and an invalid parameter raises rather than nulling. The math itself is delegated to the
-[`statrs`](https://docs.rs/statrs) crate rather than reimplemented.
+and an invalid parameter raises rather than nulling. The math runs in Rust: the
+[`statrs`](https://docs.rs/statrs) crate where it holds its digits, and this library's own forms where it does not.
 
 ## What it costs
 

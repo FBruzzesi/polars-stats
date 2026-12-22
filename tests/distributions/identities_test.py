@@ -348,7 +348,7 @@ _CHISQUARED_VALUE_KEYED: list[Method] = ["pdf", "log_pdf", "cdf", "log_cdf", "sf
 @pytest.mark.parametrize("dof", _CHISQUARED_DOFS, ids=lambda dof: f"dof={dof}")
 @pytest.mark.parametrize("method", _CHISQUARED_VALUE_KEYED)
 def test_chisquared_value_keyed_methods_are_the_gamma_at_half_dof_and_rate(dof: float, method: Method) -> None:
-    """Bit for bit, with `dof` both a constant and a column: both run `gamma.rs`'s body at `(dof / 2, 1 / 2)`."""
+    """Bit for bit, with `dof` a constant and a column: both run `gamma.rs`'s `ScaledGamma` at `(dof / 2, 1 / 2)`."""
     column = point_column(method)
     quantiles = [0.0, 1e-300, 1e-6, 0.3, 0.5, 0.99, 1.0]
     points = quantiles if column == "q" else [-1.0, 0.0, 1e-300, 0.1, dof, 5.0 * dof, 1e4]

@@ -73,10 +73,9 @@ which returns a `pl.Series`, and `interval` and `support`, which return a tuple 
 | `samples(size, seed=None)` | yes | yes | a width-`size` `Array` per row |
 | `sample_series(size, seed=None)` | yes | yes | `size` variates as a `pl.Series`, constant parameters only |
 
-Every value-keyed method runs in Rust (a native `statrs` binding or a hand-written stable form); `median` is
-`ppf(0.5)` unless a closed form exists, and `std` is `sqrt(variance)` unless a form with a wider representable range
-does. `interval` is `(ppf(tail), isf(tail))` with `tail = (1 - confidence) / 2`, two expressions named
-`interval_lower` and `interval_upper`.
+Every value-keyed method runs in Rust; `median` is `ppf(0.5)` unless a closed form exists, and `std` is
+`sqrt(variance)` unless a form with a wider representable range does. `interval` is `(ppf(tail), isf(tail))` with
+`tail = (1 - confidence) / 2`, two expressions named `interval_lower` and `interval_upper`.
 
 With `as_struct=True`, `interval` and `support` return one struct named after the method, with fields `lower` and
 `upper`. Several confidence levels then fit in one call, where the fixed names of the pairs would clash:

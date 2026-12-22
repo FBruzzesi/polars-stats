@@ -7,8 +7,10 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::ChiSquared;
 
 use crate::distributions::gamma::{self, ln_pdf_value, pdf_value, ScaledGamma};
-use crate::distributions::{
+use crate::distributions::tail_methods::{
     positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
+};
+use crate::distributions::{
     single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
     SingleParam,
 };
