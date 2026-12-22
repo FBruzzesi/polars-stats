@@ -42,7 +42,7 @@ pub mod weibull;
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::f64::consts::SQRT_2;
+use std::f64::consts::{LN_2, SQRT_2};
 
 use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
@@ -462,16 +462,6 @@ pub(crate) trait ParamPair: ScalarParams<2> {
         let [a, b] = self.args();
         value_keyed_scalar(value, &derive(a, b), select)
     }
-
-    /// [`Self::value_keyed`] for a constructor that can fail, as `statrs`' do.
-    fn try_value_keyed<State>(
-        &self,
-        value: &Series,
-        build: impl FnOnce(f64, f64) -> PolarsResult<State>,
-        body: impl Fn(&State, f64) -> Option<f64>,
-    ) -> PolarsResult<Series> {
-        value_keyed_scalar(value, &self.build(build)?, body)
-    }
 }
 
 impl<P: ScalarParams<2>> ParamPair for P {}
@@ -802,9 +792,8 @@ where
 const EXPM1_IS_IDENTITY_BELOW: f64 = 1.1102230246251565e-16;
 
 /// `exp(t) - 1` as `2 exp(t / 2) sinh(t / 2)`, which has no subtraction to cancel. Not
-/// `f64::exp_m1`, which differs by one ulp on roughly a fifth of the left tail; `_base.expm1` spells
-/// the same identity for the moments assembled in Polars. `sinh(t / 2)` overflows above `|t| ~ 1420`;
-/// every caller crosses to a direct form long before that.
+/// `f64::exp_m1`, which differs by one ulp on roughly a fifth of the left tail. `sinh(t / 2)` overflows
+/// above `|t| ~ 1420`; every caller crosses to a direct form long before that.
 #[inline]
 pub(crate) fn expm1(t: f64) -> f64 {
     if t.abs() < EXPM1_IS_IDENTITY_BELOW {
@@ -1249,15 +1238,75 @@ fn positive_isf<D: PositiveTails>(dist: &D, q: f64) -> Option<f64> {
 }
 
 /// `(value - loc) / scale`, or `value / scale - loc / scale` where the distance overflows (`value` and `loc` of
-/// opposite signs near `f64::MAX`). An infinite `value` keeps the direct form: the split one reads `inf - inf` once
+/// opposite signs near `f64::MAX`). An infinite `value` is its own answer: the split form reads `inf - inf` once
 /// `loc / scale` overflows.
 #[inline]
 pub(crate) fn standardise(loc: f64, scale: f64, value: f64) -> f64 {
     let distance = value - loc;
-    if distance.is_finite() || value.is_infinite() {
+    if distance.is_finite() {
         distance / scale
     } else {
+        standardise_overflowed(loc, scale, value)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn standardise_overflowed(loc: f64, scale: f64, value: f64) -> f64 {
+    if value.is_infinite() {
+        value
+    } else {
         value / scale - loc / scale
+    }
+}
+
+/// `z = distance / scale` kept as the pair, for a form that outlives the quotient. Both are in units of `e^ln_unit`:
+/// `1`, or `2` where `value - loc` overflows. Halving always would drop the last bit of a subnormal `scale`.
+#[derive(Clone, Copy)]
+pub(crate) struct UndividedZ {
+    pub(crate) distance: f64,
+    pub(crate) scale: f64,
+    pub(crate) ln_unit: f64,
+}
+
+impl UndividedZ {
+    #[inline]
+    pub(crate) fn new(loc: f64, scale: f64, value: f64) -> Self {
+        let distance = value - loc;
+        if distance.is_finite() {
+            Self {
+                distance,
+                scale,
+                ln_unit: 0.0,
+            }
+        } else {
+            Self::overflowed(loc, scale, value)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn overflowed(loc: f64, scale: f64, value: f64) -> Self {
+        Self {
+            distance: 0.5 * value - 0.5 * loc,
+            scale: 0.5 * scale,
+            ln_unit: LN_2,
+        }
+    }
+
+    /// The pair at `2 loc - value`, whose cdf is the sf at `value` for a symmetric distribution.
+    #[inline]
+    pub(crate) fn mirrored(self) -> Self {
+        Self {
+            distance: -self.distance,
+            ..self
+        }
+    }
+
+    /// `ln|value - loc|`, finite where the difference is not.
+    #[inline]
+    pub(crate) fn ln_distance(self) -> f64 {
+        self.distance.abs().ln() + self.ln_unit
     }
 }
 

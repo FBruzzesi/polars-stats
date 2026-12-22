@@ -61,9 +61,23 @@ class Beta(ContinuousDistribution):
         return self._moment(a / (a + b))
 
     def variance(self) -> pl.Expr:
-        """Variance, ``a * b / ((a + b)^2 * (a + b + 1))``."""
+        """Variance, ``a * b / ((a + b)^2 * (a + b + 1))``.
+
+        Divided factor by factor: ``a * b`` and ``(a + b)^2`` leave the ``f64`` range long before their ratio does.
+        """
         a, b = as_float64(self._a), as_float64(self._b)
-        return self._moment(a * b / ((a + b) ** 2 * (a + b + 1)))
+        total = a + b
+        return self._moment((a / total) * (b / total) / (total + 1))
+
+    def std(self) -> pl.Expr:
+        """Standard deviation, ``sqrt(a * b / (a + b + 1)) / (a + b)``.
+
+        Not ``variance().sqrt()``: the variance underflows to ``0`` where its root is still representable.
+        """
+        a, b = as_float64(self._a), as_float64(self._b)
+        total = a + b
+        root_total = total.sqrt()
+        return self._moment((a.sqrt() / root_total) * (b.sqrt() / root_total) / (total + 1).sqrt())
 
     def entropy(self) -> pl.Expr:
         """Differential entropy in nats, ``ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)``.

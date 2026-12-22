@@ -3,20 +3,22 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
+import polars as pl
+
 from polars_stats.distributions._base import (
     ContinuousDistribution,
     as_float64,
     coerce_float,
-    expm1,
-    log_abs_expm1,
     scalar_float,
     scalar_kwargs,
 )
 
 if TYPE_CHECKING:
-    import polars as pl
-
     from polars_stats._typing import DistributionName, IntoExprColumn
+
+
+_ROOT_IS_SIGMA_BELOW = 1e-8
+"""Below this `sqrt(1 - exp(-sigma ** 2))` is `sigma` to every digit, and `sigma ** 2` can underflow."""
 
 
 class LogNormal(ContinuousDistribution):
@@ -73,22 +75,33 @@ class LogNormal(ContinuousDistribution):
         """Expected value, ``exp(mu + sigma ** 2 / 2)``."""
         return self._moment((self._mu_f64 + self._half_sigma_sq).exp())
 
+    @property
+    def _std(self) -> pl.Expr:
+        """``sqrt(1 - exp(-sigma ** 2)) * exp(mu + sigma ** 2)``, the exponential applied as four quarters.
+
+        ``1 - exp(-t)`` is ``2 * tanh(t / 2) / (1 + tanh(t / 2))``, which does not cancel. The root is at most ``1``,
+        and where it is tiny the exponential, or even its half, can overflow beside a finite product.
+        """
+        sigma = as_float64(self._sigma)
+        tanh = self._half_sigma_sq.tanh()
+        root = pl.when(sigma < _ROOT_IS_SIGMA_BELOW).then(sigma).otherwise((2 * tanh / (1 + tanh)).sqrt())
+        quarter_exp = ((self._mu_f64 + self._sigma_sq) / 4).exp()
+        return root * quarter_exp * quarter_exp * quarter_exp * quarter_exp
+
     def variance(self) -> pl.Expr:
         """Variance, ``(exp(sigma ** 2) - 1) * exp(2 * mu + sigma ** 2)``.
 
-        The leading factor goes through `expm1`: the literal ``exp(sigma ** 2) - 1`` cancels for a small
-        ``sigma``. No cut-over is needed, the argument is positive.
+        Read as the square of `std`: those two factors can overflow and underflow against each other.
         """
-        return self._moment(expm1(self._sigma_sq) * (2 * self._mu_f64 + self._sigma_sq).exp())
+        return self._moment(self._std**2)
 
     def std(self) -> pl.Expr:
-        """Standard deviation, ``exp(0.5 * log(exp(sigma ** 2) - 1) + mu + sigma ** 2 / 2)``.
+        """Standard deviation, ``sqrt(exp(sigma ** 2) - 1) * exp(mu + sigma ** 2 / 2)``.
 
-        Not ``variance().sqrt()``: the variance overflows ``f64`` above ``sigma ~ 18.8`` (so ``inf`` is right
-        *there*), the standard deviation only above ``sigma ~ 26.6``. ``std() ** 2`` and ``variance()`` are
-        therefore not interchangeable at a large ``sigma``.
+        Not ``variance().sqrt()``: at ``mu = 0`` the variance overflows from ``sigma ~ 18.8``, the standard deviation
+        from ``sigma ~ 26.6``.
         """
-        return self._moment((0.5 * log_abs_expm1(self._sigma_sq) + self._mu_f64 + self._half_sigma_sq).exp())
+        return self._moment(self._std)
 
     def median(self) -> pl.Expr:
         """Median, ``exp(mu)``."""

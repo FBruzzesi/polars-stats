@@ -21,9 +21,9 @@ from tests.scipy_parity._harness import SUPPORT_CASES, Case, assert_case_matches
 _PARAMS = [(0.0, 1.0), (0.5, 0.5), (-1.0, 0.25), (1.0, 0.75), (0.0, 0.1)]
 _QUANTILES = [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99]
 
-# Tolerance split, by upstream implementation rather than by aspiration:
-#   * `statrs` evaluates pdf / ln_pdf to ~1e-15 against scipy, and the moments (exp-based) to
-#     machine precision on this grid, so they hold the default 1e-12 target;
+# Tolerance split, by implementation rather than by aspiration:
+#   * pdf / log_pdf hold ~1e-15 against scipy, and the moments (exp-based) machine precision on this grid, so they take
+#     the default 1e-12 target;
 #   * cdf / sf (and their logs) and the closed-form ppf go through `erfc` / `erfc_inv`, while scipy
 #     uses Cephes; the two agree only to ~1e-10. 1e-9 is the honest, comfortably-padded bound.
 _TOL_ERF = 1e-9
@@ -175,9 +175,7 @@ def test_std_survives_where_the_variance_overflows(mu: float, sigma: float, expe
     assert got == pytest.approx(expected, rel=1e-14)
 
 
-# The `variance` regression, same identity from the other end: `exp(sigma**2) - 1` cancels for a
-# small `sigma`, losing 8 of 16 digits at `sigma = 1e-4`. Spelled `2 * exp(t/2) * sinh(t/2)` instead,
-# which is `expm1(t)` exactly (polars has no `expm1`). Oracled by `math.expm1`, which does have one.
+# `exp(sigma**2) - 1` cancels for a small `sigma`, losing 8 of 16 digits at `sigma = 1e-4`.
 @pytest.mark.parametrize("sigma", [1e-6, 1e-4, 1e-3, 0.01, 0.5])
 def test_variance_and_std_keep_precision_for_a_tiny_sigma(sigma: float) -> None:
     """The moments hold their `1e-12` claim where the naive difference of exponentials cancels."""

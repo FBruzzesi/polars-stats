@@ -3,12 +3,13 @@ use std::f64::consts::{LN_2, SQRT_2};
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Continuous, ContinuousCDF, Normal};
+use statrs::consts::{LN_SQRT_2PI, SQRT_2PI};
+use statrs::distribution::Normal;
 use statrs::function::erf;
-use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::{
-    coerce_f64, validated_pair, value_keyed_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, standardise, unstandardise, validated_pair,
+    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -39,20 +40,6 @@ impl ScalarParams<2> for NormalParams {
     fn args(&self) -> [f64; 2] {
         [self.mu, self.sigma]
     }
-}
-
-fn value_keyed<Body>(inputs: &[Series], body: Body) -> PolarsResult<Series>
-where
-    Body: Fn(&Normal, f64) -> Option<f64>,
-{
-    value_keyed_ternary(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        build_dist,
-        body,
-    )
 }
 
 #[polars_expr(output_type=Float64)]
@@ -109,20 +96,31 @@ fn normal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
     )
 }
 
-fn pdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.pdf(v))
+/// `ln(exp(-z^2 / 2) / (sqrt(2 pi) scale))`, `scale` given by its logarithm.
+pub(super) fn ln_density(z: f64, ln_scale: f64) -> f64 {
+    -0.5 * z * z - LN_SQRT_2PI - ln_scale
 }
 
-fn ln_pdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.ln_pdf(v))
+fn derive_ln_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let ln_sigma = sigma.ln();
+    move |x: f64| ln_density(standardise(mu, sigma, x), ln_sigma)
 }
 
-fn cdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.cdf(v))
-}
-
-fn sf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.sf(v))
+/// `exp(-z^2 / 2) / (sqrt(2 pi) sigma)` while both are normal floats, `exp` of the log density past either: the mass
+/// underflows from `|z| ~ 37.6`, where a small `sigma` keeps the density ordinary. An overflowing `x - mu` gives no mass
+/// either, so only that arm needs [`standardise`].
+fn derive_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let normaliser = SQRT_2PI * sigma;
+    let normaliser_is_normal = normaliser.is_normal();
+    move |x: f64| {
+        let z = (x - mu) / sigma;
+        let mass = (-0.5 * z * z).exp();
+        if mass >= f64::MIN_POSITIVE && normaliser_is_normal {
+            mass / normaliser
+        } else {
+            ln_density(standardise(mu, sigma, x), sigma.ln()).exp()
+        }
+    }
 }
 
 /// Past this `erfc(t)` is close to underflowing (`~1e-274` at `t = 25`, `0` near `t = 26.6`), so
@@ -154,142 +152,141 @@ fn ln_half_erfc(s: f64) -> f64 {
     }
 }
 
-fn mu_sigma(dist: &Normal) -> (f64, f64) {
-    let mu = dist.mean().expect("Normal always has a mean");
-    let sigma = dist.std_dev().expect("Normal always has a std_dev");
-    (mu, sigma)
-}
-
-/// `ln(cdf(x))` as `ln(0.5 erfc(-t))`, `t = (x - mu) / (sigma sqrt 2)`; on plain parameters, as are
-/// [`ln_sf_at`] and [`isf_at`], so `LogNormal` reaches them at `ln(v)` without building a `Normal`.
-pub(crate) fn ln_cdf_at(mu: f64, sigma: f64, x: f64) -> f64 {
-    ln_half_erfc(-((x - mu) / (sigma * SQRT_2)))
-}
-
-/// `ln(sf(x))` as `ln(0.5 erfc(t))`.
-pub(crate) fn ln_sf_at(mu: f64, sigma: f64, x: f64) -> f64 {
-    ln_half_erfc((x - mu) / (sigma * SQRT_2))
-}
-
-fn ln_cdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    let (mu, sigma) = mu_sigma(dist);
-    Some(ln_cdf_at(mu, sigma, v))
-}
-
-fn ln_sf_value(dist: &Normal, v: f64) -> Option<f64> {
-    let (mu, sigma) = mu_sigma(dist);
-    Some(ln_sf_at(mu, sigma, v))
-}
-
-/// Null outside `[0, 1]`; the closed endpoints map to the infinite tails.
-fn ppf_value(dist: &Normal, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else if q == 0.0 {
-        Some(f64::NEG_INFINITY)
-    } else if q == 1.0 {
-        Some(f64::INFINITY)
-    } else {
-        Some(dist.inverse_cdf(q))
+/// `t = (x - mu) / (sigma sqrt 2)`, the argument of every tail below. It divides by `sqrt 2` last where `sigma sqrt 2`
+/// or the distance leaves the normal range; the single division rounds once less.
+fn derive_erfc_argument(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let scale = sigma * SQRT_2;
+    let scale_is_normal = scale.is_normal();
+    move |x: f64| {
+        let distance = x - mu;
+        if scale_is_normal && distance.is_finite() {
+            distance / scale
+        } else {
+            standardise(mu, sigma, x) / SQRT_2
+        }
     }
 }
 
-/// `mu + sigma sqrt(2) erfc_inv(2q)`, solved on `q` itself. `ppf(1 - q)` would hand `erfc_inv`
-/// the argument `2 - 2q`, which quantises the tail mass to `2.2e-16` before the inverse runs; the
-/// symmetry `z_(1-q) = -z_q` puts the sign on the scale instead. Endpoints reverse `ppf`'s.
-pub(crate) fn isf_at(mu: f64, sigma: f64, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else if q == 0.0 {
-        Some(f64::INFINITY)
-    } else if q == 1.0 {
-        Some(f64::NEG_INFINITY)
-    } else {
-        Some(mu + sigma * SQRT_2 * erf::erfc_inv(2.0 * q))
+pub(super) fn derive_cdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let erfc_argument = derive_erfc_argument(mu, sigma);
+    move |x: f64| 0.5 * erf::erfc(-erfc_argument(x))
+}
+
+pub(super) fn derive_sf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let erfc_argument = derive_erfc_argument(mu, sigma);
+    move |x: f64| 0.5 * erf::erfc(erfc_argument(x))
+}
+
+pub(super) fn derive_ln_cdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let erfc_argument = derive_erfc_argument(mu, sigma);
+    move |x: f64| ln_half_erfc(-erfc_argument(x))
+}
+
+pub(super) fn derive_ln_sf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let erfc_argument = derive_erfc_argument(mu, sigma);
+    move |x: f64| ln_half_erfc(erfc_argument(x))
+}
+
+/// The inverse of [`derive_erfc_argument`], `mu + sigma sqrt(2) t`, with the same split on `sigma sqrt 2`.
+fn derive_point_at_erfc_argument(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let scale = sigma * SQRT_2;
+    let scale_is_normal = scale.is_normal();
+    move |t: f64| {
+        if scale_is_normal {
+            unstandardise(mu, scale, t)
+        } else {
+            unstandardise(mu, sigma, SQRT_2 * t)
+        }
     }
 }
 
-fn isf_value(dist: &Normal, q: f64) -> Option<f64> {
-    let (mu, sigma) = mu_sigma(dist);
-    isf_at(mu, sigma, q)
+pub(super) fn derive_ppf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let point_at = derive_point_at_erfc_argument(mu, sigma);
+    move |q: f64| point_at(-erf::erfc_inv(2.0 * q))
+}
+
+/// Solved on `q` itself: `ppf(1 - q)` would quantise the tail mass to `2.2e-16` before the inverse runs.
+pub(super) fn derive_isf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
+    let point_at = derive_point_at_erfc_argument(mu, sigma);
+    move |q: f64| point_at(erf::erfc_inv(2.0 * q))
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_pdf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, sf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_cdf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ln_sf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, ppf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed(inputs, isf_value)
+    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_pdf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, pdf_value)
+    kwargs.value_keyed(&inputs[0], derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_pdf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ln_pdf_value)
+    kwargs.value_keyed(&inputs[0], derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_cdf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, cdf_value)
+    kwargs.value_keyed(&inputs[0], derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_sf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, sf_value)
+    kwargs.value_keyed(&inputs[0], derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_cdf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ln_cdf_value)
+    kwargs.value_keyed(&inputs[0], derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_sf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ln_sf_value)
+    kwargs.value_keyed(&inputs[0], derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ppf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, ppf_value)
+    kwargs.value_keyed(&inputs[0], derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_isf_scalar(inputs: &[Series], kwargs: NormalParams) -> PolarsResult<Series> {
-    kwargs.try_value_keyed(&inputs[0], build_dist, isf_value)
+    kwargs.value_keyed(&inputs[0], derive_isf, on_unit_interval)
 }

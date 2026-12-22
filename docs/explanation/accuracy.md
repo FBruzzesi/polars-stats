@@ -7,8 +7,8 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the `entropy` of `Beta`
-accuracy is largely inherited: where `statrs` is good, so is this library,
+The maths runs on [`statrs`](https://docs.rs/statrs), so for the `entropy` of `Beta`, and for the `erfc` and
+`erfc_inv` that `Normal` and `LogNormal` read, accuracy is inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
 structural. This page states the posture, the tolerances, and every limit worth knowing.
@@ -219,7 +219,10 @@ absolute before any inverse runs.
     * `entropy` is the digamma form below `dof = 20`, whose digamma difference cancels to `4.3e-15` relative just
       below it, and its asymptotic series in `1 / dof` from there.
 
-    The audited range is `dof` in `1e-3` to `1e8` and `scale` in `1e-8` to `1e8`.
+    From `dof = 1e270` the quantile is the normal's. At a very large `dof`, `t^2 / dof` is subnormal next to the median
+    and `cdf` loses digits: at `dof = 1.7e308`, `cdf(1e-8)` is `0.5`, `4e-9` below its value.
+
+    The audited range is `dof` in `1e-3` to `1e18` and `scale` in `1e-8` to `1e8`.
 * **`Poisson` reads `Gamma`'s incomplete gamma at `t = rate`**: `cdf` and `sf` are its upper and lower tails at shape
   `floor(k) + 1`, and `pmf` is its prefactor at shape `k`, Stirling's form of `-rate + k ln(rate) - ln(k!)`. Written
   out, that difference cancels: `scipy`'s `logpmf` and `statrs`' `ln_pmf` are `1.1e-12` absolute off at `rate = 1e3`
@@ -251,6 +254,9 @@ absolute before any inverse runs.
   step in `x` itself: `8.1e-14` relative at worst where the quantile is a normal float, except at shapes of about
   `1e-3` and below, where the rounding of `q` alone moves it by `1.1e-16 / a`. A quantile below the smallest normal
   float is the root of the tail's leading term, accurate there for any other shape below about `1e290`.
+
+    Every `Beta` method reads `a + b`, so none is meaningful where that sum overflows: `Beta(1.5e308, 1.5e308).mean()`
+    is `0`.
 
     The audited range is `Beta` shapes to `1e3`, plus `(1e6, 1e6)` and `(3e5, 7e5)` for the density and tails, and
     `Binomial`'s `n` to `1e6`.
@@ -290,9 +296,6 @@ the contract at the bottom of this page, a bullet comes out of this list when a 
 
 * **`Beta.entropy` at very large shapes**: it is a difference of log-gamma and digamma terms that cancels:
   `3.5e-10` relative at `Beta(1e6, 1e6)`, `2.4e-9` at `Beta(3e5, 9.7e6)`.
-* **`LogNormal.pdf` underflows in a left-tail band**: it returns `0.0` across up to 49 decades where
-  the density is finite and representable: `LogNormal(0, 5).pdf(1.38e-87)` is `0.0` against a true
-  `2.11e-262`. `log_pdf` is exact there (`-602.55` at that point) and is the workaround.
 
 ## What to do if you find a defect
 

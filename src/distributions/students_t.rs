@@ -18,8 +18,8 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    single_param_moment, validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple,
-    ScalarParams, Tail, Tails,
+    single_param_moment, unstandardise, validated_triple, value_keyed_quaternary, ParamDomain,
+    ParamTriple, ScalarParams, Tail, Tails, UndividedZ,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -66,6 +66,10 @@ const FAR_FROM_LN_RATIO: f64 = 690.0; // keep in sync with `tools/accuracy/audit
 
 /// The largest `r` whose `ln` is not above [`FAR_FROM_LN_RATIO`], so a normal `r` is classified without its `ln`.
 const FAR_FROM_RATIO: f64 = 4.604_606_404_783_251e299;
+
+/// From this `dof` on the quantile is the normal's, equal to it up to `O(1 / dof)`: past `~1e275` the solver's
+/// `t^2 / dof` is subnormal next to the median.
+const NORMAL_QUANTILE_FROM_DOF: f64 = 1e270;
 
 /// `r = t^2 / dof` at a standardised point `t`: itself up to [`FAR_FROM_LN_RATIO`], its logarithm past it.
 #[derive(Clone, Copy)]
@@ -125,9 +129,9 @@ impl StandardT {
             .map_or_else(|| self.half_dof.ln() + self.ln_beta, |offset| -offset)
     }
 
-    /// The ratio at `t = distance / scale`, never formed as `t` itself where it over- or underflows.
-    fn ratio_at(&self, distance: f64, scale: f64, ln_scale: f64) -> Ratio {
-        let w = distance / scale / self.sqrt_dof;
+    /// The ratio at an undivided `t`. `ln_scale` is the log of the parameter itself, which `undivided` may have halved.
+    fn ratio_at(&self, undivided: UndividedZ, ln_scale: f64) -> Ratio {
+        let w = undivided.distance / undivided.scale / self.sqrt_dof;
         let r = w * w;
         if r.is_normal() {
             return if r > FAR_FROM_RATIO {
@@ -136,21 +140,25 @@ impl StandardT {
                 Ratio::Near(r)
             };
         }
-        if distance == 0.0 {
+        if undivided.distance == 0.0 {
             return Ratio::Near(0.0);
         }
         let ln_r = if w.is_normal() {
             2.0 * w.abs().ln()
         } else {
-            2.0 * (distance.abs().ln() - ln_scale) - self.ln_dof
+            2.0 * (undivided.ln_distance() - ln_scale) - self.ln_dof
         };
         Ratio::from_ln(ln_r)
+    }
+
+    fn ratio_at_t(&self, t: f64) -> Ratio {
+        self.ratio_at(UndividedZ::new(0.0, 1.0, t), 0.0)
     }
 
     fn ratio_at_ln_t(&self, ln_t: f64) -> Ratio {
         let t = ln_t.exp();
         if t.is_normal() {
-            self.ratio_at(t, 1.0, 0.0)
+            self.ratio_at_t(t)
         } else {
             Ratio::from_ln(2.0 * ln_t - self.ln_dof)
         }
@@ -202,11 +210,18 @@ impl StandardT {
             return Magnitude::Value(0.0);
         }
         if self.dof == 1.0 {
-            Magnitude::Value(-cauchy::standard_quantile(p))
+            let t = -cauchy::standard_quantile(p);
+            if t.is_finite() {
+                Magnitude::Value(t)
+            } else {
+                Magnitude::Log(cauchy::ln_overflowed_quantile(p))
+            }
         } else if self.dof == 2.0 {
             Magnitude::Value((1.0 - 2.0 * p) / (2.0 * p * (1.0 - p)).sqrt())
         } else if self.dof == 4.0 {
             Magnitude::Value(quartic_quantile_magnitude(p))
+        } else if self.dof >= NORMAL_QUANTILE_FROM_DOF {
+            Magnitude::Value(SQRT_2 * erfc_inv(2.0 * p))
         } else {
             let equation = QuantileEquation::at(p);
             let ln_t = self.ln_quantile_magnitude(p, equation);
@@ -232,7 +247,7 @@ impl StandardT {
     /// One Newton step in `t` itself: the solve in `ln t` resolves `t` only to `eps |ln t|` relative. Either incomplete
     /// beta moves at `2 f(t)` in `t`.
     fn refine(&self, t: f64, equation: QuantileEquation) -> f64 {
-        let ratio = self.ratio_at(t, 1.0, 0.0);
+        let ratio = self.ratio_at_t(t);
         let (residual, ln_mass) = self.residual(ratio, equation);
         let refined = t - residual * (ln_mass - LN_2 - self.ln_density(ratio)).exp();
         if refined.is_finite() {
@@ -352,15 +367,6 @@ enum Magnitude {
     Log(f64),
 }
 
-impl Magnitude {
-    fn scaled(self, scale: f64) -> f64 {
-        match self {
-            Self::Value(t) => scale * t,
-            Self::Log(ln_t) => scale_exp(scale, ln_t),
-        }
-    }
-}
-
 /// `StudentsT(dof, loc, scale)`: the standard distribution read at `t = (x - loc) / scale`, which is never formed
 /// before the ratio `t^2 / dof` needs it. The standard part is borrowed where one `dof` serves every row.
 struct ScaledT<'s> {
@@ -384,15 +390,19 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    fn tails_at(&self, distance: f64) -> Tails {
-        let ratio = self.standard.ratio_at(distance, self.scale, self.ln_scale);
+    fn undivided_t(&self, value: f64) -> UndividedZ {
+        UndividedZ::new(self.loc, self.scale, value)
+    }
+
+    fn tails_at(&self, undivided_t: UndividedZ) -> Tails {
+        let ratio = self.standard.ratio_at(undivided_t, self.ln_scale);
         self.standard.tails(ratio)
     }
 
-    /// `P(X - loc <= distance)`: `x - loc` gives the cdf at `x`, `loc - x` the sf, by the symmetry.
-    fn lower_tail(&self, distance: f64) -> f64 {
-        let tails = self.tails_at(distance);
-        if distance < 0.0 {
+    /// The cdf at `undivided_t`, and the sf at its mirror.
+    fn lower_tail(&self, undivided_t: UndividedZ) -> f64 {
+        let tails = self.tails_at(undivided_t);
+        if undivided_t.distance < 0.0 {
             0.5 * tails.probability(Tail::Lower)
         } else {
             0.5 + 0.5 * tails.probability(Tail::Upper)
@@ -401,9 +411,9 @@ impl<'s> ScaledT<'s> {
 
     /// The log of [`Self::lower_tail`]. On the near side it is `ln(1 - I_x / 2)` or `ln((1 + I_y) / 2)`, whichever
     /// incomplete beta is the smaller, so neither rounds a small answer away.
-    fn ln_lower_tail(&self, distance: f64) -> f64 {
-        let tails = self.tails_at(distance);
-        if distance < 0.0 {
+    fn ln_lower_tail(&self, undivided_t: UndividedZ) -> f64 {
+        let tails = self.tails_at(undivided_t);
+        if undivided_t.distance < 0.0 {
             return tails.ln_probability(Tail::Lower) - LN_2;
         }
         let smaller = tails.ln_smaller.exp();
@@ -413,23 +423,36 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    /// `ppf(q) - loc`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`); `isf(q) - loc` is its negation.
-    fn quantile_offset(&self, q: f64) -> f64 {
-        if q <= 0.5 {
-            -self.standard.quantile_magnitude(q).scaled(self.scale)
+    /// The point where `tail` is `q`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`). `loc` may bring back a
+    /// `scale |t|` that overflows, so neither arm adds an infinite distance.
+    fn quantile(&self, tail: Tail, q: f64) -> f64 {
+        let (tail, p) = if q <= 0.5 {
+            (tail, q)
         } else {
-            self.standard.quantile_magnitude(1.0 - q).scaled(self.scale)
+            (tail.complement(), 1.0 - q)
+        };
+        let sign = if tail == Tail::Lower { -1.0 } else { 1.0 };
+        match self.standard.quantile_magnitude(p) {
+            Magnitude::Value(t) => unstandardise(self.loc, self.scale, sign * t),
+            Magnitude::Log(ln_t) => {
+                let distance = scale_exp(self.scale, ln_t);
+                if distance.is_finite() {
+                    self.loc + sign * distance
+                } else {
+                    2.0 * (0.5 * self.loc + sign * scale_exp(self.scale, ln_t - LN_2))
+                }
+            },
         }
     }
 
-    fn ln_density_at(&self, distance: f64) -> f64 {
-        let ratio = self.standard.ratio_at(distance, self.scale, self.ln_scale);
+    fn ln_density_at(&self, undivided_t: UndividedZ) -> f64 {
+        let ratio = self.standard.ratio_at(undivided_t, self.ln_scale);
         self.standard.ln_density(ratio) - self.ln_scale
     }
 }
 
 fn ln_pdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_density_at(v - dist.loc))
+    Some(dist.ln_density_at(dist.undivided_t(v)))
 }
 
 /// `exp` of the log density, as `Gamma`'s: `(1 + t^2 / dof)^(-(dof + 1) / 2)` over- or underflows on its own where
@@ -439,28 +462,28 @@ fn pdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
 }
 
 fn cdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.lower_tail(v - dist.loc))
+    Some(dist.lower_tail(dist.undivided_t(v)))
 }
 
 fn ln_cdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_lower_tail(v - dist.loc))
+    Some(dist.ln_lower_tail(dist.undivided_t(v)))
 }
 
 fn sf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.lower_tail(dist.loc - v))
+    Some(dist.lower_tail(dist.undivided_t(v).mirrored()))
 }
 
 fn ln_sf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_lower_tail(dist.loc - v))
+    Some(dist.ln_lower_tail(dist.undivided_t(v).mirrored()))
 }
 
 fn ppf_value(dist: &ScaledT, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| dist.loc + dist.quantile_offset(q), q)
+    on_unit_interval(&|q| dist.quantile(Tail::Lower, q), q)
 }
 
 /// `isf(q) = ppf(1 - q)` through the symmetry `2 loc - ppf(q)`, solved on `q` itself.
 fn isf_value(dist: &ScaledT, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| dist.loc - dist.quantile_offset(q), q)
+    on_unit_interval(&|q| dist.quantile(Tail::Upper, q), q)
 }
 
 fn value_keyed(

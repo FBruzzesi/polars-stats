@@ -16,7 +16,7 @@ import math
 import subprocess
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeVar
 
 import polars as pl
 import pytest
@@ -36,6 +36,8 @@ from polars_stats import (
     Gumbel,
     InverseGamma,
     Laplace,
+    LogNormal,
+    Normal,
     Pareto,
     Poisson,
     StudentsT,
@@ -59,6 +61,14 @@ def _spelled(cls: type[DistT], regime: Regime, *params: float) -> DistT:
     dist = SPECS_BY_NAME[cls._distribution_name].build(regime, params=params)
     assert isinstance(dist, cls)
     return dist
+
+
+def _assert_answers(
+    dist: _UnivariateDistribution, method: Method, point: float, expected: float, *, rel: float = 1e-12
+) -> None:
+    """`dist.<method>(point)` is `expected` to `rel`, on more than one row so column parameters reach the row driver."""
+    got = pl.DataFrame({"x": [point] * 4}).select(r=getattr(dist, method)("x"))["r"].to_list()
+    assert got == pytest.approx([expected] * 4, rel=rel, abs=0.0)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -267,6 +277,15 @@ def test_beta_isf_solves_on_its_level_rather_than_one_minus_it(q: float, rel: fl
     x = pl.select(dist.isf(q)).item()
     assert x < 1.0
     assert pl.select(dist.sf(x)).item() == pytest.approx(q, rel=rel, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_beta_tails_answer_at_a_shape_near_the_float_ceiling(regime: Regime) -> None:
+    """`Beta(1e10, 9.1e307)` has its mean at `1.1e-298`; `Beta(2, b)` there is `Gamma(2)` in `b x`, bulk included."""
+    dist = _spelled(Beta, regime, 1e10, 9.1e307)
+    _assert_answers(dist, "cdf", 1e-300, 0.0)
+    _assert_answers(dist, "sf", 1e-300, 1.0)
+    _assert_answers(_spelled(Beta, regime, 2.0, 1.7e308), "cdf", 1e-308, 0.5067544850576163)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -1006,6 +1025,148 @@ def test_cauchy_inverses_keep_a_negative_zero_quantile_on_the_negative_side(regi
     assert got["isf"].to_list() == [math.inf, math.inf]
 
 
+# Two scales below `loc`, where `value - loc = -2e308` overflows. `mpmath` at 60 digits.
+_CAUCHY_OVERFLOWING_DISTANCE: list[tuple[Method, float]] = [
+    ("cdf", 0.14758361765043327),
+    ("sf", 0.85241638234956673),
+    ("log_cdf", -1.9133603645040103),
+    ("log_sf", -0.15968015985558459),
+    ("pdf", 6.3661977236758134e-310),
+    ("log_pdf", -711.95037644044957),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("method", "expected"), _CAUCHY_OVERFLOWING_DISTANCE)
+def test_cauchy_answers_where_the_distance_from_loc_overflows(regime: Regime, method: Method, expected: float) -> None:
+    """`Cauchy(1e308, 1e308)` at `-1e308`, and its mirror image."""
+    _assert_answers(_spelled(Cauchy, regime, 1e308, 1e308), method, -1e308, expected)
+    mirrored: dict[Method, Method] = {"cdf": "sf", "sf": "cdf", "log_cdf": "log_sf", "log_sf": "log_cdf"}
+    _assert_answers(_spelled(Cauchy, regime, -1e308, 1e308), mirrored.get(method, method), 1e308, expected)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_cauchy_logs_keep_the_smallest_scale_where_the_distance_overflows(regime: Regime) -> None:
+    """Half of `scale = 5e-324` is `0`, so the logs read the undivided `scale`."""
+    dist = _spelled(Cauchy, regime, 1.5e308, 5e-324)
+    _assert_answers(dist, "log_cdf", -1.5e308, -1455.8796227380648)
+    _assert_answers(dist, "log_pdf", -1.5e308, -2166.174443668899)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_cauchy_quantile_survives_an_offset_that_loc_brings_back(regime: Regime) -> None:
+    """`scale * z` is `3.2e308` in magnitude, the quantile itself is representable."""
+    _assert_answers(_spelled(Cauchy, regime, -1.5e308, 5e307), "ppf", 0.95, 1.6568757573375187e308)
+    _assert_answers(_spelled(Cauchy, regime, 1.5e308, 5e307), "isf", 0.95, -1.6568757573375187e308)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("q", "expected"), [(1e-310, 3183098861.8379165), (5e-324, 6.4426638213592816e22)])
+def test_cauchy_quantile_survives_an_overflowing_standard_quantile(regime: Regime, q: float, expected: float) -> None:
+    """`1 / (pi q)` overflows below `q ~ 1.8e-309`, where `scale = 1e-300` brings it back. `mpmath` at 60 digits."""
+    for dist in (_spelled(Cauchy, regime, 0.0, 1e-300), _spelled(StudentsT, regime, 1.0, 0.0, 1e-300)):
+        _assert_answers(dist, "ppf", q, -expected)
+        _assert_answers(dist, "isf", q, expected)
+        _assert_answers(dist, "ppf", 0.0, -math.inf)
+        _assert_answers(dist, "ppf", 1.0, math.inf)
+
+
+@pytest.mark.parametrize("cls", [Cauchy, Normal], ids=["cauchy", "normal"])
+@pytest.mark.parametrize("params", [(1e308, 0.1), (0.0, 1.5e308), (-1e308, 1e308)], ids=str)
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_an_infinite_point_is_the_support_end_at_an_extreme_parameter(
+    regime: Regime, params: tuple[float, float], cls: type[Cauchy | Normal]
+) -> None:
+    """The limits, never `NaN`: an infinite distance is no overflow to split or halve."""
+    dist = _spelled(cls, regime, *params)
+    got = pl.DataFrame({"x": [-math.inf, math.inf]}).select(
+        cdf=dist.cdf("x"), sf=dist.sf("x"), pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x")
+    )
+    assert got["cdf"].to_list() == [0.0, 1.0]
+    assert got["sf"].to_list() == [1.0, 0.0]
+    assert got["pdf"].to_list() == [0.0, 0.0]
+    assert got["log_pdf"].to_list() == [-math.inf, -math.inf]
+
+
+# --------------------------------------------------------------------------------------------------
+# Normal and LogNormal: a parameter or a density factor outside `float64` beside an answer inside it.
+# `mpmath` at 60 digits.
+# --------------------------------------------------------------------------------------------------
+
+
+def _rel_tolerance(method: Method) -> float:
+    """The tails hold `statrs`' `erfc`, `1e-10` relative at any `sigma`; the other methods do not read it."""
+    return 2e-10 if method in {"cdf", "sf", "log_cdf", "log_sf"} else 1e-12
+
+
+class _ExtremeCase(NamedTuple):
+    mu: float
+    sigma: float
+    method: Method
+    point: float
+    expected: float
+
+
+_NORMAL_EXTREME = [
+    # `sigma * sqrt(2)` overflows.
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.5, 0.0),
+    _ExtremeCase(0.0, 1.5e308, "isf", 0.5, 0.0),
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
+    _ExtremeCase(0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
+    _ExtremeCase(0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
+    _ExtremeCase(0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
+    _ExtremeCase(0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
+    # `sigma * z` overflows, and `mu` brings it back.
+    _ExtremeCase(-1.5e308, 5e307, "ppf", 0.9999999, 1.0996687911453306e308),
+    _ExtremeCase(1.5e308, 5e307, "isf", 0.9999999, -1.0996687911453306e308),
+    # `sigma * sqrt(2)` is subnormal.
+    _ExtremeCase(0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
+    _ExtremeCase(0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
+    # `x - mu` overflows.
+    _ExtremeCase(1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
+    _ExtremeCase(1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
+    _ExtremeCase(1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
+    _ExtremeCase(1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
+    # `exp(-z^2 / 2)` underflows.
+    _ExtremeCase(0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize("case", _NORMAL_EXTREME, ids=str)
+def test_normal_answers_where_an_intermediate_leaves_float64(regime: Regime, case: _ExtremeCase) -> None:
+    """The answer is representable in every row; only the quantity its comment names is not."""
+    dist = _spelled(Normal, regime, case.mu, case.sigma)
+    _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
+
+
+_LOGNORMAL_EXTREME = [
+    _ExtremeCase(0.0, 1.5e308, "ppf", 0.5, 1.0),
+    _ExtremeCase(0.0, 1.5e308, "isf", 0.5, 1.0),
+    _ExtremeCase(-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
+    _ExtremeCase(-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
+    _ExtremeCase(-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
+    _ExtremeCase(-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
+    _ExtremeCase(0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
+    # `x * sigma` underflows, then overflows.
+    _ExtremeCase(0.0, 1e-300, "pdf", 1e-300, 0.0),
+    _ExtremeCase(0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
+    _ExtremeCase(0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
+    # `exp(-z^2 / 2)` underflows.
+    _ExtremeCase(0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
+    # `x * sqrt(2 pi)` is subnormal beside a normal `x * sqrt(2 pi) * sigma`.
+    _ExtremeCase(0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize("case", _LOGNORMAL_EXTREME, ids=str)
+def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, case: _ExtremeCase) -> None:
+    """`0` and `-inf` only where the answer itself leaves `float64`."""
+    dist = _spelled(LogNormal, regime, case.mu, case.sigma)
+    _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
+
+
 # --------------------------------------------------------------------------------------------------
 # Laplace: a point and a location of opposite signs near `f64::MAX`, whose distance overflows while the
 # number of scales between them is ordinary.
@@ -1470,7 +1631,7 @@ def test_weibull_density_survives_a_subnormal_power(regime: Regime) -> None:
 
     With the power's log folded into the exponent the subnormal `t` only enters as `exp(-t) = 1`;
     formed as `shape t exp(-t) / x` it would carry the subnormal's missing digits into an ordinary
-    answer. The exponent route costs `|(shape - 1) ln(x / scale)| * 1.1e-16` relative, `4e-14` here.
+    case. The exponent route costs `|(shape - 1) ln(x / scale)| * 1.1e-16` relative, `4e-14` here.
     """
     dist = _spelled(Weibull, regime, 2.0, 1.0)
     got = pl.DataFrame({"x": [1e-160] * 4}).select(pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x"))
@@ -2114,6 +2275,85 @@ def test_students_t_quantile_next_to_the_median_keeps_its_relative_precision(dof
     for q, t, mass in zip(qs, ts, masses, strict=True):
         assert math.copysign(1.0, t) == math.copysign(1.0, q - 0.5), f"q={q}: {t}"
         assert mass == pytest.approx(abs(2 * q - 1), rel=2e-14, abs=0.0), f"q={q}: t={t}"
+
+
+class _LargeDof(NamedTuple):
+    dof: float
+    cdf_at_minus_8: float
+    cdf_at_minus_5: float
+    log_cdf_at_minus_40: float
+    ppf_at_1e_10: float
+
+
+# `mpmath` quadrature of the density at 40 digits.
+_STUDENTS_T_LARGE_DOF = [
+    _LargeDof(1e17, 6.2209605742718498e-16, 2.8665157187919439e-7, -804.60844201375, -6.3613409024040569),
+    _LargeDof(1e18, 6.2209605742717907e-16, 2.8665157187919396e-7, -804.60844201375, -6.3613409024040563),
+    _LargeDof(1e20, 6.2209605742717842e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    _LargeDof(1e30, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    _LargeDof(1.7e308, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize("expected", _STUDENTS_T_LARGE_DOF, ids=lambda row: f"dof={row.dof:g}")
+def test_students_t_reaches_the_normal_at_a_large_dof(regime: Regime, expected: _LargeDof) -> None:
+    """`x = dof / (dof + t^2)` rounds to `1` from `dof ~ 1e17`, so the side of the mean is read off `y = 1 - x`."""
+    dist = _spelled(StudentsT, regime, expected.dof, 0.0, 1.0)
+    _assert_answers(dist, "cdf", -8.0, expected.cdf_at_minus_8)
+    _assert_answers(dist, "sf", 8.0, expected.cdf_at_minus_8)
+    _assert_answers(dist, "cdf", -5.0, expected.cdf_at_minus_5)
+    _assert_answers(dist, "log_cdf", -40.0, expected.log_cdf_at_minus_40)
+    _assert_answers(dist, "ppf", 1e-10, expected.ppf_at_1e_10)
+    _assert_answers(dist, "isf", 1e-10, -expected.ppf_at_1e_10)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize("dof", [0.99e270, 1e270, 1e300, 1.7e308])
+def test_students_t_quantile_next_to_the_median_is_the_normal_one_at_a_huge_dof(regime: Regime, dof: float) -> None:
+    """`t^2 / dof` is subnormal there, down to `0`. `mpmath` at 60 digits."""
+    dist = _spelled(StudentsT, regime, dof, 0.0, 1.0)
+    _assert_answers(dist, "ppf", 0.5 - 2.0**-54, -1.3914582123358835e-16)
+    _assert_answers(dist, "isf", 0.4999999, 2.5066282747031065e-07)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_students_t_quantile_survives_an_offset_that_loc_brings_back(regime: Regime) -> None:
+    """`scale * |t|` overflows, with `|t|` representable and, at a small `dof`, only its logarithm so."""
+    _assert_answers(_spelled(StudentsT, regime, 3.0, -1e308, 1e308), "ppf", 0.95, 1.3533634348018229e308)
+    _assert_answers(_spelled(StudentsT, regime, 3.0, 1e308, 1e308), "isf", 0.95, -1.3533634348018229e308)
+    _assert_answers(_spelled(StudentsT, regime, 0.01, 1.5e308, 0.9), "ppf", 4e-4, -7.1812915324984975e307)
+
+
+# `StudentsT(3)` two scales below `loc`, where `value - loc = -2e308` overflows. `mpmath` at 60 digits.
+_STUDENTS_T_OVERFLOWING_DISTANCE: list[tuple[Method, float]] = [
+    ("cdf", 0.069662984279421588),
+    ("sf", 0.93033701572057841),
+    ("log_cdf", -2.6640861743156115),
+    ("log_sf", -0.072208375984267748),
+    ("pdf", 6.7509660663892903e-310),
+    ("log_pdf", -711.89169321256399),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("method", "expected"), _STUDENTS_T_OVERFLOWING_DISTANCE)
+def test_students_t_answers_where_the_distance_from_loc_overflows(
+    regime: Regime, method: Method, expected: float
+) -> None:
+    """`StudentsT(3, 1e308, 1e308)` at `-1e308`; the density keeps the log of the undivided `scale`."""
+    _assert_answers(_spelled(StudentsT, regime, 3.0, 1e308, 1e308), method, -1e308, expected)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_students_t_keeps_the_smallest_scale_and_an_infinite_point_where_the_distance_overflows(regime: Regime) -> None:
+    """Half of `scale = 5e-324` is `0`, so the far tail reads the log of the undivided `scale`; an infinite point is
+    the support end."""
+    dist = _spelled(StudentsT, regime, 3.0, 1.5e308, 5e-324)
+    _assert_answers(dist, "log_cdf", -1.5e308, -4364.1069551176017)
+    _assert_answers(dist, "cdf", -math.inf, 0.0)
+    _assert_answers(dist, "cdf", math.inf, 1.0)
+    _assert_answers(dist, "pdf", math.inf, 0.0)
 
 
 # --------------------------------------------------------------------------------------------------

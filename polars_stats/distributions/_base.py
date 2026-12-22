@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, overload
@@ -253,28 +252,6 @@ def register_plugin(
         kwargs=None if kwargs is None else dict(kwargs),
         is_elementwise=True,
     )
-
-
-def expm1(t: pl.Expr) -> pl.Expr:
-    """`exp(t) - 1` as `2 exp(t / 2) sinh(t / 2)`, which has no cancelling subtraction.
-
-    Polars exposes no `expm1`, and the literal form cancels to `0` below `|t| ~ 1.1e-16`. `sinh(t / 2)`
-    overflows above `|t| ~ 1420`; for `t > 0` the true answer overflows first, for `t < 0` callers that
-    reach the far tail pick their own crossover.
-    """
-    half = t / 2
-    return 2 * half.exp() * half.sinh()
-
-
-def log_abs_expm1(t: pl.Expr) -> pl.Expr:
-    """`log|exp(t) - 1|` as `log(2) + t / 2 + log|sinh(t / 2)|`, `expm1`'s identity read on the log scale.
-
-    Each term is large exactly where the answer is large, so rounding stays relative where
-    `expm1(t).log()` would round the answer's own magnitude away. For `t < 0` this is the log of the
-    complement `1 - exp(t)`.
-    """
-    half = t / 2
-    return math.log(2.0) + half + half.sinh().abs().log()
 
 
 def _pair_or_struct(

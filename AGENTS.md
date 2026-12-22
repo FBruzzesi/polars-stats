@@ -18,7 +18,7 @@ wrong that reading the code does not prevent.
 | to touch any `log_*`, `ppf` or `isf` hook | [Contributing > Numerical stability](./docs/contributing.md#numerical-stability) |
 | how the system is wired | [Architecture](./docs/explanation/architecture.md) |
 | the public surface and the base-class defaults | [polars_stats/distributions/_base.py](polars_stats/distributions/_base.py) |
-| a pattern to copy | [_uniform.py](polars_stats/distributions/_uniform.py) (closed form), [_normal.py](polars_stats/distributions/_normal.py) (statrs-backed), [_bernoulli.py](polars_stats/distributions/_bernoulli.py) (discrete), and their `.rs` twins |
+| a pattern to copy | [_uniform.py](polars_stats/distributions/_uniform.py) (closed form), [_normal.py](polars_stats/distributions/_normal.py) (special functions), [_bernoulli.py](polars_stats/distributions/_bernoulli.py) (discrete), and their `.rs` twins |
 
 **Work from those, not from the tree**: this repository is invariant-dense: understanding the fast-path, null and
 parity contracts before you start beats debugging the property suite that encodes them.

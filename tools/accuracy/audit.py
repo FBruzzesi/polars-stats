@@ -3266,7 +3266,7 @@ def build_registry() -> tuple[DistributionSpec, ...]:
             name="StudentsT",
             build=lambda p: StudentsT(dof=p[0], loc=p[1], scale=p[2]),
             param_names=("dof", "loc", "scale"),
-            # Eleven decades of `dof`, the moment regimes at `1` and `2`, the closed-form quantiles at `1`, `2` and `4`,
+            # 21 decades of `dof`, the moment regimes at `1` and `2`, the closed-form quantiles at `1`, `2` and `4`,
             # the solver at `3`, and the entropy's switch to its series at `20`; `loc` and `scale` far from `(0, 1)`
             # on each side of the bulk.
             params=(
@@ -3285,6 +3285,7 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                 (1e3, 0.0, 1.0),
                 (1e6, -3.5, 1e8),
                 (1e8, 0.0, 1.0),
+                (1e18, 0.0, 1.0),
             ),
             methods=(
                 AuditedMethod("pdf", students_t_pdf, SPECIAL_RTOL, students_t_points),
