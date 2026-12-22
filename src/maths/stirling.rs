@@ -2,7 +2,7 @@
 
 use crate::maths::elementary::polynomial;
 
-pub(crate) const LN_2PI: f64 = 1.8378770664093453;
+pub(crate) const LN_2PI: f64 = 1.8378770664093456;
 
 pub(crate) const LN_2PI_E: f64 = 2.8378770664093453;
 
