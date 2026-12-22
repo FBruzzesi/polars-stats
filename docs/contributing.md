@@ -153,18 +153,17 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       returns, so no call site names a polars type. Give the distribution one named `fn draw` and call it from all
       four shells; that shared call, not a test, is what keeps them byte-identical.
     * When a method needs a **special function** (`erf`, log-gamma, regularized incomplete beta/gamma, ...) or has
-      no elementary closed form: bind it in `statrs` (`pdf` / `pmf`, `cdf`, `ppf`, `ln_pdf` / `ln_pmf`, native `sf`,
-      native `median`). Write one named `*_value` body per method, `fn cdf_value(dist: &Dist, v: f64) -> Option<f64>`,
-      and call it from two one-line shells: the per-row `<name>_<method>` over the distribution's own `value_keyed`
-      helper (itself one line over `value_keyed_ternary` in `src/distributions/mod.rs`, or `value_keyed_binary` for
-      one parameter, passing the coercers, `check_params` and `build_dist`), and the constant-parameter
-      `<name>_<method>_scalar` over `kwargs.try_value_keyed(&inputs[0], build_dist, <method>_value)`, which checks
-      the constant, builds once and maps the body through `value_keyed_scalar` (a state built in this repository,
-      whose constructor cannot fail, goes through `kwargs.value_keyed(&inputs[0], ScaledGamma::new, <method>_value)`
-      instead). The driver's constant branch (every parameter length 1) calls the same `value_keyed_scalar`
-      with the same body, so a Python scalar and a length-1 literal or aggregate run one instantiation and agree bit
-      for bit. The hoist is structural: the shell passes `build_dist` without calling it, and the trait method calls
-      it once, so no shell can rebuild per row.
+      no elementary closed form: take the special function from `statrs` where it holds its digits, and hoist every
+      parameter-only term. Either write one `derive_<method>` closure per method (`normal.rs`, over `erfc`), or one
+      named `*_value` body per method over a state struct, `fn cdf_value(dist: &ScaledGamma, v: f64) -> Option<f64>`,
+      where the methods share expensive terms (`gamma.rs`). Call it from two one-line shells: the per-row
+      `<name>_<method>` over `value_keyed_ternary` in `src/distributions/mod.rs` or one of its siblings, and the
+      constant-parameter `<name>_<method>_scalar` over `kwargs.value_keyed(&inputs[0], ScaledGamma::new, cdf_value)`,
+      which checks the constant, builds once and maps the body through `value_keyed_scalar`. The driver's constant
+      branch (every parameter length 1) calls the same `value_keyed_scalar` with the same body, so a Python scalar
+      and a length-1 literal or aggregate run one instantiation and agree bit for bit. The hoist is structural: the
+      shell passes the constructor without calling it, and the trait method calls it once, so no shell can rebuild
+      per row.
     * When a method is an **elementary** closed form (no special function: a Normal's
       `0.5*log(2*pi*e*sigma^2)`, a Bernoulli's `1 - p` at 0, `mean = n*p`, ...), the test is **whether every row
       reaches the validator**, not whether Polars can express the arithmetic:
@@ -212,8 +211,8 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       `ComputeError` in both regimes whatever else its row holds. In the distribution's file, `<Name>Params`
       implements `ScalarParams<N>` (defined in `mod.rs`): `DOMAINS` lists the constants in `args()` order, and a
       joint rule goes in `check_joint`, which `check` runs after the domains (`uniform.rs`, `triangular.rs`). The
-      blanket `SingleParam` / `ParamPair` / `ParamTriple` traits then supply `build`, `value_keyed` and, for two
-      parameters, `try_value_keyed`; import the one matching the arity. A parameter that is not an `f64`
+      blanket `SingleParam` / `ParamPair` / `ParamTriple` traits then supply `build` and `value_keyed`; import the one
+      matching the arity. A parameter that is not an `f64`
       (`Binomial`'s `n`, `DiscreteUniform`'s bounds) cannot ride `args()`, so those two keep inherent methods on
       their `<Name>Params`. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs` constructor for the
       row loops; behind the pass it cannot fail.

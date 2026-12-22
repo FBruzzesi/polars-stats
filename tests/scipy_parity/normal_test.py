@@ -13,9 +13,8 @@ from tests.scipy_parity._harness import DEFAULT_TOL, SUPPORT_CASES, Case, assert
 _PARAMS = [(0.0, 1.0), (1.0, 2.0), (-3.0, 0.5), (10.0, 5.0), (0.0, 1e-3)]
 _QUANTILES = [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99]
 
-# Tolerance split, by upstream implementation rather than by aspiration:
-#   * `statrs` evaluates pdf / ln_pdf / inverse_cdf and the moments to ~1e-13 against scipy,
-#     so they hold the default 1e-12 target;
+# Tolerance split, by implementation rather than by aspiration:
+#   * pdf / log_pdf / ppf / isf and the moments hold ~1e-13 against scipy, so they take the default 1e-12 target;
 #   * cdf / sf (and their logs) go through `erfc`, while scipy uses the Cephes `ndtr`; the two
 #     agree only to ~1e-10. 1e-9 is the honest, comfortably-padded bound for that family.
 _TOL_ERF = 1e-9
