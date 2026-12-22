@@ -16,7 +16,7 @@ import math
 import subprocess
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeVar
 
 import polars as pl
 import pytest
@@ -66,8 +66,7 @@ def _spelled(cls: type[DistT], regime: Regime, *params: float) -> DistT:
 def _assert_answers(
     dist: _UnivariateDistribution, method: Method, point: float, expected: float, *, rel: float = 1e-12
 ) -> None:
-    """`dist.<method>(point)` is `expected` to `rel`, on every row of a frame long enough for the column
-    drivers."""
+    """`dist.<method>(point)` is `expected` to `rel` on every row, the frame long enough for the column drivers."""
     got = pl.DataFrame({"x": [point] * 4}).select(r=getattr(dist, method)("x"))["r"].to_list()
     assert got == pytest.approx([expected] * 4, rel=rel, abs=0.0)
 
@@ -1089,65 +1088,69 @@ def _erfc_rel(method: Method) -> float:
     return 2e-10 if method in {"cdf", "sf", "log_cdf", "log_sf"} else 1e-12
 
 
-# `(mu, sigma, method, point, expected)`.
-_NORMAL_EXTREME: list[tuple[float, float, Method, float, float]] = [
+class _Answer(NamedTuple):
+    mu: float
+    sigma: float
+    method: Method
+    point: float
+    expected: float
+
+
+_NORMAL_EXTREME = [
     # `sigma * sqrt(2)` overflows.
-    (0.0, 1.5e308, "ppf", 0.5, 0.0),
-    (0.0, 1.5e308, "isf", 0.5, 0.0),
-    (0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
-    (0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
-    (0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
-    (0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
-    (0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
+    _Answer(0.0, 1.5e308, "ppf", 0.5, 0.0),
+    _Answer(0.0, 1.5e308, "isf", 0.5, 0.0),
+    _Answer(0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
+    _Answer(0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
+    _Answer(0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
+    _Answer(0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
+    _Answer(0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
     # `sigma * sqrt(2)` is subnormal.
-    (0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
-    (0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
+    _Answer(0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
+    _Answer(0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
     # `x - mu` overflows.
-    (1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
-    (1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
-    (1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
-    (1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
+    _Answer(1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
+    _Answer(1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
+    _Answer(1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
+    _Answer(1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
     # `exp(-z^2 / 2)` underflows.
-    (0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
+    _Answer(0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize(("mu", "sigma", "method", "point", "expected"), _NORMAL_EXTREME)
-def test_normal_answers_where_an_intermediate_leaves_float64(
-    regime: Regime, mu: float, sigma: float, method: Method, point: float, expected: float
-) -> None:
+@pytest.mark.parametrize("answer", _NORMAL_EXTREME, ids=str)
+def test_normal_answers_where_an_intermediate_leaves_float64(regime: Regime, answer: _Answer) -> None:
     """The answer is representable in every row; only the quantity its comment names is not."""
-    _assert_answers(_spelled(Normal, regime, mu, sigma), method, point, expected, rel=_erfc_rel(method))
+    dist = _spelled(Normal, regime, answer.mu, answer.sigma)
+    _assert_answers(dist, answer.method, answer.point, answer.expected, rel=_erfc_rel(answer.method))
 
 
-# `(mu, sigma, method, point, expected)`.
-_LOGNORMAL_EXTREME: list[tuple[float, float, Method, float, float]] = [
-    (0.0, 1.5e308, "ppf", 0.5, 1.0),
-    (0.0, 1.5e308, "isf", 0.5, 1.0),
-    (-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
-    (-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
-    (-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
-    (-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
-    (0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
+_LOGNORMAL_EXTREME = [
+    _Answer(0.0, 1.5e308, "ppf", 0.5, 1.0),
+    _Answer(0.0, 1.5e308, "isf", 0.5, 1.0),
+    _Answer(-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
+    _Answer(-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
+    _Answer(-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
+    _Answer(-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
+    _Answer(0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
     # `x * sigma` underflows, then overflows.
-    (0.0, 1e-300, "pdf", 1e-300, 0.0),
-    (0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
-    (0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
+    _Answer(0.0, 1e-300, "pdf", 1e-300, 0.0),
+    _Answer(0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
+    _Answer(0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
     # `exp(-z^2 / 2)` underflows.
-    (0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
+    _Answer(0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
     # `x * sqrt(2 pi)` is subnormal beside a normal `x * sqrt(2 pi) * sigma`.
-    (0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
+    _Answer(0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize(("mu", "sigma", "method", "point", "expected"), _LOGNORMAL_EXTREME)
-def test_lognormal_answers_where_an_intermediate_leaves_float64(
-    regime: Regime, mu: float, sigma: float, method: Method, point: float, expected: float
-) -> None:
-    """The answer is the density, probability or quantile itself, `0` and `-inf` only where it leaves `float64`."""
-    _assert_answers(_spelled(LogNormal, regime, mu, sigma), method, point, expected, rel=_erfc_rel(method))
+@pytest.mark.parametrize("answer", _LOGNORMAL_EXTREME, ids=str)
+def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, answer: _Answer) -> None:
+    """`0` and `-inf` only where the answer itself leaves `float64`."""
+    dist = _spelled(LogNormal, regime, answer.mu, answer.sigma)
+    _assert_answers(dist, answer.method, answer.point, answer.expected, rel=_erfc_rel(answer.method))
 
 
 # --------------------------------------------------------------------------------------------------
@@ -2260,29 +2263,35 @@ def test_students_t_quantile_next_to_the_median_keeps_its_relative_precision(dof
         assert mass == pytest.approx(abs(2 * q - 1), rel=2e-14, abs=0.0), f"q={q}: t={t}"
 
 
-# `(dof, cdf(-8), cdf(-5), log_cdf(-40), ppf(1e-10))`, `mpmath` quadrature of the density at 40 digits.
+class _LargeDof(NamedTuple):
+    dof: float
+    cdf_at_minus_8: float
+    cdf_at_minus_5: float
+    log_cdf_at_minus_40: float
+    ppf_at_1e_10: float
+
+
+# `mpmath` quadrature of the density at 40 digits.
 _STUDENTS_T_LARGE_DOF = [
-    (1e17, 6.2209605742718498e-16, 2.8665157187919439e-7, -804.60844201375, -6.3613409024040569),
-    (1e18, 6.2209605742717907e-16, 2.8665157187919396e-7, -804.60844201375, -6.3613409024040563),
-    (1e20, 6.2209605742717842e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
-    (1e30, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
-    (1.7e308, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    _LargeDof(1e17, 6.2209605742718498e-16, 2.8665157187919439e-7, -804.60844201375, -6.3613409024040569),
+    _LargeDof(1e18, 6.2209605742717907e-16, 2.8665157187919396e-7, -804.60844201375, -6.3613409024040563),
+    _LargeDof(1e20, 6.2209605742717842e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    _LargeDof(1e30, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    _LargeDof(1.7e308, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize(("dof", "cdf_8", "cdf_5", "log_cdf_40", "ppf"), _STUDENTS_T_LARGE_DOF)
-def test_students_t_reaches_the_normal_at_a_large_dof(
-    regime: Regime, dof: float, cdf_8: float, cdf_5: float, log_cdf_40: float, ppf: float
-) -> None:
+@pytest.mark.parametrize("expected", _STUDENTS_T_LARGE_DOF, ids=lambda row: f"dof={row.dof:g}")
+def test_students_t_reaches_the_normal_at_a_large_dof(regime: Regime, expected: _LargeDof) -> None:
     """`x = dof / (dof + t^2)` rounds to `1` from `dof ~ 1e17`, so the side of the mean is read off `y = 1 - x`."""
-    dist = _spelled(StudentsT, regime, dof, 0.0, 1.0)
-    _assert_answers(dist, "cdf", -8.0, cdf_8)
-    _assert_answers(dist, "sf", 8.0, cdf_8)
-    _assert_answers(dist, "cdf", -5.0, cdf_5)
-    _assert_answers(dist, "log_cdf", -40.0, log_cdf_40)
-    _assert_answers(dist, "ppf", 1e-10, ppf)
-    _assert_answers(dist, "isf", 1e-10, -ppf)
+    dist = _spelled(StudentsT, regime, expected.dof, 0.0, 1.0)
+    _assert_answers(dist, "cdf", -8.0, expected.cdf_at_minus_8)
+    _assert_answers(dist, "sf", 8.0, expected.cdf_at_minus_8)
+    _assert_answers(dist, "cdf", -5.0, expected.cdf_at_minus_5)
+    _assert_answers(dist, "log_cdf", -40.0, expected.log_cdf_at_minus_40)
+    _assert_answers(dist, "ppf", 1e-10, expected.ppf_at_1e_10)
+    _assert_answers(dist, "isf", 1e-10, -expected.ppf_at_1e_10)
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)

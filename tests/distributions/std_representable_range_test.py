@@ -10,7 +10,7 @@ overrides it. Oracled by closed forms: `scipy.stats` composes the same way and r
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import polars as pl
 import pytest
@@ -182,56 +182,58 @@ def test_lognormal_std_outlives_its_variance(sigma: float) -> None:
     assert got == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
-# `(a, b, variance, std)`, `mpmath` at 60 digits. A `0.0` variance is one that underflows.
+class _Spread(NamedTuple):
+    params: tuple[float, float]
+    variance: float
+    std: float
+
+
+# `mpmath` at 60 digits. A `0.0` variance is one that underflows.
 _BETA_EXTREME_SHAPES = [
-    (1e-300, 1e-300, 0.25, 0.5),
-    (1e-160, 1e-165, 9.9998000029999602e-6, 0.0031622460377080023),
-    (1e103, 1e103, 1.25e-104, 1.1180339887498948e-52),
-    (1e200, 1e200, 1.25e-201, 3.5355339059327377e-101),
-    (1e150, 2.0, 2e-300, 1.4142135623730951e-150),
-    (1e200, 2.0, 0.0, 1.4142135623730951e-200),
-    (1e-300, 1e100, 0.0, 1e-250),
-    (1e100, 1e-300, 0.0, 1e-250),
+    _Spread((1e-300, 1e-300), 0.25, 0.5),
+    _Spread((1e-160, 1e-165), 9.9998000029999602e-6, 0.0031622460377080023),
+    _Spread((1e103, 1e103), 1.25e-104, 1.1180339887498948e-52),
+    _Spread((1e200, 1e200), 1.25e-201, 3.5355339059327377e-101),
+    _Spread((1e150, 2.0), 2e-300, 1.4142135623730951e-150),
+    _Spread((1e200, 2.0), 0.0, 1.4142135623730951e-200),
+    _Spread((1e-300, 1e100), 0.0, 1e-250),
+    _Spread((1e100, 1e-300), 0.0, 1e-250),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize(("a", "b", "variance", "std"), _BETA_EXTREME_SHAPES)
-def test_beta_spread_survives_a_product_or_square_of_shapes_leaving_float64(
-    regime: Regime, a: float, b: float, variance: float, std: float
-) -> None:
+@pytest.mark.parametrize("expected", _BETA_EXTREME_SHAPES, ids=str)
+def test_beta_spread_survives_a_product_or_square_of_shapes_leaving_float64(regime: Regime, expected: _Spread) -> None:
     """Neither `a * b` nor `(a + b) ** 2` is formed, and `std` outlives a variance below `float64`."""
-    dist = SPECS_BY_NAME["beta"].build(regime, params=(a, b))
+    dist = SPECS_BY_NAME["beta"].build(regime, params=expected.params)
     got = pl.DataFrame({"z": [0.0] * 4}).select(variance=dist.variance(), std=dist.std())
-    assert got["variance"][0] == pytest.approx(variance, rel=1e-14, abs=0.0)
-    assert got["std"][0] == pytest.approx(std, rel=1e-14, abs=0.0)
+    assert got["variance"][0] == pytest.approx(expected.variance, rel=1e-14, abs=0.0)
+    assert got["std"][0] == pytest.approx(expected.std, rel=1e-14, abs=0.0)
 
 
-# `(mu, sigma, variance, std)`, `mpmath` at 700 digits.
+# `mpmath` at 700 digits.
 _LOGNORMAL_EXTREME_PARAMS = [
-    (-800.0, 27.0, 2.1388659648995391e-62, 1.4624862272512309e-31),
-    (700.0, 1e-200, 1.0286666608519891e208, 1.0142320547350045e104),
-    (0.0, 1e-200, 0.0, 1e-200),
-    (-360.0, 27.0, math.inf, 1.7974789879582895e160),
-    (-1700.0, 40.0, 1.3838965267367375e-87, 3.720075976020836e-44),
-    (0.0, 0.99e-8, 9.801e-17, 9.9e-9),
-    (0.0, 1.01e-8, 1.0201e-16, 1.01e-8),
+    _Spread((-800.0, 27.0), 2.1388659648995391e-62, 1.4624862272512309e-31),
+    _Spread((700.0, 1e-200), 1.0286666608519891e208, 1.0142320547350045e104),
+    _Spread((0.0, 1e-200), 0.0, 1e-200),
+    _Spread((-360.0, 27.0), math.inf, 1.7974789879582895e160),
+    _Spread((-1700.0, 40.0), 1.3838965267367375e-87, 3.720075976020836e-44),
+    _Spread((0.0, 0.99e-8), 9.801e-17, 9.9e-9),
+    _Spread((0.0, 1.01e-8), 1.0201e-16, 1.01e-8),
 ]
 
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
-@pytest.mark.parametrize(("mu", "sigma", "variance", "std"), _LOGNORMAL_EXTREME_PARAMS)
-def test_lognormal_spread_survives_a_factor_leaving_float64(
-    regime: Regime, mu: float, sigma: float, variance: float, std: float
-) -> None:
-    """`exp(sigma ** 2) - 1` and `exp(2 mu + sigma ** 2)` over- and underflow against each other; their log sum does
-    not. `sigma = 40` is past the overflow of `sinh(sigma ** 2 / 2)`, and the last two rows sit either side of the
-    small-`sigma` form. The `1e-12` is the ulps of an exponent near `1700`.
+@pytest.mark.parametrize("expected", _LOGNORMAL_EXTREME_PARAMS, ids=str)
+def test_lognormal_spread_survives_a_factor_leaving_float64(regime: Regime, expected: _Spread) -> None:
+    """`exp(sigma ** 2) - 1` and `exp(2 mu + sigma ** 2)` over- and underflow against each other.
+
+    The last two rows sit either side of the small-`sigma` form. The `1e-12` is the ulps of an exponent near `1700`.
     """
-    dist = SPECS_BY_NAME["lognormal"].build(regime, params=(mu, sigma))
+    dist = SPECS_BY_NAME["lognormal"].build(regime, params=expected.params)
     got = pl.DataFrame({"z": [0.0] * 4}).select(variance=dist.variance(), std=dist.std())
-    assert got["variance"][0] == pytest.approx(variance, rel=1e-12, abs=0.0)
-    assert got["std"][0] == pytest.approx(std, rel=1e-12, abs=0.0)
+    assert got["variance"][0] == pytest.approx(expected.variance, rel=1e-12, abs=0.0)
+    assert got["std"][0] == pytest.approx(expected.std, rel=1e-12, abs=0.0)
 
 
 @pytest.mark.parametrize(
