@@ -1025,6 +1025,51 @@ def test_cauchy_inverses_keep_a_negative_zero_quantile_on_the_negative_side(regi
     assert got["isf"].to_list() == [math.inf, math.inf]
 
 
+# Two scales below `loc`, where `value - loc = -2e308` overflows. `mpmath` at 60 digits.
+_CAUCHY_OVERFLOWING_DISTANCE: list[tuple[Method, float]] = [
+    ("cdf", 0.14758361765043327),
+    ("sf", 0.85241638234956673),
+    ("log_cdf", -1.9133603645040103),
+    ("log_sf", -0.15968015985558459),
+    ("pdf", 6.3661977236758134e-310),
+    ("log_pdf", -711.95037644044957),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("method", "expected"), _CAUCHY_OVERFLOWING_DISTANCE)
+def test_cauchy_answers_where_the_distance_from_loc_overflows(regime: Regime, method: Method, expected: float) -> None:
+    """`Cauchy(1e308, 1e308)` at `-1e308`, and its mirror image."""
+    _assert_answers(_spelled(Cauchy, regime, 1e308, 1e308), method, -1e308, expected)
+    mirrored: dict[Method, Method] = {"cdf": "sf", "sf": "cdf", "log_cdf": "log_sf", "log_sf": "log_cdf"}
+    _assert_answers(_spelled(Cauchy, regime, -1e308, 1e308), mirrored.get(method, method), 1e308, expected)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_cauchy_logs_keep_the_smallest_scale_where_the_distance_overflows(regime: Regime) -> None:
+    """Half of `scale = 5e-324` is `0`, so the logs read the undivided `scale`."""
+    dist = _spelled(Cauchy, regime, 1.5e308, 5e-324)
+    _assert_answers(dist, "log_cdf", -1.5e308, -1455.8796227380648)
+    _assert_answers(dist, "log_pdf", -1.5e308, -2166.174443668899)
+
+
+@pytest.mark.parametrize("cls", [Cauchy, Normal], ids=["cauchy", "normal"])
+@pytest.mark.parametrize("params", [(1e308, 0.1), (0.0, 1.5e308), (-1e308, 1e308)], ids=str)
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_an_infinite_point_is_the_support_end_at_an_extreme_parameter(
+    regime: Regime, params: tuple[float, float], cls: type[Cauchy | Normal]
+) -> None:
+    """The limits, never `NaN`: an infinite distance is no overflow to split or halve."""
+    dist = _spelled(cls, regime, *params)
+    got = pl.DataFrame({"x": [-math.inf, math.inf]}).select(
+        cdf=dist.cdf("x"), sf=dist.sf("x"), pdf=dist.pdf("x"), log_pdf=dist.log_pdf("x")
+    )
+    assert got["cdf"].to_list() == [0.0, 1.0]
+    assert got["sf"].to_list() == [1.0, 0.0]
+    assert got["pdf"].to_list() == [0.0, 0.0]
+    assert got["log_pdf"].to_list() == [-math.inf, -math.inf]
+
+
 # --------------------------------------------------------------------------------------------------
 # Normal and LogNormal: a parameter or a density factor outside `float64` beside an answer inside it.
 # `mpmath` at 60 digits.
@@ -2230,6 +2275,37 @@ def test_students_t_reaches_the_normal_at_a_large_dof(
     _assert_answers(dist, "log_cdf", -40.0, log_cdf_40)
     _assert_answers(dist, "ppf", 1e-10, ppf)
     _assert_answers(dist, "isf", 1e-10, -ppf)
+
+
+# `StudentsT(3)` two scales below `loc`, where `value - loc = -2e308` overflows. `mpmath` at 60 digits.
+_STUDENTS_T_OVERFLOWING_DISTANCE: list[tuple[Method, float]] = [
+    ("cdf", 0.069662984279421588),
+    ("sf", 0.93033701572057841),
+    ("log_cdf", -2.6640861743156115),
+    ("log_sf", -0.072208375984267748),
+    ("pdf", 6.7509660663892903e-310),
+    ("log_pdf", -711.89169321256399),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("method", "expected"), _STUDENTS_T_OVERFLOWING_DISTANCE)
+def test_students_t_answers_where_the_distance_from_loc_overflows(
+    regime: Regime, method: Method, expected: float
+) -> None:
+    """`StudentsT(3, 1e308, 1e308)` at `-1e308`; the density keeps the log of the undivided `scale`."""
+    _assert_answers(_spelled(StudentsT, regime, 3.0, 1e308, 1e308), method, -1e308, expected)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_students_t_keeps_the_smallest_scale_and_an_infinite_point_where_the_distance_overflows(regime: Regime) -> None:
+    """Half of `scale = 5e-324` is `0`, so the far tail reads the log of the undivided `scale`; an infinite point is
+    the support end."""
+    dist = _spelled(StudentsT, regime, 3.0, 1.5e308, 5e-324)
+    _assert_answers(dist, "log_cdf", -1.5e308, -4364.1069551176017)
+    _assert_answers(dist, "cdf", -math.inf, 0.0)
+    _assert_answers(dist, "cdf", math.inf, 1.0)
+    _assert_answers(dist, "pdf", math.inf, 0.0)
 
 
 # --------------------------------------------------------------------------------------------------

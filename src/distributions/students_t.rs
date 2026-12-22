@@ -18,8 +18,8 @@ use crate::distributions::beta::IncompleteBeta;
 use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     bracketed_newton, cauchy, coerce_f64, ln_abs_expm1, on_unit_interval, polynomial, scale_exp,
-    single_param_moment, validated_triple, value_keyed_quaternary, ParamDomain, ParamTriple,
-    ScalarParams, Tail, Tails,
+    single_param_moment, validated_triple, value_keyed_quaternary, Offset, ParamDomain,
+    ParamTriple, ScalarParams, Tail, Tails,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
@@ -125,9 +125,10 @@ impl StandardT {
             .map_or_else(|| self.half_dof.ln() + self.ln_beta, |offset| -offset)
     }
 
-    /// The ratio at `t = distance / scale`, never formed as `t` itself where it over- or underflows.
-    fn ratio_at(&self, distance: f64, scale: f64, ln_scale: f64) -> Ratio {
-        let w = distance / scale / self.sqrt_dof;
+    /// The ratio at `t = distance / scale`, never formed as `t` itself where it over- or underflows. `ln_scale` is the
+    /// log of the scale `offset` was built from.
+    fn ratio_at(&self, offset: Offset, ln_scale: f64) -> Ratio {
+        let w = offset.distance / offset.scale / self.sqrt_dof;
         let r = w * w;
         if r.is_normal() {
             return if r > FAR_FROM_RATIO {
@@ -136,13 +137,13 @@ impl StandardT {
                 Ratio::Near(r)
             };
         }
-        if distance == 0.0 {
+        if offset.distance == 0.0 {
             return Ratio::Near(0.0);
         }
         let ln_r = if w.is_normal() {
             2.0 * w.abs().ln()
         } else {
-            2.0 * (distance.abs().ln() - ln_scale) - self.ln_dof
+            2.0 * (offset.ln_distance() - ln_scale) - self.ln_dof
         };
         Ratio::from_ln(ln_r)
     }
@@ -150,7 +151,7 @@ impl StandardT {
     fn ratio_at_ln_t(&self, ln_t: f64) -> Ratio {
         let t = ln_t.exp();
         if t.is_normal() {
-            self.ratio_at(t, 1.0, 0.0)
+            self.ratio_at(Offset::new(0.0, 1.0, t), 0.0)
         } else {
             Ratio::from_ln(2.0 * ln_t - self.ln_dof)
         }
@@ -232,7 +233,7 @@ impl StandardT {
     /// One Newton step in `t` itself: the solve in `ln t` resolves `t` only to `eps |ln t|` relative. Either incomplete
     /// beta moves at `2 f(t)` in `t`.
     fn refine(&self, t: f64, equation: QuantileEquation) -> f64 {
-        let ratio = self.ratio_at(t, 1.0, 0.0);
+        let ratio = self.ratio_at(Offset::new(0.0, 1.0, t), 0.0);
         let (residual, ln_mass) = self.residual(ratio, equation);
         let refined = t - residual * (ln_mass - LN_2 - self.ln_density(ratio)).exp();
         if refined.is_finite() {
@@ -384,15 +385,25 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    fn tails_at(&self, distance: f64) -> Tails {
-        let ratio = self.standard.ratio_at(distance, self.scale, self.ln_scale);
+    /// `value - loc` for the cdf and the density.
+    fn offset(&self, value: f64) -> Offset {
+        Offset::new(self.loc, self.scale, value)
+    }
+
+    /// `loc - value`, whose cdf is the sf at `value`.
+    fn mirrored_offset(&self, value: f64) -> Offset {
+        Offset::new(-self.loc, self.scale, -value)
+    }
+
+    fn tails_at(&self, offset: Offset) -> Tails {
+        let ratio = self.standard.ratio_at(offset, self.ln_scale);
         self.standard.tails(ratio)
     }
 
-    /// `P(X - loc <= distance)`: `x - loc` gives the cdf at `x`, `loc - x` the sf, by the symmetry.
-    fn lower_tail(&self, distance: f64) -> f64 {
-        let tails = self.tails_at(distance);
-        if distance < 0.0 {
+    /// `P(X - loc <= distance)`: [`Self::offset`] gives the cdf, [`Self::mirrored_offset`] the sf, by the symmetry.
+    fn lower_tail(&self, offset: Offset) -> f64 {
+        let tails = self.tails_at(offset);
+        if offset.distance < 0.0 {
             0.5 * tails.probability(Tail::Lower)
         } else {
             0.5 + 0.5 * tails.probability(Tail::Upper)
@@ -401,9 +412,9 @@ impl<'s> ScaledT<'s> {
 
     /// The log of [`Self::lower_tail`]. On the near side it is `ln(1 - I_x / 2)` or `ln((1 + I_y) / 2)`, whichever
     /// incomplete beta is the smaller, so neither rounds a small answer away.
-    fn ln_lower_tail(&self, distance: f64) -> f64 {
-        let tails = self.tails_at(distance);
-        if distance < 0.0 {
+    fn ln_lower_tail(&self, offset: Offset) -> f64 {
+        let tails = self.tails_at(offset);
+        if offset.distance < 0.0 {
             return tails.ln_probability(Tail::Lower) - LN_2;
         }
         let smaller = tails.ln_smaller.exp();
@@ -422,14 +433,14 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    fn ln_density_at(&self, distance: f64) -> f64 {
-        let ratio = self.standard.ratio_at(distance, self.scale, self.ln_scale);
+    fn ln_density_at(&self, offset: Offset) -> f64 {
+        let ratio = self.standard.ratio_at(offset, self.ln_scale);
         self.standard.ln_density(ratio) - self.ln_scale
     }
 }
 
 fn ln_pdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_density_at(v - dist.loc))
+    Some(dist.ln_density_at(dist.offset(v)))
 }
 
 /// `exp` of the log density, as `Gamma`'s: `(1 + t^2 / dof)^(-(dof + 1) / 2)` over- or underflows on its own where
@@ -439,19 +450,19 @@ fn pdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
 }
 
 fn cdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.lower_tail(v - dist.loc))
+    Some(dist.lower_tail(dist.offset(v)))
 }
 
 fn ln_cdf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_lower_tail(v - dist.loc))
+    Some(dist.ln_lower_tail(dist.offset(v)))
 }
 
 fn sf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.lower_tail(dist.loc - v))
+    Some(dist.lower_tail(dist.mirrored_offset(v)))
 }
 
 fn ln_sf_value(dist: &ScaledT, v: f64) -> Option<f64> {
-    Some(dist.ln_lower_tail(dist.loc - v))
+    Some(dist.ln_lower_tail(dist.mirrored_offset(v)))
 }
 
 fn ppf_value(dist: &ScaledT, q: f64) -> Option<f64> {

@@ -7,8 +7,8 @@ use statrs::consts::LN_PI;
 use statrs::distribution::Cauchy;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, standardise, validated_pair,
+    value_keyed_derived_ternary, Offset, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -57,7 +57,7 @@ fn derive_pdf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
     let peak = 1.0 / PI / scale;
     move |value: f64| {
         let distance = value - loc;
-        let z = distance / scale;
+        let z = standardise(loc, scale, value);
         let z_squared = z * z;
         if !z_squared.is_finite() {
             scale / distance / distance / PI
@@ -76,13 +76,13 @@ fn derive_ln_pdf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
     let ln_scale = scale.ln();
     let ln_peak = LN_PI + ln_scale;
     move |value: f64| {
-        let distance = value - loc;
-        let z = distance / scale;
+        let offset = Offset::new(loc, scale, value);
+        let z = offset.distance / offset.scale;
         let z_squared = z * z;
         if z_squared.is_finite() {
             -(ln_peak + z_squared.ln_1p())
         } else {
-            ln_scale - 2.0 * distance.abs().ln() - LN_PI
+            ln_scale - 2.0 * offset.ln_distance() - LN_PI
         }
     }
 }
@@ -92,43 +92,50 @@ fn derive_ln_pdf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
 /// `|z|`); the two-argument arctangent has no subtraction. It also takes the distance and the scale
 /// unreduced, since `atan2(k y, k x)` is `atan2(y, x)` for any `k > 0` and `scale` is checked
 /// positive: standardising first would lose the whole tail to `inf` once `|d| / scale` overflows,
-/// which needs only `scale = 1e-300` and `|d| > 1.8e8`.
+/// which needs only `scale = 1e-300` and `|d| > 1.8e8`. [`Offset`] is that pair, at `k = 1/2` where `d` overflows.
 fn derive_cdf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |value: f64| scale.atan2(loc - value) / PI
+    move |value: f64| {
+        let offset = Offset::new(-loc, scale, -value);
+        offset.scale.atan2(offset.distance) / PI
+    }
 }
 
 /// The mirror of [`derive_cdf`]: `atan2(scale, value - loc) / pi`, exact in the upper tail.
 fn derive_sf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |value: f64| scale.atan2(value - loc) / PI
+    move |value: f64| {
+        let offset = Offset::new(loc, scale, value);
+        offset.scale.atan2(offset.distance) / PI
+    }
 }
 
-/// `ln(cdf)` at the signed distance `distance = value - loc`. The outer tail
+/// `ln(cdf)` at the signed distance `value - loc` of `offset`. The outer tail
 /// `min(cdf, sf) = atan(scale / |d|) / pi` is read as `ln(tail)` below the median and as
 /// `ln_1p(-tail)` above it, where `ln(cdf)` would round the answer's own magnitude away. `ln_sf` is
-/// the same function at `-distance`, so the two share one body; `distance == 0` and `-0.0` both take
-/// the `ln_1p` arm, which is the `ln(0.5)` the other arm would also give.
+/// the same function at the mirrored offset, so the two share one body; a distance of `0` and `-0.0`
+/// both take the `ln_1p` arm, which is the `ln(0.5)` the other arm would also give.
 ///
 /// The tail mass itself leaves `f64` range once `scale / |d|` does, near `|d| / scale ~ 2e323`, and
 /// its log is still an ordinary number there (`-747` at `scale = 1e-300`, `d = -1e24`). Below the
 /// smallest normal the small-angle limit `atan(t) = t` is exact to far beyond `f64`, so that arm
-/// reads `ln(scale) - ln|d| - ln(pi)` and never logs a rounded-away tail.
-fn ln_lower_tail(scale: f64, distance: f64) -> f64 {
-    let tail = scale.atan2(distance.abs()) / PI;
-    if distance >= 0.0 {
+/// reads `ln(scale) - ln|d| - ln(pi)` and never logs a rounded-away tail. It takes the undivided
+/// `scale`: half of the smallest one is `0`.
+fn ln_lower_tail(scale: f64, offset: Offset) -> f64 {
+    let tail = offset.scale.atan2(offset.distance.abs()) / PI;
+    if offset.distance >= 0.0 {
         (-tail).ln_1p()
     } else if tail >= f64::MIN_POSITIVE {
         tail.ln()
     } else {
-        scale.ln() - distance.abs().ln() - LN_PI
+        scale.ln() - offset.ln_distance() - LN_PI
     }
 }
 
 fn derive_ln_cdf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |value: f64| ln_lower_tail(scale, value - loc)
+    move |value: f64| ln_lower_tail(scale, Offset::new(loc, scale, value))
 }
 
 fn derive_ln_sf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |value: f64| ln_lower_tail(scale, loc - value)
+    move |value: f64| ln_lower_tail(scale, Offset::new(-loc, scale, -value))
 }
 
 /// The standard quantile `tan(pi (q - 1/2))`, spelled per third of the unit interval so every

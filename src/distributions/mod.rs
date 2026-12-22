@@ -42,7 +42,7 @@ pub mod weibull;
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::f64::consts::SQRT_2;
+use std::f64::consts::{LN_2, SQRT_2};
 
 use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
@@ -1258,6 +1258,42 @@ pub(crate) fn standardise(loc: f64, scale: f64, value: f64) -> f64 {
         distance / scale
     } else {
         value / scale - loc / scale
+    }
+}
+
+/// `value - loc` beside `scale`, both in units of `e^ln_unit`, for a form that reads the pair without dividing it. The
+/// unit is `1`, or `2` where the distance overflows as in [`standardise`]: halving always would drop the last bit of a
+/// subnormal `scale`.
+#[derive(Clone, Copy)]
+pub(crate) struct Offset {
+    pub(crate) distance: f64,
+    pub(crate) scale: f64,
+    pub(crate) ln_unit: f64,
+}
+
+impl Offset {
+    #[inline]
+    pub(crate) fn new(loc: f64, scale: f64, value: f64) -> Self {
+        let distance = value - loc;
+        if distance.is_finite() || value.is_infinite() {
+            Self {
+                distance,
+                scale,
+                ln_unit: 0.0,
+            }
+        } else {
+            Self {
+                distance: 0.5 * value - 0.5 * loc,
+                scale: 0.5 * scale,
+                ln_unit: LN_2,
+            }
+        }
+    }
+
+    /// `ln|value - loc|`, finite where the distance is not.
+    #[inline]
+    pub(crate) fn ln_distance(self) -> f64 {
+        self.distance.abs().ln() + self.ln_unit
     }
 }
 
