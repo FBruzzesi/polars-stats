@@ -8,8 +8,8 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Pareto;
 
 use crate::distributions::{
-    coerce_f64, exponential, moment, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams, Sides,
+    coerce_f64, exponential, moment, on_unit_interval, validated_pair, ParamDomain, ParamPair,
+    ScalarParams, Sides,
 };
 use crate::maths::elementary::scale_exp;
 use crate::rng::{
@@ -19,11 +19,6 @@ use crate::rng::{
 
 const SCALE: ParamDomain = ParamDomain::positive("scale");
 const SHAPE: ParamDomain = ParamDomain::positive("shape");
-
-fn check_params(scale: &Float64Chunked, shape: &Float64Chunked) -> PolarsResult<()> {
-    SCALE.check_column(scale)?;
-    SHAPE.check_column(shape)
-}
 
 fn build_dist(scale: f64, shape: f64) -> PolarsResult<Pareto> {
     Pareto::new(scale, shape).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -116,42 +111,42 @@ fn derive_isf(scale: f64, shape: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn pareto_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_pdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_ln_pdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_cdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_ln_cdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_sf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, Sides::at)
+    ParetoParams::value_keyed_columns(inputs, derive_ln_sf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    ParetoParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn pareto_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    ParetoParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -197,13 +192,13 @@ fn pareto_isf_scalar(inputs: &[Series], kwargs: ParetoParams) -> PolarsResult<Se
 /// The validated `shape`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn pareto_shape(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, ParetoParams::check_columns)
 }
 
 /// `scale shape / (shape - 1)`, `+inf` for `shape <= 1`, where the integral diverges.
 #[polars_expr(output_type=Float64)]
 fn pareto_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |scale, shape| {
+    moment(inputs, ParetoParams::check_columns, |scale, shape| {
         if shape > 1.0 {
             scale * (shape / (shape - 1.0))
         } else {
@@ -215,7 +210,7 @@ fn pareto_mean(inputs: &[Series]) -> PolarsResult<Series> {
 /// `(scale / (shape - 1))^2 shape / (shape - 2)`, `+inf` for `shape <= 2`.
 #[polars_expr(output_type=Float64)]
 fn pareto_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |scale, shape| {
+    moment(inputs, ParetoParams::check_columns, |scale, shape| {
         if shape > 2.0 {
             let spread = scale / (shape - 1.0);
             spread * spread * (shape / (shape - 2.0))
@@ -229,7 +224,7 @@ fn pareto_variance(inputs: &[Series]) -> PolarsResult<Series> {
 /// and unsquaring the scale saturates about 300 decades earlier.
 #[polars_expr(output_type=Float64)]
 fn pareto_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |scale, shape| {
+    moment(inputs, ParetoParams::check_columns, |scale, shape| {
         if shape > 2.0 {
             scale / (shape - 1.0) * (shape / (shape - 2.0)).sqrt()
         } else {
@@ -250,7 +245,7 @@ fn pareto_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        ParetoParams::check_columns,
         build_dist,
         draw,
     )
@@ -281,7 +276,7 @@ fn pareto_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        ParetoParams::check_columns,
         build_dist,
         draw,
     )

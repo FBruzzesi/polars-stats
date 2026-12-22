@@ -34,16 +34,6 @@ const DOF: ParamDomain = ParamDomain::positive("dof");
 const LOC: ParamDomain = ParamDomain::finite("loc");
 const SCALE: ParamDomain = ParamDomain::positive("scale");
 
-fn check_params(
-    dof: &Float64Chunked,
-    loc: &Float64Chunked,
-    scale: &Float64Chunked,
-) -> PolarsResult<()> {
-    DOF.check_column(dof)?;
-    LOC.check_column(loc)?;
-    SCALE.check_column(scale)
-}
-
 fn build_dist(dof: f64, loc: f64, scale: f64) -> PolarsResult<StudentsT> {
     StudentsT::new(loc, scale, dof).map_err(|e| polars_err!(ComputeError: "{e}"))
 }
@@ -499,7 +489,7 @@ fn value_keyed(
     let shared = shared_standard(&inputs[1])?;
     value_keyed_quaternary(
         inputs,
-        check_params,
+        StudentsTParams::check_columns,
         |dof, loc, scale| {
             let standard = shared
                 .as_ref()
@@ -603,7 +593,7 @@ fn studentst_isf_scalar(inputs: &[Series], kwargs: StudentsTParams) -> PolarsRes
 /// The validated `scale`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn studentst_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_triple(inputs, check_params)
+    validated_triple(inputs, StudentsTParams::check_columns)
 }
 
 /// From this `dof` the standard entropy is its asymptotic series: the direct form's digamma difference is `~1 / dof`
@@ -655,7 +645,13 @@ fn draw(dist: &StudentsT, rng: &mut impl rand::Rng) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn studentst_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series> {
-    sample_per_row_quaternary(inputs, kwargs, check_params, build_dist, draw)
+    sample_per_row_quaternary(
+        inputs,
+        kwargs,
+        StudentsTParams::check_columns,
+        build_dist,
+        draw,
+    )
 }
 
 #[polars_expr(output_type=Float64)]
@@ -678,5 +674,11 @@ fn studentst_samples_scalar(
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
 fn studentst_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series> {
-    samples_per_row_quaternary(inputs, kwargs, check_params, build_dist, draw)
+    samples_per_row_quaternary(
+        inputs,
+        kwargs,
+        StudentsTParams::check_columns,
+        build_dist,
+        draw,
+    )
 }

@@ -25,6 +25,7 @@ import math
 import operator
 import re
 from dataclasses import dataclass
+from itertools import combinations
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 import polars as pl
@@ -38,6 +39,7 @@ from tests._registry import (
     DRIVER_REGIMES,
     INTERVAL_BOUNDS,
     MOMENTS,
+    SPECS_BY_NAME,
     all_value_keyed,
     implemented_moments,
     invalid_cases,
@@ -543,21 +545,54 @@ def test_a_null_dtype_column_nulls_every_answer(spec: DistSpec, column: str) -> 
     assert not answered, f"{spec.name} answered with a Null-typed `{column}`: {answered}"
 
 
-def test_a_scalar_and_a_column_parameterisation_refuse_the_same_thing(spec: DistSpec) -> None:
-    """Both routings raise on every recorded invalid parameterisation, and name the same rule.
+def _refusals(spec: DistSpec, params: tuple[float, ...], regime: Regime) -> dict[str, str]:
+    """What every public method reports on `params`, by method, without the expression polars appends to it."""
+    frame = pl.DataFrame({"x": [spec.on_support_point] * 2, "q": [0.5] * 2})
+    calls = _every_call(spec, spec.build(regime, params))
+    return {method: (_Probe(method, frame, expr).refusal() or "computed").split("\n\n")[0] for method, expr in calls}
+
+
+@pytest.mark.parametrize(("spec", "case"), _INVALID)
+def test_a_scalar_and_a_column_parameterisation_refuse_the_same_thing(spec: DistSpec, case: InvalidCase) -> None:
+    """Both routings raise on every invalid parameterisation, with the same words.
 
     `fast_path_test.py` makes the same comparison on one representative method per family; this one
     sweeps every public method, which is where a validator that only some methods call would show.
     """
-    frame = pl.DataFrame({"x": [spec.on_support_point] * 2, "q": [0.5] * 2})
-    unreported = [
-        (f"{case.label}/{regime}/{method}", report or "computed")
-        for case in spec.invalid
-        for regime in DRIVER_REGIMES
-        for method, expr in _every_call(spec, spec.build(regime, case.params))
-        if (report := _Probe(method, frame, expr).refusal()) is None or not re.search(case.match, report)
-    ]
+    scalar, column = (_refusals(spec, case.params, regime) for regime in DRIVER_REGIMES)
+    unreported = {method: report for method, report in scalar.items() if not re.search(case.match, report)}
     assert not unreported, f"{spec.name} did not report the rule it broke: {unreported}"
+    assert column == scalar
+
+
+_TWO_INVALID = [
+    pytest.param(
+        spec,
+        tuple(math.nan if p in (first, second) else v for p, v in spec.pairs()),
+        f"{first.name} must be .*, got NaN",
+        id=f"{spec.name}.{first.name}+{second.name}",
+    )
+    for spec in ALL_SPECS
+    for first, second in combinations(spec.float_parameters, 2)
+] + [
+    # A parameter's own rule comes before the joint ones, and the bounds' joint rule before the mode's.
+    pytest.param(SPECS_BY_NAME["triangular"], (1.0, math.nan, 0.0), "mode must be .*, got NaN", id="triangular.own"),
+    pytest.param(
+        SPECS_BY_NAME["triangular"], (1.0, 2.0, 0.0), "max must be .*, got min=1, max=0", id="triangular.joint"
+    ),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("spec", "params", "match"), _TWO_INVALID)
+def test_the_first_of_two_broken_rules_is_reported(
+    spec: DistSpec, params: tuple[float, ...], match: str, regime: Regime
+) -> None:
+    """Parameters are judged in constructor order, so the same call always names the same one."""
+    wrong = {
+        method: report for method, report in _refusals(spec, params, regime).items() if not re.search(match, report)
+    }
+    assert not wrong, f"{spec.name} did not report `{match}`: {wrong}"
 
 
 # --------------------------------------------------------------------------------------------------

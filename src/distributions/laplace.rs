@@ -7,8 +7,7 @@ use rand::distr::Distribution as RandDistribution;
 use statrs::distribution::Laplace;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::{standardise, unstandardise};
 use crate::rng::{
@@ -18,11 +17,6 @@ use crate::rng::{
 
 const LOC: ParamDomain = ParamDomain::finite("loc");
 const SCALE: ParamDomain = ParamDomain::positive("scale");
-
-fn check_params(loc: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
-    LOC.check_column(loc)?;
-    SCALE.check_column(scale)
-}
 
 fn build_dist(loc: f64, scale: f64) -> PolarsResult<Laplace> {
     Laplace::new(loc, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -133,42 +127,42 @@ fn derive_isf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn laplace_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, on_the_line)
+    LaplaceParams::value_keyed_columns(inputs, derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    LaplaceParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn laplace_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    LaplaceParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -214,7 +208,7 @@ fn laplace_isf_scalar(inputs: &[Series], kwargs: LaplaceParams) -> PolarsResult<
 /// The validated `scale`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn laplace_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, LaplaceParams::check_columns)
 }
 
 /// statrs' inverse transform on one uniform in `[-0.5, 0.5)` on a `2^-52` grid. Its `-0.5` endpoint, probability
@@ -231,7 +225,7 @@ fn laplace_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Serie
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        LaplaceParams::check_columns,
         build_dist,
         draw,
     )
@@ -262,7 +256,7 @@ fn laplace_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Ser
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        LaplaceParams::check_columns,
         build_dist,
         draw,
     )

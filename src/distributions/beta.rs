@@ -8,8 +8,7 @@ use statrs::distribution::Beta;
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::{
-    coerce_f64, on_unit_interval, param_keyed, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_unit_interval, param_keyed, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::incomplete_beta::IncompleteBeta;
 use crate::maths::tails::Tail;
@@ -20,11 +19,6 @@ use crate::rng::{
 
 const A: ParamDomain = ParamDomain::positive("a");
 const B: ParamDomain = ParamDomain::positive("b");
-
-fn check_params(a: &Float64Chunked, b: &Float64Chunked) -> PolarsResult<()> {
-    A.check_column(a)?;
-    B.check_column(b)
-}
 
 fn build_dist(a: f64, b: f64) -> PolarsResult<Beta> {
     Beta::new(a, b).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -46,7 +40,7 @@ impl ScalarParams<2> for BetaParams {
 
 #[polars_expr(output_type=Float64)]
 fn beta_params(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, BetaParams::check_columns)
 }
 
 #[inline]
@@ -61,7 +55,7 @@ fn beta_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series> 
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        BetaParams::check_columns,
         build_dist,
         draw,
     )
@@ -92,7 +86,7 @@ fn beta_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        BetaParams::check_columns,
         build_dist,
         draw,
     )
@@ -178,42 +172,42 @@ fn isf_value(beta: &IncompleteBeta, q: f64) -> Option<f64> {
 
 #[polars_expr(output_type=Float64)]
 fn beta_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, pdf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ln_pdf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, cdf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ln_cdf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, ln_cdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, sf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ln_sf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, ln_sf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, ppf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, ppf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn beta_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, IncompleteBeta::new, isf_value)
+    BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, isf_value)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -260,9 +254,15 @@ fn beta_isf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series
 /// log-Beta and digamma have no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn beta_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(inputs, coerce_f64, coerce_f64, check_params, |a, b| {
-        Ok(build_dist(a, b)?
-            .entropy()
-            .expect("Beta::entropy is Some for every valid (a, b)"))
-    })
+    param_keyed(
+        inputs,
+        coerce_f64,
+        coerce_f64,
+        BetaParams::check_columns,
+        |a, b| {
+            Ok(build_dist(a, b)?
+                .entropy()
+                .expect("Beta::entropy is Some for every valid (a, b)"))
+        },
+    )
 }

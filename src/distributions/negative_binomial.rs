@@ -17,8 +17,7 @@ use crate::distributions::tail_methods::{
     discrete_ppf, discrete_sf, DiscreteTails,
 };
 use crate::distributions::{
-    coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, Rule,
-    ScalarParams,
+    coerce_f64, moment, validated_pair, ParamDomain, ParamPair, Rule, ScalarParams,
 };
 use crate::maths::incomplete_beta::{ln_complements, IncompleteBeta};
 use crate::maths::tails::{discrete_quantile, Tail, Tails};
@@ -33,11 +32,6 @@ const P: ParamDomain = ParamDomain {
     name: "p",
     rule: Rule::PositiveProbability,
 };
-
-fn check_params(r: &Float64Chunked, p: &Float64Chunked) -> PolarsResult<()> {
-    R.check_column(r)?;
-    P.check_column(p)
-}
 
 #[derive(serde::Deserialize)]
 struct NegativeBinomialParams {
@@ -55,23 +49,29 @@ impl ScalarParams<2> for NegativeBinomialParams {
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_params(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, NegativeBinomialParams::check_columns)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |r, p| r * (1.0 - p) / p)
+    moment(inputs, NegativeBinomialParams::check_columns, |r, p| {
+        r * (1.0 - p) / p
+    })
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |r, p| r * (1.0 - p) / (p * p))
+    moment(inputs, NegativeBinomialParams::check_columns, |r, p| {
+        r * (1.0 - p) / (p * p)
+    })
 }
 
 /// `sqrt(r (1 - p)) / p`, not the root of the variance: `p^2` underflows about 150 decades earlier.
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |r, p| (r * (1.0 - p)).sqrt() / p)
+    moment(inputs, NegativeBinomialParams::check_columns, |r, p| {
+        (r * (1.0 - p)).sqrt() / p
+    })
 }
 
 /// `r`, `p` and `q = 1 - p`, each logarithm read off the smaller of `p` and `q`: `ln q` is `ln_1p(-p)` below
@@ -135,42 +135,42 @@ impl DiscreteTails for NegativeBinomial {
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_pmf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_pmf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_ln_pmf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_ln_pmf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_cdf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_ln_cdf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_sf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_ln_sf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_ppf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, NegativeBinomial::new, discrete_isf)
+    NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -308,7 +308,7 @@ fn negativebinomial_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsRes
             kwargs,
             coerce_f64,
             coerce_f64,
-            check_params,
+            NegativeBinomialParams::check_columns,
             build_sampler,
             |sampler, rng| draw(sampler, rng, overflowed),
         )
@@ -349,7 +349,7 @@ fn negativebinomial_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsR
             kwargs,
             coerce_f64,
             coerce_f64,
-            check_params,
+            NegativeBinomialParams::check_columns,
             build_sampler,
             |sampler, rng| draw(sampler, rng, overflowed),
         )

@@ -3,8 +3,7 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::{Distribution, StandardUniform};
 
 use crate::distributions::{
-    coerce_f64, on_unit_interval, param_keyed, value_keyed_derived_ternary, PairDomain,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_unit_interval, param_keyed, PairDomain, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -35,12 +34,6 @@ fn checked_bounds(min: f64, max: f64) -> PolarsResult<(f64, f64)> {
     Ok((min, max))
 }
 
-fn check_params(min: &Float64Chunked, max: &Float64Chunked) -> PolarsResult<()> {
-    MIN.check_column(min)?;
-    MAX.check_column(max)?;
-    Bounds::check_columns(min, max)
-}
-
 #[derive(serde::Deserialize)]
 struct UniformParams {
     min: f64,
@@ -56,6 +49,10 @@ impl ScalarParams<2> for UniformParams {
 
     fn check_joint(&self) -> PolarsResult<()> {
         Bounds::check(self.min, self.max)
+    }
+
+    fn check_joint_columns([min, max]: [&Float64Chunked; 2]) -> PolarsResult<()> {
+        Bounds::check_columns(min, max)
     }
 }
 
@@ -231,42 +228,42 @@ fn derive_isf(min: f64, max: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn uniform_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, Density::pdf, Density::at)
+    UniformParams::value_keyed_columns(inputs, Density::pdf, Density::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, Density::ln_pdf, Density::at)
+    UniformParams::value_keyed_columns(inputs, Density::ln_pdf, Density::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, Regions::at)
+    UniformParams::value_keyed_columns(inputs, derive_cdf, Regions::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, Regions::at)
+    UniformParams::value_keyed_columns(inputs, derive_ln_cdf, Regions::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, Regions::at)
+    UniformParams::value_keyed_columns(inputs, derive_sf, Regions::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, Regions::at)
+    UniformParams::value_keyed_columns(inputs, derive_ln_sf, Regions::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    UniformParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn uniform_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    UniformParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -330,7 +327,7 @@ fn uniform_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Serie
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        UniformParams::check_columns,
         checked_bounds,
         draw,
     )
@@ -363,7 +360,7 @@ fn uniform_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Ser
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        UniformParams::check_columns,
         checked_bounds,
         draw,
     )
@@ -372,7 +369,11 @@ fn uniform_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Ser
 /// The support width `max - min`, which the Python moments derive from.
 #[polars_expr(output_type=Float64)]
 fn uniform_range(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(inputs, coerce_f64, coerce_f64, check_params, |lo, hi| {
-        Ok(hi - lo)
-    })
+    param_keyed(
+        inputs,
+        coerce_f64,
+        coerce_f64,
+        UniformParams::check_columns,
+        |lo, hi| Ok(hi - lo),
+    )
 }

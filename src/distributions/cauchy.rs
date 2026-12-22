@@ -7,8 +7,7 @@ use statrs::consts::LN_PI;
 use statrs::distribution::Cauchy;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::{scale_exp, standardise, unstandardise, UndividedZ};
 use crate::rng::{
@@ -18,11 +17,6 @@ use crate::rng::{
 
 const LOC: ParamDomain = ParamDomain::finite("loc");
 const SCALE: ParamDomain = ParamDomain::positive("scale");
-
-fn check_params(loc: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
-    LOC.check_column(loc)?;
-    SCALE.check_column(scale)
-}
 
 fn build_dist(loc: f64, scale: f64) -> PolarsResult<Cauchy> {
     Cauchy::new(loc, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -193,42 +187,42 @@ fn derive_isf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, on_the_line)
+    CauchyParams::value_keyed_columns(inputs, derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    CauchyParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn cauchy_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    CauchyParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -274,7 +268,7 @@ fn cauchy_isf_scalar(inputs: &[Series], kwargs: CauchyParams) -> PolarsResult<Se
 /// The validated `scale`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn cauchy_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, CauchyParams::check_columns)
 }
 
 #[inline]
@@ -289,7 +283,7 @@ fn cauchy_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        CauchyParams::check_columns,
         build_dist,
         draw,
     )
@@ -320,7 +314,7 @@ fn cauchy_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        CauchyParams::check_columns,
         build_dist,
         draw,
     )

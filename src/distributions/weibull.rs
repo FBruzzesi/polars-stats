@@ -9,8 +9,8 @@ use statrs::distribution::Weibull;
 use statrs::function::gamma::ln_gamma;
 
 use crate::distributions::{
-    coerce_f64, exponential, moment, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams, Sides,
+    coerce_f64, exponential, moment, on_unit_interval, validated_pair, ParamDomain, ParamPair,
+    ScalarParams, Sides,
 };
 use crate::maths::elementary::{expm1, frexp, ldexp_exp, polynomial, scale_exp};
 use crate::rng::{
@@ -20,11 +20,6 @@ use crate::rng::{
 
 const SHAPE: ParamDomain = ParamDomain::positive("shape");
 const SCALE: ParamDomain = ParamDomain::positive("scale");
-
-fn check_params(shape: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
-    SHAPE.check_column(shape)?;
-    SCALE.check_column(scale)
-}
 
 fn build_dist(shape: f64, scale: f64) -> PolarsResult<Weibull> {
     Weibull::new(shape, scale).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -191,42 +186,42 @@ fn derive_isf(shape: f64, scale: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn weibull_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_pdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_ln_pdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_cdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_ln_cdf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_sf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, Sides::at)
+    WeibullParams::value_keyed_columns(inputs, derive_ln_sf, Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    WeibullParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn weibull_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    WeibullParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -272,7 +267,7 @@ fn weibull_isf_scalar(inputs: &[Series], kwargs: WeibullParams) -> PolarsResult<
 /// The validated `scale`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn weibull_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, WeibullParams::check_columns)
 }
 
 /// Below this `a = 1 / shape` the two log-gammas of [`second_moment_terms`] cancel to fewer digits
@@ -337,7 +332,7 @@ fn second_moment_terms(a: f64) -> (f64, f64) {
 /// still ordinary. `Weibull(0.004, 1e-300).mean()` is `3.23e192`.
 #[polars_expr(output_type=Float64)]
 fn weibull_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, scale| {
+    moment(inputs, WeibullParams::check_columns, |shape, scale| {
         scale_exp(scale, ln_gamma(1.0 + 1.0 / shape))
     })
 }
@@ -355,7 +350,7 @@ fn standard_deviation(shape: f64, scale: f64) -> f64 {
 /// is `x` for every normal `f64`, so squaring is what makes `std` the exact root of `variance`.
 #[polars_expr(output_type=Float64)]
 fn weibull_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, scale| {
+    moment(inputs, WeibullParams::check_columns, |shape, scale| {
         let deviation = standard_deviation(shape, scale);
         deviation * deviation
     })
@@ -363,7 +358,7 @@ fn weibull_variance(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn weibull_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, standard_deviation)
+    moment(inputs, WeibullParams::check_columns, standard_deviation)
 }
 
 #[inline]
@@ -378,7 +373,7 @@ fn weibull_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Serie
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        WeibullParams::check_columns,
         build_dist,
         draw,
     )
@@ -409,7 +404,7 @@ fn weibull_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Ser
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        WeibullParams::check_columns,
         build_dist,
         draw,
     )

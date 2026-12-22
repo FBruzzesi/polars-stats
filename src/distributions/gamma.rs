@@ -13,8 +13,7 @@ use crate::distributions::tail_methods::{
     PositiveTails,
 };
 use crate::distributions::{
-    coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair,
-    ScalarParams,
+    coerce_f64, moment, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::polynomial;
 use crate::maths::incomplete_gamma::IncompleteGamma;
@@ -27,11 +26,6 @@ use crate::rng::{
 
 const SHAPE: ParamDomain = ParamDomain::positive("shape");
 const RATE: ParamDomain = ParamDomain::positive("rate");
-
-fn check_params(shape: &Float64Chunked, rate: &Float64Chunked) -> PolarsResult<()> {
-    SHAPE.check_column(shape)?;
-    RATE.check_column(rate)
-}
 
 fn build_dist(shape: f64, rate: f64) -> PolarsResult<Gamma> {
     Gamma::new(shape, rate).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -53,7 +47,7 @@ impl ScalarParams<2> for GammaParams {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_params(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, GammaParams::check_columns)
 }
 
 /// `Gamma(shape, rate)`: the standard gamma's incomplete gamma, read at `t = rate x`.
@@ -139,42 +133,42 @@ pub(super) fn pdf_value(gamma: &ScaledGamma, x: f64) -> Option<f64> {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, pdf_value)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, ln_pdf_value)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_cdf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ln_cdf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_sf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ln_sf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_ppf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledGamma::new, positive_isf)
+    GammaParams::value_keyed_columns(inputs, ScaledGamma::new, positive_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -248,12 +242,14 @@ pub(super) fn entropy(shape: f64, rate: f64) -> f64 {
 /// Differential entropy (nats): digamma has no Polars expression to move to.
 #[polars_expr(output_type=Float64)]
 fn gamma_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, entropy)
+    moment(inputs, GammaParams::check_columns, entropy)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, rate| shape / rate)
+    moment(inputs, GammaParams::check_columns, |shape, rate| {
+        shape / rate
+    })
 }
 
 /// `sqrt(shape) / rate`, which [`gamma_variance`] squares: `rate^2` alone over- and underflows where the variance
@@ -264,7 +260,7 @@ fn standard_deviation(shape: f64, rate: f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, rate| {
+    moment(inputs, GammaParams::check_columns, |shape, rate| {
         let deviation = standard_deviation(shape, rate);
         deviation * deviation
     })
@@ -272,7 +268,7 @@ fn gamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
 
 #[polars_expr(output_type=Float64)]
 fn gamma_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, standard_deviation)
+    moment(inputs, GammaParams::check_columns, standard_deviation)
 }
 
 #[inline]
@@ -287,7 +283,7 @@ fn gamma_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series>
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        GammaParams::check_columns,
         build_dist,
         draw,
     )
@@ -318,7 +314,7 @@ fn gamma_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Serie
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        GammaParams::check_columns,
         build_dist,
         draw,
     )
