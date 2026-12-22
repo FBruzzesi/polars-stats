@@ -61,6 +61,15 @@ def _spelled(cls: type[DistT], regime: Regime, *params: float) -> DistT:
     return dist
 
 
+def _assert_answers(
+    dist: _UnivariateDistribution, method: Method, point: float, expected: float, *, rel: float = 1e-12
+) -> None:
+    """`dist.<method>(point)` is `expected` to `rel`, on every row of a frame long enough for the column
+    drivers."""
+    got = pl.DataFrame({"x": [point] * 4}).select(r=getattr(dist, method)("x"))["r"].to_list()
+    assert got == pytest.approx([expected] * 4, rel=rel, abs=0.0)
+
+
 # --------------------------------------------------------------------------------------------------
 # Beta: the corner where a shape below 1 makes the density diverge and the sf approach 1.
 # --------------------------------------------------------------------------------------------------
@@ -267,6 +276,14 @@ def test_beta_isf_solves_on_its_level_rather_than_one_minus_it(q: float, rel: fl
     x = pl.select(dist.isf(q)).item()
     assert x < 1.0
     assert pl.select(dist.sf(x)).item() == pytest.approx(q, rel=rel, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_beta_tails_answer_at_a_shape_near_the_float_ceiling(regime: Regime) -> None:
+    """`Beta(1e10, 9.1e307)` has its mean at `1.1e-298`: `1e-300` is a hundredth of it, `1e5` deviations below."""
+    dist = _spelled(Beta, regime, 1e10, 9.1e307)
+    _assert_answers(dist, "cdf", 1e-300, 0.0)
+    _assert_answers(dist, "sf", 1e-300, 1.0)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -2114,6 +2131,31 @@ def test_students_t_quantile_next_to_the_median_keeps_its_relative_precision(dof
     for q, t, mass in zip(qs, ts, masses, strict=True):
         assert math.copysign(1.0, t) == math.copysign(1.0, q - 0.5), f"q={q}: {t}"
         assert mass == pytest.approx(abs(2 * q - 1), rel=2e-14, abs=0.0), f"q={q}: t={t}"
+
+
+# `(dof, cdf(-8), cdf(-5), log_cdf(-40), ppf(1e-10))`, `mpmath` quadrature of the density at 40 digits.
+_STUDENTS_T_LARGE_DOF = [
+    (1e17, 6.2209605742718498e-16, 2.8665157187919439e-7, -804.60844201375, -6.3613409024040569),
+    (1e18, 6.2209605742717907e-16, 2.8665157187919396e-7, -804.60844201375, -6.3613409024040563),
+    (1e20, 6.2209605742717842e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    (1e30, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+    (1.7e308, 6.2209605742717841e-16, 2.8665157187919391e-7, -804.60844201375378, -6.3613409024040562),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("dof", "cdf_8", "cdf_5", "log_cdf_40", "ppf"), _STUDENTS_T_LARGE_DOF)
+def test_students_t_reaches_the_normal_at_a_large_dof(
+    regime: Regime, dof: float, cdf_8: float, cdf_5: float, log_cdf_40: float, ppf: float
+) -> None:
+    """`x = dof / (dof + t^2)` rounds to `1` from `dof ~ 1e17`, so the side of the mean is read off `y = 1 - x`."""
+    dist = _spelled(StudentsT, regime, dof, 0.0, 1.0)
+    _assert_answers(dist, "cdf", -8.0, cdf_8)
+    _assert_answers(dist, "sf", 8.0, cdf_8)
+    _assert_answers(dist, "cdf", -5.0, cdf_5)
+    _assert_answers(dist, "log_cdf", -40.0, log_cdf_40)
+    _assert_answers(dist, "ppf", 1e-10, ppf)
+    _assert_answers(dist, "isf", 1e-10, -ppf)
 
 
 # --------------------------------------------------------------------------------------------------

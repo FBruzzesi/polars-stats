@@ -275,7 +275,8 @@ impl IncompleteBeta {
     /// The point is oriented as `(shape, other_shape, u) = (a, b, x)` or `(b, a, y)`, so the tail evaluated there is
     /// never formed as a complement. Where the side `u < (shape + 1) / (a + b + 2)` has `shape <= 1`, that tail can
     /// sit next to `1` with its complement carrying the answer, so the power series gives both; there `u < 2/3`,
-    /// which bounds the series' length. Otherwise the side below the mean, `lambda >= 0`, has `shape > 1` (the two
+    /// which bounds the series' length. The side is read off the smaller of `x` and `y`, since the larger one has
+    /// rounded, to `1` next to that bound. Otherwise the side below the mean, `lambda >= 0`, has `shape > 1` (the two
     /// sides differ only where both shapes are), its tail is below `1 - e^-1`, and the continued fraction times the
     /// prefactor gives it.
     pub(super) fn tails(&self, x: f64, y: f64) -> Tails {
@@ -290,7 +291,12 @@ impl IncompleteBeta {
         }
         let (ln_x, ln_y) = ln_complements(x, y);
         let ln_prefactor = self.ln_prefactor(x, y, ln_x, ln_y);
-        let series = if x < (a + 1.0) / (self.sum + 2.0) {
+        let on_lower_side = if x <= y {
+            x < (a + 1.0) / (self.sum + 2.0)
+        } else {
+            y > (b + 1.0) / (self.sum + 2.0)
+        };
+        let series = if on_lower_side {
             self.series_offset_on(Tail::Lower)
                 .map(|offset| (Tail::Lower, a, b, x, a * ln_x + offset))
         } else {
@@ -498,7 +504,12 @@ fn continued_fraction(a: f64, b: f64, x: f64, y: f64, lambda: f64) -> f64 {
     for m in 1..MAX_TERMS {
         let n = f64::from(m);
         let t = n / a;
-        let w = n * (b - n) * x;
+        let scaled = n * (b - n);
+        let w = if scaled.is_finite() {
+            scaled * x
+        } else {
+            n * ((b - n) * x)
+        };
         let e = a / s;
         let alpha = growth * (growth + c0) * e * e * (w * x);
         let e = (t + 1.0) / (c1 + t + t);

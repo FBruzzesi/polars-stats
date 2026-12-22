@@ -219,7 +219,11 @@ absolute before any inverse runs.
     * `entropy` is the digamma form below `dof = 20`, whose digamma difference cancels to `4.3e-15` relative just
       below it, and its asymptotic series in `1 / dof` from there.
 
-    The audited range is `dof` in `1e-3` to `1e8` and `scale` in `1e-8` to `1e8`.
+    At a very large `dof`, `t^2 / dof` is subnormal next to the median and takes digits with it: `ppf(0.5 - 2^-54)` is
+    `6.4e-8` relative off at `dof = 1e285`. At `dof = 1.7e308`,
+    `cdf(1e-8)` is `0.5`, `4e-9` below its value, and `ppf(0.4999999)` is `3.3e-3` relative off.
+
+    The audited range is `dof` in `1e-3` to `1e18` and `scale` in `1e-8` to `1e8`.
 * **`Poisson` reads `Gamma`'s incomplete gamma at `t = rate`**: `cdf` and `sf` are its upper and lower tails at shape
   `floor(k) + 1`, and `pmf` is its prefactor at shape `k`, Stirling's form of `-rate + k ln(rate) - ln(k!)`. Written
   out, that difference cancels: `scipy`'s `logpmf` and `statrs`' `ln_pmf` are `1.1e-12` absolute off at `rate = 1e3`
@@ -251,6 +255,9 @@ absolute before any inverse runs.
   step in `x` itself: `8.1e-14` relative at worst where the quantile is a normal float, except at shapes of about
   `1e-3` and below, where the rounding of `q` alone moves it by `1.1e-16 / a`. A quantile below the smallest normal
   float is the root of the tail's leading term, accurate there for any other shape below about `1e290`.
+
+    Every `Beta` method reads `a + b`, so none is meaningful where that sum overflows: `Beta(1.5e308, 1.5e308).mean()`
+    is `0`.
 
     The audited range is `Beta` shapes to `1e3`, plus `(1e6, 1e6)` and `(3e5, 7e5)` for the density and tails, and
     `Binomial`'s `n` to `1e6`.
