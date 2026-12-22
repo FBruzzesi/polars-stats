@@ -503,16 +503,17 @@ fn continued_fraction(a: f64, b: f64, x: f64, y: f64, lambda: f64) -> f64 {
     for m in 1..MAX_TERMS {
         let n = f64::from(m);
         let t = n / a;
-        let product = n * (b - n);
-        let w = if product.is_finite() {
-            product * x
+        // Both reorderings differ from the direct form only in their last bit, so they wait for an overflow.
+        let shape_factor = n * (b - n);
+        let w = if shape_factor.is_finite() {
+            shape_factor * x
         } else {
             n * ((b - n) * x)
         };
         let e = a / s;
-        let lead = growth * (growth + c0);
-        let alpha = if lead.is_finite() {
-            lead * e * e * (w * x)
+        let growth_factor = growth * (growth + c0);
+        let alpha = if growth_factor.is_finite() {
+            growth_factor * e * e * (w * x)
         } else {
             growth * ((growth + c0) * x) * e * e * w
         };

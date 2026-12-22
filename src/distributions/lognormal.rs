@@ -1,12 +1,12 @@
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::consts::{LN_SQRT_2PI, SQRT_2PI};
+use statrs::consts::SQRT_2PI;
 use statrs::distribution::LogNormal;
 
 use crate::distributions::{
-    coerce_f64, normal, on_the_line, on_unit_interval, standardise, validated_pair,
-    value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, normal, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -93,7 +93,12 @@ fn lognormal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<S
     )
 }
 
-/// `-z^2 / 2 - ln(sqrt(2 pi)) - ln(v sigma)`, the last a sum of logs where the product leaves the normal range.
+/// `(ln(v) - mu) / sigma`, whose difference never overflows: `|ln(v)| < 746` at a positive finite `v`.
+fn z_score(mu: f64, sigma: f64, v: f64) -> f64 {
+    (v.ln() - mu) / sigma
+}
+
+/// The normal's log density at `z` and scale `v sigma`, whose log is a sum where the product leaves the normal range.
 fn ln_density(z: f64, sigma: f64, v: f64) -> f64 {
     let scale = v * sigma;
     let ln_scale = if scale.is_normal() {
@@ -101,7 +106,7 @@ fn ln_density(z: f64, sigma: f64, v: f64) -> f64 {
     } else {
         v.ln() + sigma.ln()
     };
-    -0.5 * z * z - LN_SQRT_2PI - ln_scale
+    normal::ln_density(z, ln_scale)
 }
 
 fn derive_ln_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
@@ -109,7 +114,7 @@ fn derive_ln_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
         if v <= 0.0 || v.is_infinite() {
             f64::NEG_INFINITY
         } else {
-            ln_density(standardise(mu, sigma, v.ln()), sigma, v)
+            ln_density(z_score(mu, sigma, v), sigma, v)
         }
     }
 }
@@ -121,7 +126,7 @@ fn derive_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
         if v <= 0.0 || v.is_infinite() {
             return 0.0;
         }
-        let z = standardise(mu, sigma, v.ln());
+        let z = z_score(mu, sigma, v);
         let mass = (-0.5 * z * z).exp();
         let scaled = v * SQRT_2PI;
         let normaliser = scaled * sigma;
@@ -134,7 +139,7 @@ fn derive_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
 }
 
 /// The normal's `tail` at `ln(v)`, `off_support` at `v <= 0`.
-fn on_the_support(tail: impl Fn(f64) -> f64, off_support: f64) -> impl Fn(f64) -> f64 {
+fn at_ln_value(tail: impl Fn(f64) -> f64, off_support: f64) -> impl Fn(f64) -> f64 {
     move |v: f64| {
         if v <= 0.0 {
             off_support
@@ -145,19 +150,19 @@ fn on_the_support(tail: impl Fn(f64) -> f64, off_support: f64) -> impl Fn(f64) -
 }
 
 fn derive_cdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
-    on_the_support(normal::derive_cdf(mu, sigma), 0.0)
+    at_ln_value(normal::derive_cdf(mu, sigma), 0.0)
 }
 
 fn derive_sf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
-    on_the_support(normal::derive_sf(mu, sigma), 1.0)
+    at_ln_value(normal::derive_sf(mu, sigma), 1.0)
 }
 
 fn derive_ln_cdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
-    on_the_support(normal::derive_ln_cdf(mu, sigma), f64::NEG_INFINITY)
+    at_ln_value(normal::derive_ln_cdf(mu, sigma), f64::NEG_INFINITY)
 }
 
 fn derive_ln_sf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
-    on_the_support(normal::derive_ln_sf(mu, sigma), 0.0)
+    at_ln_value(normal::derive_ln_sf(mu, sigma), 0.0)
 }
 
 fn derive_ppf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {

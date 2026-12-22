@@ -96,8 +96,9 @@ fn normal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
     )
 }
 
-fn ln_density(z: f64, ln_sigma: f64) -> f64 {
-    -0.5 * z * z - LN_SQRT_2PI - ln_sigma
+/// `ln(exp(-z^2 / 2) / (sqrt(2 pi) scale))`, `scale` given by its logarithm.
+pub(super) fn ln_density(z: f64, ln_scale: f64) -> f64 {
+    -0.5 * z * z - LN_SQRT_2PI - ln_scale
 }
 
 fn derive_ln_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
@@ -106,17 +107,18 @@ fn derive_ln_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
 }
 
 /// `exp(-z^2 / 2) / (sqrt(2 pi) sigma)` while both are normal floats, `exp` of the log density past either: the mass
-/// underflows from `|z| ~ 37.6`, where a small `sigma` keeps the density ordinary.
+/// underflows from `|z| ~ 37.6`, where a small `sigma` keeps the density ordinary. An overflowing `x - mu` gives no mass
+/// either, so only that arm needs [`standardise`].
 fn derive_pdf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
     let normaliser = SQRT_2PI * sigma;
     let normaliser_is_normal = normaliser.is_normal();
     move |x: f64| {
-        let z = standardise(mu, sigma, x);
+        let z = (x - mu) / sigma;
         let mass = (-0.5 * z * z).exp();
         if mass >= f64::MIN_POSITIVE && normaliser_is_normal {
             mass / normaliser
         } else {
-            ln_density(z, sigma.ln()).exp()
+            ln_density(standardise(mu, sigma, x), sigma.ln()).exp()
         }
     }
 }

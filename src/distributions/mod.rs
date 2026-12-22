@@ -792,9 +792,8 @@ where
 const EXPM1_IS_IDENTITY_BELOW: f64 = 1.1102230246251565e-16;
 
 /// `exp(t) - 1` as `2 exp(t / 2) sinh(t / 2)`, which has no subtraction to cancel. Not
-/// `f64::exp_m1`, which differs by one ulp on roughly a fifth of the left tail; `_base.expm1` spells
-/// the same identity for the moments assembled in Polars. `sinh(t / 2)` overflows above `|t| ~ 1420`;
-/// every caller crosses to a direct form long before that.
+/// `f64::exp_m1`, which differs by one ulp on roughly a fifth of the left tail. `sinh(t / 2)` overflows
+/// above `|t| ~ 1420`; every caller crosses to a direct form long before that.
 #[inline]
 pub(crate) fn expm1(t: f64) -> f64 {
     if t.abs() < EXPM1_IS_IDENTITY_BELOW {
@@ -1240,7 +1239,7 @@ fn positive_isf<D: PositiveTails>(dist: &D, q: f64) -> Option<f64> {
 
 /// `(value - loc) / scale`, or `value / scale - loc / scale` where the distance overflows (`value` and `loc` of
 /// opposite signs near `f64::MAX`). An infinite `value` is its own answer: the split form reads `inf - inf` once
-/// `loc / scale` overflows. That arm is `#[cold]`, which keeps it out of the row loop.
+/// `loc / scale` overflows.
 #[inline]
 pub(crate) fn standardise(loc: f64, scale: f64, value: f64) -> f64 {
     let distance = value - loc;
@@ -1261,9 +1260,8 @@ fn standardise_overflowed(loc: f64, scale: f64, value: f64) -> f64 {
     }
 }
 
-/// `z = distance / scale` kept as the pair, for a form that survives the quotient over- or underflowing. Both are in
-/// units of `e^ln_unit`: `1`, or `2` where `value - loc` overflows. Halving always would drop the last bit of a
-/// subnormal `scale`.
+/// `z = distance / scale` kept as the pair, for a form that outlives the quotient. Both are in units of `e^ln_unit`:
+/// `1`, or `2` where `value - loc` overflows. Halving always would drop the last bit of a subnormal `scale`.
 #[derive(Clone, Copy)]
 pub(crate) struct UndividedZ {
     pub(crate) distance: f64,
