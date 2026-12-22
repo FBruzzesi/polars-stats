@@ -1,5 +1,5 @@
 //! `NegativeBinomial(r, p)` counts the failures before the `r`-th success. Every value-keyed method reads
-//! `beta.rs`'s incomplete beta at `x = p`: `P(X <= k) = I_p(r, k + 1)`, `P(X > k)` its complement, and the mass
+//! the incomplete beta at `x = p`: `P(X <= k) = I_p(r, k + 1)`, `P(X > k)` its complement, and the mass
 //! `Gamma(r + k) / (Gamma(r) k!) p^r (1 - p)^k` is its prefactor at shapes `(r, k)` over `k`. statrs' `sf` forms
 //! `1 - p`, which loses the whole upper tail once that rounds to `1`, and its `ln_pmf` is an `ln_gamma` difference
 //! that cancels at large `r` and `k`.
@@ -12,7 +12,6 @@ use rand::distr::Distribution as RandDistribution;
 use rand_distr::Poisson as PoissonSampler;
 use statrs::distribution::Gamma;
 
-use crate::distributions::beta::{ln_complements, IncompleteBeta};
 use crate::distributions::tail_methods::{
     discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
     discrete_ppf, discrete_sf, DiscreteTails,
@@ -21,6 +20,7 @@ use crate::distributions::{
     coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair, Rule,
     ScalarParams,
 };
+use crate::maths::incomplete_beta::{ln_complements, IncompleteBeta};
 use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_per_row_ternary,

@@ -1,7 +1,7 @@
 //! `StudentsT(dof, loc, scale)` is evaluated here rather than through statrs' `StudentsT`: its density switches to the
 //! normal from `dof = 1e8`, which is unboundedly off in the polynomial tails; its `cdf` squares the standardised point,
 //! which overflows to a tail of `0` past `|t| ~ 1.3e154`; and its `inverse_cdf` is statrs' incomplete-beta inverse,
-//! which can panic or never return. The tails are `beta.rs`'s log-space incomplete beta at `x = dof / (dof + t^2)`,
+//! which can panic or never return. The tails are our log-space incomplete beta at `x = dof / (dof + t^2)`,
 //! with `y = t^2 / (dof + t^2)` formed directly beside it.
 
 use std::borrow::Cow;
@@ -14,8 +14,6 @@ use statrs::distribution::StudentsT;
 use statrs::function::erf::erfc_inv;
 use statrs::function::gamma::digamma;
 
-use crate::distributions::beta::IncompleteBeta;
-use crate::distributions::gamma::LN_2PI_E;
 use crate::distributions::{
     cauchy, coerce_f64, on_unit_interval, single_param_moment, validated_triple,
     value_keyed_quaternary, ParamDomain, ParamTriple, ScalarParams,
@@ -23,6 +21,8 @@ use crate::distributions::{
 use crate::maths::elementary::{
     bracketed_newton, ln_abs_expm1, polynomial, scale_exp, unstandardise, UndividedZ,
 };
+use crate::maths::incomplete_beta::IncompleteBeta;
+use crate::maths::stirling::LN_2PI_E;
 use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,

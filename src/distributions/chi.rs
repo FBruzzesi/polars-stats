@@ -1,5 +1,5 @@
 //! `Chi(dof)` is `sqrt(2 T)` for `T` the standard gamma of shape `dof / 2`, so every value-keyed method is
-//! `gamma.rs`'s incomplete gamma at `t = x^2 / 2`. Not statrs' `Chi`: it takes an integer `freedom`, and its sampler
+//! the incomplete gamma at `t = x^2 / 2`. Not statrs' `Chi`: it takes an integer `freedom`, and its sampler
 //! sums `freedom` squared normals per draw.
 
 use std::f64::consts::{LN_2, SQRT_2};
@@ -11,7 +11,6 @@ use rand::RngExt;
 use statrs::distribution::Gamma;
 use statrs::function::gamma::{digamma, ln_gamma};
 
-use crate::distributions::gamma::IncompleteGamma;
 use crate::distributions::tail_methods::{
     positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
     PositiveTails,
@@ -21,6 +20,7 @@ use crate::distributions::{
     SingleParam,
 };
 use crate::maths::elementary::{ln_quotient, polynomial, scale_exp};
+use crate::maths::incomplete_gamma::IncompleteGamma;
 use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,

@@ -1,8 +1,8 @@
 //! `InverseGamma(shape, scale)` is `scale / Y` for `Y` the standard gamma of the same shape, so every value-keyed
-//! method is `gamma.rs`'s incomplete gamma at `t = scale / x` with the tails swapped: `P(X <= x)` is the gamma's
+//! method is the incomplete gamma at `t = scale / x` with the tails swapped: `P(X <= x)` is the gamma's
 //! upper tail `Q(shape, t)` and `P(X > x)` its lower tail `P(shape, t)`. Not statrs' `InverseGamma`: its tails run
-//! the `gamma_ur` / `gamma_lr` that `gamma.rs` replaced, and its sampler draws `+inf` wherever the gamma draw
-//! underflows, whatever `scale` is.
+//! the `gamma_ur` / `gamma_lr` that our incomplete gamma replaces, and its sampler draws `+inf` wherever the gamma
+//! draw underflows, whatever `scale` is.
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
@@ -10,16 +10,16 @@ use rand::RngExt;
 use rand_distr::{Open01, StandardNormal};
 use statrs::function::gamma::{digamma, ln_gamma};
 
-use crate::distributions::gamma::{self, IncompleteGamma};
 use crate::distributions::tail_methods::{
     positive_cdf, positive_isf, positive_ln_cdf, positive_ln_sf, positive_ppf, positive_sf,
     PositiveTails,
 };
 use crate::distributions::{
-    coerce_f64, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair,
+    coerce_f64, gamma, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair,
     ScalarParams,
 };
 use crate::maths::elementary::{ln_quotient, scale_exp};
+use crate::maths::incomplete_gamma::IncompleteGamma;
 use crate::maths::tails::{Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,

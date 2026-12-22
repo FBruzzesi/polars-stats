@@ -1,4 +1,4 @@
-//! `Poisson(rate)` reads the incomplete gamma of `gamma.rs` at `t = rate`. `P(X <= k)` is the upper tail
+//! `Poisson(rate)` reads the incomplete gamma at `t = rate`. `P(X <= k)` is the upper tail
 //! `Q(floor(k) + 1, rate)` and `P(X > k)` the lower one, the reverse of the continuous case, and the mass
 //! `rate^k e^-rate / k!` is the prefactor at shape `k`. statrs' `pmf` spells it `-rate + k ln(rate) - ln(k!)`, whose
 //! `rate ln(rate)`-sized terms cancel to an error of `2.5e-7` in the log at `rate = 1e8`; Stirling's form of the
@@ -11,7 +11,6 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use rand_distr::Poisson as PoissonSampler;
 
-use crate::distributions::gamma::{IncompleteGamma, LN_2PI_E};
 use crate::distributions::tail_methods::{
     discrete_cdf, discrete_isf, discrete_ln_cdf, discrete_ln_pmf, discrete_ln_sf, discrete_pmf,
     discrete_ppf, discrete_sf, entropy_from_the_mode, DiscreteTails,
@@ -21,6 +20,8 @@ use crate::distributions::{
     SingleParam,
 };
 use crate::maths::elementary::polynomial;
+use crate::maths::incomplete_gamma::IncompleteGamma;
+use crate::maths::stirling::LN_2PI_E;
 use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
@@ -48,7 +49,7 @@ fn poisson_rate(inputs: &[Series]) -> PolarsResult<Series> {
     validated_param(inputs, &RATE)
 }
 
-/// `ln(k!)` for `k = 0..=9`, correctly rounded: the shapes below `gamma.rs`'s Stirling switch, where
+/// `ln(k!)` for `k = 0..=9`, correctly rounded: the shapes below `maths/stirling.rs`'s switch, where
 /// [`IncompleteGamma`] reads `ln Gamma(k + 1)` off statrs' `ln_gamma`, which is up to `3e-14` off.
 const LN_FACTORIALS: [f64; 10] = [
     0.0,
