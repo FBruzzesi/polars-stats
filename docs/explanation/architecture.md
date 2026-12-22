@@ -1,8 +1,8 @@
 ---
 icon: lucide/layers
 description: >-
-  How polars-stats is wired: Python distribution classes, Rust plugin functions on statrs, column-valued parameters,
-  per-row sampling and the null contract.
+  How polars-stats is wired: Python distribution classes, Rust plugin functions and the maths behind them,
+  column-valued parameters, per-row sampling and the null contract.
 ---
 
 # Architecture
@@ -18,7 +18,12 @@ questions, see [Design notes](design.md).
 * FFI layer (`pyo3-polars` plugin functions). One `#[polars_expr]` per (distribution, method) where Rust is required.
     Per-row null propagation; an invalid parameter on a row raises.
 
-* Math layer (`statrs`): Trusted upstream for pdf, cdf, ppf, moments, sampling
+* Math layer, in two parts:
+    * `src/maths/`: what this repository computes itself. The regularized incomplete gamma and beta with their inverses,
+      Stirling's formula, the discrete inverses' search, and the elementary helpers. It knows nothing about polars or
+      plugins. A closed form that only one distribution needs stays in that distribution's file.
+    * `statrs`: the special functions `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, `Beta`'s `entropy`, and most
+      samplers.
 
 ## Public method surface
 
@@ -69,20 +74,20 @@ is one row; any column-valued input sets the length instead. See
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#accepted-inputs).
 
 On the Rust side, a plugin function receives `inputs: &[Series]` of `(value, param_1, ..., param_k)`, passes each
-through the numeric dtype gate (`coerce_f64`: a numeric or `Null`-typed column casts to `Float64Chunked`, anything
-else raises), iterates per chunk, propagates nulls, and constructs the `statrs` distribution per row. `kwargs`
-carries only static config that cannot be column-valued: the sampler `seed`, plus the constant parameters in the
-sampler fast path below (the one place a parameter rides in `kwargs`, valid precisely because there it is known to be a
-scalar).
+through the numeric dtype gate (`coerce_f64`: a numeric or `Null`-typed column casts to `Float64Chunked`, anything else
+raises), iterates per chunk, propagates nulls, and builds the row's state from its parameters: the terms that do not
+depend on the value, or the sampler. `kwargs` carries only static config that cannot be column-valued: the sampler
+`seed`, plus the constant parameters in the sampler fast path below (the one place a parameter rides in `kwargs`, valid
+precisely because there it is known to be a scalar).
 
 ## Plugin granularity
 
 **One Rust file per distribution, one `#[polars_expr]` per method that genuinely needs Rust**: the closed-form moments
 (Bernoulli's `mean`, `variance`, `entropy`; Exponential's, Uniform's, ...) live in Python as `pl.Expr` and compose with
-the expression engine. Methods that go through `statrs` (sampling, transcendental `pdf`/`pmf`, `cdf`, `inverse_cdf`,
-native `ln_pdf`/`ln_pmf`, native `sf`) get a Rust plugin function, and so do the elementary value-keyed closed forms:
-they branch on the evaluation value, which puts the validator inside a `when` arm where polars can mask it away
-(see [Design notes](design.md#one-rust-file-per-distribution-one-plugin-function-per-method-that-needs-rust)).
+the expression engine. Sampling and the methods that need a special function, from `src/maths/` or from `statrs`, get a
+Rust plugin function, and so do the elementary value-keyed closed forms: they branch on the evaluation value, which
+puts the validator inside a `when` arm where polars can mask it away (see
+[Design notes](design.md#one-rust-file-per-distribution-one-plugin-function-per-method-that-needs-rust)).
 
 **Parameter validation needs Rust**: a bare `pl.Expr` cannot raise per row, so any method computed in Python routes its
 parameters through one small validating plugin that raises on a bad row and returns a reused quantity. That covers the
@@ -148,8 +153,8 @@ bad column row surface identically.
 
 ## Stack
 
-The math runs on `statrs` 0.19; the plugin glue is `pyo3-polars` over `pyo3` (abi3); per-row seeded RNG is `rand_pcg`
-(`Pcg64Mcg`), with `rand` for `SysRng`; `serde` deserialises the static `seed` kwarg. The full dependency rationale and
-the deliberately-excluded crates are in [Contributing / Stack](../contributing.md#stack), and the repository layout is
-in [Contributing / Repository layout](../contributing.md#repository-layout). Supported Python, Polars, and OS versions
-are in [Reference / Compatibility](../reference/index.md#compatibility).
+The math runs in `src/maths/` and on `statrs` 0.19; the plugin glue is `pyo3-polars` over `pyo3` (abi3); per-row seeded
+RNG is `rand_pcg` (`Pcg64Mcg`), with `rand` for `SysRng`; `serde` deserialises the static `seed` kwarg. The full
+dependency rationale and the deliberately-excluded crates are in [Contributing / Stack](../contributing.md#stack), and
+the repository layout is in [Contributing / Repository layout](../contributing.md#repository-layout). Supported Python,
+Polars, and OS versions are in [Reference / Compatibility](../reference/index.md#compatibility).

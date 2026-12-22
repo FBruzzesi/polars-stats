@@ -17,7 +17,7 @@
 
 `polars-stats` is a [Polars](https://pola.rs) expression plugin that exposes
 [`scipy.stats`](https://docs.scipy.org/doc/scipy/reference/stats.html)-style probability distributions natively inside
-Polars expressions, with parameters that can be columns. The math runs in Rust on top of the
+Polars expressions, with parameters that can be columns. The math runs in Rust, partly on the
 [`statrs`](https://docs.rs/statrs) crate; the Python layer is a thin, typed surface of distribution classes.
 
 [![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/FBruzzesi/polars-stats/blob/main/docs/notebooks/explore.py)

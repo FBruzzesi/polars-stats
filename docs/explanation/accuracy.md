@@ -7,7 +7,7 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for the `entropy` of `Beta`, and for the `erfc` and
+Part of the maths runs on [`statrs`](https://docs.rs/statrs). For the `entropy` of `Beta`, and for the `erfc` and
 `erfc_inv` that `Normal` and `LogNormal` read, accuracy is inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are

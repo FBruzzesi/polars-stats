@@ -3,8 +3,8 @@
 ## What this is
 
 `polars-stats` exposes `scipy.stats`-style probability distributions as native Polars expressions, with column-valued
-parameters. Rust plus `statrs` does the math, Python provides the distribution classes. It is a compiled extension
-(`maturin`), so Python-only changes still need a rebuild when they cross the plugin boundary.
+parameters. Rust does the math, partly through `statrs`, and Python provides the distribution classes. It is a compiled
+extension (`maturin`), so Python-only changes still need a rebuild when they cross the plugin boundary.
 
 **`docs/` is canonical for everything it covers**: this file is the map, plus the handful of things an agent gets
 wrong that reading the code does not prevent.

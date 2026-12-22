@@ -58,7 +58,10 @@ polars-stats/
 │   ├── lib.rs                # pymodule entry + global allocator
 │   ├── interval.rs           # `interval_tail`, the `confidence` column check
 │   ├── rng.rs                # per-row RNG + the sampler drivers every plugin shells over
-│   └── distributions/        # one Rust file per distribution
+│   ├── maths/                # special functions and numeric helpers, no polars
+│   └── distributions/        # one Rust file per distribution, plus the plumbing they share
+│       ├── mod.rs            # dtype gate, parameter domains, constant-parameter traits, row drivers
+│       └── tail_methods.rs   # the cdf, sf and quantile bodies the tail-based distributions share
 ├── polars_stats/
 │   ├── __init__.py           # public exports
 │   └── distributions/
@@ -86,7 +89,7 @@ polars-stats/
 | `polars-core` | `POOL` and its `rayon` re-export, so the multi-draw fill runs on the thread pool Polars itself uses |
 | `pyo3-polars` | the `#[polars_expr]` macro and FFI glue (source of ABI churn) |
 | `pyo3` | Python FFI, abi3 for forward compatibility |
-| `statrs` 0.19 | distribution math, and sampling except the binomial, Poisson and uniform draws |
+| `statrs` 0.19 | `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, `Beta`'s `entropy`, and most samplers |
 | `rand_distr` 0.6 | `O(1)`-amortised binomial draw (statrs' is `O(n)` per row) and the Poisson draw (statrs' cancels at a large `rate`); exact build version pinned by `Cargo.lock`, see [Design notes](explanation/design.md#binomial-and-poisson-sampling-use-rand_distr-not-statrs) |
 | `rand` 0.10 | `TryRng` / `SysRng` for the unseeded root seed |
 | `rand_pcg` 0.10 | `Pcg64Mcg` per-row RNG for deterministic seeded sampling |
@@ -153,17 +156,17 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       returns, so no call site names a polars type. Give the distribution one named `fn draw` and call it from all
       four shells; that shared call, not a test, is what keeps them byte-identical.
     * When a method needs a **special function** (`erf`, log-gamma, regularized incomplete beta/gamma, ...) or has
-      no elementary closed form: take the special function from `statrs` where it holds its digits, and hoist every
-      parameter-only term. Either write one `derive_<method>` closure per method (`normal.rs`, over `erfc`), or one
-      named `*_value` body per method over a state struct, `fn cdf_value(dist: &ScaledGamma, v: f64) -> Option<f64>`,
-      where the methods share expensive terms (`gamma.rs`). Call it from two one-line shells: the per-row
-      `<name>_<method>` over `value_keyed_ternary` in `src/distributions/mod.rs` or one of its siblings, and the
-      constant-parameter `<name>_<method>_scalar` over `kwargs.value_keyed(&inputs[0], ScaledGamma::new, cdf_value)`,
-      which checks the constant, builds once and maps the body through `value_keyed_scalar`. The driver's constant
-      branch (every parameter length 1) calls the same `value_keyed_scalar` with the same body, so a Python scalar
-      and a length-1 literal or aggregate run one instantiation and agree bit for bit. The hoist is structural: the
-      shell passes the constructor without calling it, and the trait method calls it once, so no shell can rebuild
-      per row.
+      no elementary closed form: take the special function from `src/maths/` if it is there, otherwise from `statrs`
+      where it holds its digits, and hoist every parameter-only term. Either write one `derive_<method>` closure per
+      method (`normal.rs`, over `erfc`), or one named `*_value` body per method over a state struct,
+      `fn cdf_value(dist: &ScaledGamma, v: f64) -> Option<f64>`, where the methods share expensive terms (`gamma.rs`).
+      Call it from two one-line shells: the per-row `<name>_<method>` over `value_keyed_ternary` in
+      `src/distributions/mod.rs` or one of its siblings, and the constant-parameter `<name>_<method>_scalar` over
+      `kwargs.value_keyed(&inputs[0], ScaledGamma::new, cdf_value)`, which checks the constant, builds once and maps
+      the body through `value_keyed_scalar`. The driver's constant branch (every parameter length 1) calls the same
+      `value_keyed_scalar` with the same body, so a Python scalar and a length-1 literal or aggregate run one
+      instantiation and agree bit for bit. The hoist is structural: the shell passes the constructor without calling
+      it, and the trait method calls it once, so no shell can rebuild per row.
     * When a method is an **elementary** closed form (no special function: a Normal's
       `0.5*log(2*pi*e*sigma^2)`, a Bernoulli's `1 - p` at 0, `mean = n*p`, ...), the test is **whether every row
       reaches the validator**, not whether Polars can express the arithmetic:
@@ -349,7 +352,8 @@ reason in the `Case`, not a shrug.
 tolerance is the search's convergence rather than a formula's: state the `1e-6` loosening in the `Case`. Where it is
 *not* a binary search it has been wrong in several ways, including `8.7e-10` for `Gamma(2, 1)` at `q = 1e-30`, whose
 quantile is `1.4e-15`, and panicking, hanging *and* saturating for `Beta`. A bounded solve with every Newton proposal
-clamped into a bisection bracket is the pattern to copy; `gamma.rs`'s `IncompleteGamma::ln_quantile` is one.
+clamped into a bisection bracket is the pattern to copy; `IncompleteGamma::ln_quantile` in
+`src/maths/incomplete_gamma.rs` is one.
 
 **Run `make audit` for a new distribution**, and add its oracle to the registry in `tools/accuracy/audit.py`. A
 distribution absent from the audit is unaudited, exactly as one absent from `tests/_registry.py` is untested;
@@ -372,10 +376,10 @@ symmetry) and `lognormal.rs` (composing one), `Sides::read_at` in `mod.rs` with 
 `log_ratio` (one distribution read as another on a transformed variate, the transform formed from an exact difference
 so the support edge keeps its digits), `weibull.rs`'s `second_moment_terms` (a difference of two special-function
 values replaced by its own series where the two cancel, with the crossover chosen where the direct form still has the
-digits the series keeps), and `gamma.rs`'s `IncompleteGamma` (a special function `statrs` has, re-derived where its
-own form cancels: the prefactor read off Stirling's formula, the smaller tail computed directly and the other as its
-complement, the bulk at a large shape as Temme's uniform expansion, and the inverse as Newton in `ln t` inside a
-bracket that holds for every shape).
+digits the series keeps), and `maths/incomplete_gamma.rs`'s `IncompleteGamma` (a special function `statrs` has,
+re-derived where its own form cancels: the prefactor read off Stirling's formula, the smaller tail computed directly
+and the other as its complement, the bulk at a large shape as Temme's uniform expansion, and the inverse as Newton in
+`ln t` inside a bracket that holds for every shape).
 
 ## Conventions
 
