@@ -1,10 +1,12 @@
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Continuous, ContinuousCDF, LogNormal};
+use statrs::consts::{LN_SQRT_2PI, SQRT_2PI};
+use statrs::distribution::LogNormal;
 
 use crate::distributions::{
-    coerce_f64, normal, validated_pair, value_keyed_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, normal, standardise, validated_pair, value_keyed_ternary, ParamDomain, ParamPair,
+    ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -105,20 +107,57 @@ fn lognormal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<S
     )
 }
 
+/// `exp(-z^2 / 2) / (v sqrt(2 pi) sigma)`, `z = (ln(v) - mu) / sigma`, while the mass and every product of the
+/// denominator are normal floats, `exp` of the log density past them; `0` at `v <= 0` and `v = inf`.
 fn pdf_value(dist: &LogNormal, v: f64) -> Option<f64> {
-    Some(dist.pdf(v))
+    if v <= 0.0 || v.is_infinite() {
+        return Some(0.0);
+    }
+    let sigma = dist.scale();
+    let z = standardise(dist.location(), sigma, v.ln());
+    let mass = (-0.5 * z * z).exp();
+    let scaled = v * SQRT_2PI;
+    let normaliser = scaled * sigma;
+    if mass.is_normal() && scaled.is_normal() && normaliser.is_normal() {
+        Some(mass / normaliser)
+    } else {
+        ln_pdf_value(dist, v).map(f64::exp)
+    }
 }
 
+/// `-z^2 / 2 - ln(sqrt(2 pi)) - ln(v sigma)`, the last a sum of logs where the product leaves the normal range; `-inf` at
+/// `v <= 0` and `v = inf`.
 fn ln_pdf_value(dist: &LogNormal, v: f64) -> Option<f64> {
-    Some(dist.ln_pdf(v))
+    if v <= 0.0 || v.is_infinite() {
+        return Some(f64::NEG_INFINITY);
+    }
+    let sigma = dist.scale();
+    let z = standardise(dist.location(), sigma, v.ln());
+    let scale = v * sigma;
+    let ln_scale = if scale.is_normal() {
+        scale.ln()
+    } else {
+        v.ln() + sigma.ln()
+    };
+    Some(-0.5 * z * z - LN_SQRT_2PI - ln_scale)
 }
 
+/// The normal's cdf at `ln(v)`; `0` off the support (`v <= 0`).
 fn cdf_value(dist: &LogNormal, v: f64) -> Option<f64> {
-    Some(dist.cdf(v))
+    if v <= 0.0 {
+        Some(0.0)
+    } else {
+        Some(normal::cdf_at(dist.location(), dist.scale(), v.ln()))
+    }
 }
 
+/// The normal's sf at `ln(v)`; `1` off the support (`v <= 0`).
 fn sf_value(dist: &LogNormal, v: f64) -> Option<f64> {
-    Some(dist.sf(v))
+    if v <= 0.0 {
+        Some(1.0)
+    } else {
+        Some(normal::sf_at(dist.location(), dist.scale(), v.ln()))
+    }
 }
 
 /// The normal's stable log-cdf at `ln(v)`; `-inf` off the support (`v <= 0`).
@@ -139,13 +178,9 @@ fn ln_sf_value(dist: &LogNormal, v: f64) -> Option<f64> {
     }
 }
 
-/// Null outside `[0, 1]`; `statrs` panics there. The endpoints map to `0` and `+inf`.
+/// The normal's [`normal::ppf_at`] exponentiated; the endpoints map to `0` and `+inf`.
 fn ppf_value(dist: &LogNormal, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else {
-        Some(dist.inverse_cdf(q))
-    }
+    normal::ppf_at(dist.location(), dist.scale(), q).map(f64::exp)
 }
 
 /// The normal's [`normal::isf_at`] exponentiated, so the tail is solved on `q` itself rather than

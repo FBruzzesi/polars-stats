@@ -3,12 +3,14 @@ use std::f64::consts::{LN_2, SQRT_2};
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::{Continuous, ContinuousCDF, Normal};
+use statrs::consts::{LN_SQRT_2PI, SQRT_2PI};
+use statrs::distribution::Normal;
 use statrs::function::erf;
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::{
-    coerce_f64, validated_pair, value_keyed_ternary, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_unit_interval, standardise, unstandardise, validated_pair, value_keyed_ternary,
+    ParamDomain, ParamPair, ScalarParams,
 };
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -109,20 +111,42 @@ fn normal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
     )
 }
 
+fn ln_pdf_at(mu: f64, sigma: f64, x: f64) -> f64 {
+    let z = standardise(mu, sigma, x);
+    -0.5 * z * z - LN_SQRT_2PI - sigma.ln()
+}
+
+/// `exp(-z^2 / 2) / (sqrt(2 pi) sigma)` while both are normal floats, `exp` of the log density past either: the mass
+/// underflows from `|z| ~ 37.6`, where a small `sigma` keeps the density ordinary.
+fn pdf_at(mu: f64, sigma: f64, x: f64) -> f64 {
+    let z = standardise(mu, sigma, x);
+    let mass = (-0.5 * z * z).exp();
+    let normaliser = SQRT_2PI * sigma;
+    if mass.is_normal() && normaliser.is_normal() {
+        mass / normaliser
+    } else {
+        ln_pdf_at(mu, sigma, x).exp()
+    }
+}
+
 fn pdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.pdf(v))
+    let (mu, sigma) = mu_sigma(dist);
+    Some(pdf_at(mu, sigma, v))
 }
 
 fn ln_pdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.ln_pdf(v))
+    let (mu, sigma) = mu_sigma(dist);
+    Some(ln_pdf_at(mu, sigma, v))
 }
 
 fn cdf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.cdf(v))
+    let (mu, sigma) = mu_sigma(dist);
+    Some(cdf_at(mu, sigma, v))
 }
 
 fn sf_value(dist: &Normal, v: f64) -> Option<f64> {
-    Some(dist.sf(v))
+    let (mu, sigma) = mu_sigma(dist);
+    Some(sf_at(mu, sigma, v))
 }
 
 /// Past this `erfc(t)` is close to underflowing (`~1e-274` at `t = 25`, `0` near `t = 26.6`), so
@@ -160,15 +184,36 @@ fn mu_sigma(dist: &Normal) -> (f64, f64) {
     (mu, sigma)
 }
 
-/// `ln(cdf(x))` as `ln(0.5 erfc(-t))`, `t = (x - mu) / (sigma sqrt 2)`; on plain parameters, as are
-/// [`ln_sf_at`] and [`isf_at`], so `LogNormal` reaches them at `ln(v)` without building a `Normal`.
+/// `t = (x - mu) / (sigma sqrt 2)`, the argument of every tail below. It divides by `sqrt 2` last where `sigma sqrt 2` or
+/// the distance leaves the normal range; the single division rounds once less.
+fn erfc_argument(mu: f64, sigma: f64, x: f64) -> f64 {
+    let distance = x - mu;
+    let scale = sigma * SQRT_2;
+    if scale.is_normal() && distance.is_finite() {
+        distance / scale
+    } else {
+        standardise(mu, sigma, x) / SQRT_2
+    }
+}
+
+/// `cdf(x)` as `0.5 erfc(-t)`; on plain parameters, as are the other `_at` functions, so `LogNormal` reaches them at
+/// `ln(v)` without building a `Normal`.
+pub(crate) fn cdf_at(mu: f64, sigma: f64, x: f64) -> f64 {
+    0.5 * erf::erfc(-erfc_argument(mu, sigma, x))
+}
+
+pub(crate) fn sf_at(mu: f64, sigma: f64, x: f64) -> f64 {
+    0.5 * erf::erfc(erfc_argument(mu, sigma, x))
+}
+
+/// `ln(cdf(x))` as `ln(0.5 erfc(-t))`.
 pub(crate) fn ln_cdf_at(mu: f64, sigma: f64, x: f64) -> f64 {
-    ln_half_erfc(-((x - mu) / (sigma * SQRT_2)))
+    ln_half_erfc(-erfc_argument(mu, sigma, x))
 }
 
 /// `ln(sf(x))` as `ln(0.5 erfc(t))`.
 pub(crate) fn ln_sf_at(mu: f64, sigma: f64, x: f64) -> f64 {
-    ln_half_erfc((x - mu) / (sigma * SQRT_2))
+    ln_half_erfc(erfc_argument(mu, sigma, x))
 }
 
 fn ln_cdf_value(dist: &Normal, v: f64) -> Option<f64> {
@@ -181,32 +226,31 @@ fn ln_sf_value(dist: &Normal, v: f64) -> Option<f64> {
     Some(ln_sf_at(mu, sigma, v))
 }
 
-/// Null outside `[0, 1]`; the closed endpoints map to the infinite tails.
-fn ppf_value(dist: &Normal, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else if q == 0.0 {
-        Some(f64::NEG_INFINITY)
-    } else if q == 1.0 {
-        Some(f64::INFINITY)
+/// The inverse of [`erfc_argument`], `mu + sigma sqrt(2) t`, which takes `sqrt 2` on the same side.
+fn at_erfc_argument(mu: f64, sigma: f64, t: f64) -> f64 {
+    let scale = sigma * SQRT_2;
+    if scale.is_normal() {
+        unstandardise(mu, scale, t)
     } else {
-        Some(dist.inverse_cdf(q))
+        unstandardise(mu, sigma, SQRT_2 * t)
     }
+}
+
+/// `mu - sigma sqrt(2) erfc_inv(2q)`. Null outside `[0, 1]`; the closed endpoints map to the infinite tails.
+pub(crate) fn ppf_at(mu: f64, sigma: f64, q: f64) -> Option<f64> {
+    on_unit_interval(&|q| at_erfc_argument(mu, sigma, -erf::erfc_inv(2.0 * q)), q)
 }
 
 /// `mu + sigma sqrt(2) erfc_inv(2q)`, solved on `q` itself. `ppf(1 - q)` would hand `erfc_inv`
 /// the argument `2 - 2q`, which quantises the tail mass to `2.2e-16` before the inverse runs; the
 /// symmetry `z_(1-q) = -z_q` puts the sign on the scale instead. Endpoints reverse `ppf`'s.
 pub(crate) fn isf_at(mu: f64, sigma: f64, q: f64) -> Option<f64> {
-    if !(0.0..=1.0).contains(&q) {
-        None
-    } else if q == 0.0 {
-        Some(f64::INFINITY)
-    } else if q == 1.0 {
-        Some(f64::NEG_INFINITY)
-    } else {
-        Some(mu + sigma * SQRT_2 * erf::erfc_inv(2.0 * q))
-    }
+    on_unit_interval(&|q| at_erfc_argument(mu, sigma, erf::erfc_inv(2.0 * q)), q)
+}
+
+fn ppf_value(dist: &Normal, q: f64) -> Option<f64> {
+    let (mu, sigma) = mu_sigma(dist);
+    ppf_at(mu, sigma, q)
 }
 
 fn isf_value(dist: &Normal, q: f64) -> Option<f64> {

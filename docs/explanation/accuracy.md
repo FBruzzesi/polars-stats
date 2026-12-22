@@ -7,8 +7,8 @@ description: >-
 
 # Numerical accuracy
 
-The maths runs on [`statrs`](https://docs.rs/statrs), so for `Normal`, `LogNormal` and the `entropy` of `Beta`
-accuracy is largely inherited: where `statrs` is good, so is this library,
+The maths runs on [`statrs`](https://docs.rs/statrs), so for the `entropy` of `Beta`, and for the `erfc` and
+`erfc_inv` that `Normal` and `LogNormal` read, accuracy is inherited: where `statrs` is good, so is this library,
 and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
 are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
 structural. This page states the posture, the tolerances, and every limit worth knowing.
@@ -297,9 +297,6 @@ the contract at the bottom of this page, a bullet comes out of this list when a 
 
 * **`Beta.entropy` at very large shapes**: it is a difference of log-gamma and digamma terms that cancels:
   `3.5e-10` relative at `Beta(1e6, 1e6)`, `2.4e-9` at `Beta(3e5, 9.7e6)`.
-* **`LogNormal.pdf` underflows in a left-tail band**: it returns `0.0` across up to 49 decades where
-  the density is finite and representable: `LogNormal(0, 5).pdf(1.38e-87)` is `0.0` against a true
-  `2.11e-262`. `log_pdf` is exact there (`-602.55` at that point) and is the workaround.
 
 ## What to do if you find a defect
 

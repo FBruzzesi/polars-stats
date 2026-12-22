@@ -36,6 +36,8 @@ from polars_stats import (
     Gumbel,
     InverseGamma,
     Laplace,
+    LogNormal,
+    Normal,
     Pareto,
     Poisson,
     StudentsT,
@@ -1021,6 +1023,78 @@ def test_cauchy_inverses_keep_a_negative_zero_quantile_on_the_negative_side(regi
     got = pl.DataFrame({"q": [-0.0, 0.0]}).select(ppf=dist.ppf("q"), isf=dist.isf("q"))
     assert got["ppf"].to_list() == [-math.inf, -math.inf]
     assert got["isf"].to_list() == [math.inf, math.inf]
+
+
+# --------------------------------------------------------------------------------------------------
+# Normal and LogNormal: a parameter or a density factor outside `float64` beside an answer inside it.
+# `mpmath` at 60 digits.
+# --------------------------------------------------------------------------------------------------
+
+
+def _erfc_rel(method: Method) -> float:
+    """The tails hold `statrs`' `erfc`, `1e-10` relative at any `sigma`; the other methods do not read it."""
+    return 2e-10 if method in {"cdf", "sf", "log_cdf", "log_sf"} else 1e-12
+
+
+# `(mu, sigma, method, point, expected)`.
+_NORMAL_EXTREME: list[tuple[float, float, Method, float, float]] = [
+    # `sigma * sqrt(2)` overflows.
+    (0.0, 1.5e308, "ppf", 0.5, 0.0),
+    (0.0, 1.5e308, "isf", 0.5, 0.0),
+    (0.0, 1.5e308, "ppf", 0.6, 3.8002065470369962e307),
+    (0.0, 1.5e308, "cdf", 1.5e308, 0.84134474606854295),
+    (0.0, 1.5e308, "sf", 1.5e308, 0.15865525393145705),
+    (0.0, 1.5e308, "log_cdf", 1.5e308, -0.17275377902344989),
+    (0.0, 1.5e308, "pdf", 0.0, 2.6596152026762178e-309),
+    # `sigma * sqrt(2)` is subnormal.
+    (0.0, 5e-324, "cdf", 5e-324, 0.84134474606854295),
+    (0.0, 5e-324, "log_sf", 5e-324, -1.8410216450092635),
+    # `x - mu` overflows.
+    (1e308, 1e308, "cdf", -1e308, 0.022750131948179207),
+    (1e308, 1e308, "log_sf", -1e308, -0.023012909328963488),
+    (1e308, 1e308, "log_pdf", -1e308, -712.11514717537074),
+    (1e308, 1e308, "pdf", -1e308, 5.3990966513188051e-310),
+    # `exp(-z^2 / 2)` underflows.
+    (0.0, 1e-300, "pdf", 39e-300, 2.0890872494294786e-31),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("mu", "sigma", "method", "point", "expected"), _NORMAL_EXTREME)
+def test_normal_answers_where_an_intermediate_leaves_float64(
+    regime: Regime, mu: float, sigma: float, method: Method, point: float, expected: float
+) -> None:
+    """The answer is representable in every row; only the quantity its comment names is not."""
+    _assert_answers(_spelled(Normal, regime, mu, sigma), method, point, expected, rel=_erfc_rel(method))
+
+
+# `(mu, sigma, method, point, expected)`.
+_LOGNORMAL_EXTREME: list[tuple[float, float, Method, float, float]] = [
+    (0.0, 1.5e308, "ppf", 0.5, 1.0),
+    (0.0, 1.5e308, "isf", 0.5, 1.0),
+    (-1.5e308, 1.5e308, "cdf", 1.0, 0.84134474606854295),
+    (-1.5e308, 1.5e308, "sf", 1.0, 0.15865525393145705),
+    (-1.5e308, 1.5e308, "log_cdf", 1.0, -0.17275377902344989),
+    (-1.5e308, 1.5e308, "log_sf", 1.0, -1.8410216450092635),
+    (0.0, 1.5e308, "pdf", 2.0, 1.3298076013381089e-309),
+    # `x * sigma` underflows, then overflows.
+    (0.0, 1e-300, "pdf", 1e-300, 0.0),
+    (0.0, 1e-300, "log_pdf", 1e-300, -math.inf),
+    (0.0, 1e200, "log_pdf", 1e200, -921.95297573082295),
+    # `exp(-z^2 / 2)` underflows.
+    (0.0, 5.0, "pdf", 1.38e-87, 2.0733810257863552e-262),
+    # `x * sqrt(2 pi)` is subnormal beside a normal `x * sqrt(2 pi) * sigma`.
+    (0.0, 1e20, "pdf", 1e-320, 3.9894672180240572e299),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("mu", "sigma", "method", "point", "expected"), _LOGNORMAL_EXTREME)
+def test_lognormal_answers_where_an_intermediate_leaves_float64(
+    regime: Regime, mu: float, sigma: float, method: Method, point: float, expected: float
+) -> None:
+    """The answer is the density, probability or quantile itself, `0` and `-inf` only where it leaves `float64`."""
+    _assert_answers(_spelled(LogNormal, regime, mu, sigma), method, point, expected, rel=_erfc_rel(method))
 
 
 # --------------------------------------------------------------------------------------------------
