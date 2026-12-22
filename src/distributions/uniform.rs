@@ -26,11 +26,8 @@ impl PairDomain for Bounds {
     }
 }
 
-/// The samplers' per-row state: the bounds themselves, checked.
-fn checked_bounds(min: f64, max: f64) -> PolarsResult<(f64, f64)> {
-    MIN.check(min)?;
-    MAX.check(max)?;
-    Bounds::check(min, max)?;
+/// The samplers' state: the bounds themselves, which the parameter pass has checked.
+fn bounds(min: f64, max: f64) -> PolarsResult<(f64, f64)> {
     Ok((min, max))
 }
 
@@ -328,7 +325,7 @@ fn uniform_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Serie
         coerce_f64,
         coerce_f64,
         UniformParams::check_columns,
-        checked_bounds,
+        bounds,
         draw,
     )
 }
@@ -338,7 +335,7 @@ fn uniform_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<UniformParams>,
 ) -> PolarsResult<Series> {
-    let bounds = checked_bounds(kwargs.params.min, kwargs.params.max)?;
+    let bounds = kwargs.params.build(bounds)?;
     sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&bounds, rng))
 }
 
@@ -347,7 +344,7 @@ fn uniform_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<UniformParams>,
 ) -> PolarsResult<Series> {
-    let bounds = checked_bounds(kwargs.params.min, kwargs.params.max)?;
+    let bounds = kwargs.params.build(bounds)?;
     samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
         draw(&bounds, rng)
     })
@@ -361,7 +358,7 @@ fn uniform_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Ser
         coerce_f64,
         coerce_f64,
         UniformParams::check_columns,
-        checked_bounds,
+        bounds,
         draw,
     )
 }

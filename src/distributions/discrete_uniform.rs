@@ -103,7 +103,7 @@ struct Support {
 }
 
 fn build_support(min: i64, max: i64) -> PolarsResult<Support> {
-    build_dist(min, max)?;
+    Bounds::check(min, max)?;
     let n = (max as i128 - min as i128 + 1) as f64;
     Ok(Support { min, max, n })
 }
