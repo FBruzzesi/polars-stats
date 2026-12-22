@@ -255,26 +255,20 @@ def register_plugin(
     )
 
 
-def expm1(t: pl.Expr) -> pl.Expr:
-    """`exp(t) - 1` as `2 exp(t / 2) sinh(t / 2)`, which has no cancelling subtraction.
-
-    Polars exposes no `expm1`, and the literal form cancels to `0` below `|t| ~ 1.1e-16`. `sinh(t / 2)`
-    overflows above `|t| ~ 1420`; for `t > 0` the true answer overflows first, for `t < 0` callers that
-    reach the far tail pick their own crossover.
-    """
-    half = t / 2
-    return 2 * half.exp() * half.sinh()
+_SINH_CAP = 700.0
+"""Below the overflow of `sinh`, near `710.5`."""
 
 
 def log_abs_expm1(t: pl.Expr) -> pl.Expr:
-    """`log|exp(t) - 1|` as `log(2) + t / 2 + log|sinh(t / 2)|`, `expm1`'s identity read on the log scale.
+    """`log|exp(t) - 1|` as `log(2) + t / 2 + log|sinh(t / 2)|`, which has no cancelling subtraction.
 
-    Each term is large exactly where the answer is large, so rounding stays relative where
-    `expm1(t).log()` would round the answer's own magnitude away. For `t < 0` this is the log of the
-    complement `1 - exp(t)`.
+    Polars exposes no `expm1`, and the literal form cancels to `log(0)` below `|t| ~ 1.1e-16`. Each term is large
+    exactly where the answer is large, so rounding stays relative. `sinh(t / 2)` overflows above `t ~ 1420`, so it is
+    read at `t / 2` capped, where `log(2 sinh(h))` is `h` to every digit, and the excess is added back.
     """
     half = t / 2
-    return math.log(2.0) + half + half.sinh().abs().log()
+    capped = half.clip(upper_bound=_SINH_CAP)
+    return math.log(2.0) + half + capped.sinh().abs().log() + (half - capped)
 
 
 def _pair_or_struct(

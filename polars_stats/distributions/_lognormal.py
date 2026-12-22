@@ -3,20 +3,23 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
+import polars as pl
+
 from polars_stats.distributions._base import (
     ContinuousDistribution,
     as_float64,
     coerce_float,
-    expm1,
     log_abs_expm1,
     scalar_float,
     scalar_kwargs,
 )
 
 if TYPE_CHECKING:
-    import polars as pl
-
     from polars_stats._typing import DistributionName, IntoExprColumn
+
+
+_SMALL_SIGMA = 1e-8
+"""Below this `exp(sigma ** 2) - 1` is `sigma ** 2` to every digit, and the square can underflow."""
 
 
 class LogNormal(ContinuousDistribution):
@@ -73,13 +76,19 @@ class LogNormal(ContinuousDistribution):
         """Expected value, ``exp(mu + sigma ** 2 / 2)``."""
         return self._moment((self._mu_f64 + self._half_sigma_sq).exp())
 
+    @property
+    def _log_std(self) -> pl.Expr:
+        """``0.5 * log(exp(sigma ** 2) - 1) + mu + sigma ** 2 / 2``, finite where a factor of the moment is not."""
+        sigma = as_float64(self._sigma)
+        half_log_expm1 = pl.when(sigma < _SMALL_SIGMA).then(sigma.log()).otherwise(0.5 * log_abs_expm1(self._sigma_sq))
+        return half_log_expm1 + self._mu_f64 + self._half_sigma_sq
+
     def variance(self) -> pl.Expr:
         """Variance, ``(exp(sigma ** 2) - 1) * exp(2 * mu + sigma ** 2)``.
 
-        The leading factor goes through `expm1`: the literal ``exp(sigma ** 2) - 1`` cancels for a small
-        ``sigma``. No cut-over is needed, the argument is positive.
+        Read as the exponential of twice the log of `std`: one factor can overflow while the other underflows.
         """
-        return self._moment(expm1(self._sigma_sq) * (2 * self._mu_f64 + self._sigma_sq).exp())
+        return self._moment((2 * self._log_std).exp())
 
     def std(self) -> pl.Expr:
         """Standard deviation, ``exp(0.5 * log(exp(sigma ** 2) - 1) + mu + sigma ** 2 / 2)``.
@@ -88,7 +97,7 @@ class LogNormal(ContinuousDistribution):
         *there*), the standard deviation only above ``sigma ~ 26.6``. ``std() ** 2`` and ``variance()`` are
         therefore not interchangeable at a large ``sigma``.
         """
-        return self._moment((0.5 * log_abs_expm1(self._sigma_sq) + self._mu_f64 + self._half_sigma_sq).exp())
+        return self._moment(self._log_std.exp())
 
     def median(self) -> pl.Expr:
         """Median, ``exp(mu)``."""
