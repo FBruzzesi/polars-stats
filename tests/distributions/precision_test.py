@@ -282,10 +282,11 @@ def test_beta_isf_solves_on_its_level_rather_than_one_minus_it(q: float, rel: fl
 
 @pytest.mark.parametrize("regime", DRIVER_REGIMES)
 def test_beta_tails_answer_at_a_shape_near_the_float_ceiling(regime: Regime) -> None:
-    """`Beta(1e10, 9.1e307)` has its mean at `1.1e-298`: `1e-300` is a hundredth of it, `1e5` deviations below."""
+    """`Beta(1e10, 9.1e307)` has its mean at `1.1e-298`; `Beta(2, b)` there is `Gamma(2)` in `b x`, bulk included."""
     dist = _spelled(Beta, regime, 1e10, 9.1e307)
     _assert_answers(dist, "cdf", 1e-300, 0.0)
     _assert_answers(dist, "sf", 1e-300, 1.0)
+    _assert_answers(_spelled(Beta, regime, 2.0, 1.7e308), "cdf", 1e-308, 0.5067544850576163)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -1051,6 +1052,13 @@ def test_cauchy_logs_keep_the_smallest_scale_where_the_distance_overflows(regime
     dist = _spelled(Cauchy, regime, 1.5e308, 5e-324)
     _assert_answers(dist, "log_cdf", -1.5e308, -1455.8796227380648)
     _assert_answers(dist, "log_pdf", -1.5e308, -2166.174443668899)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_cauchy_quantile_survives_an_offset_that_loc_brings_back(regime: Regime) -> None:
+    """`scale * z` is `3.2e308` in magnitude, the quantile itself is representable."""
+    _assert_answers(_spelled(Cauchy, regime, -1.5e308, 5e307), "ppf", 0.95, 1.6568757573375187e308)
+    _assert_answers(_spelled(Cauchy, regime, 1.5e308, 5e307), "isf", 0.95, -1.6568757573375187e308)
 
 
 @pytest.mark.parametrize("cls", [Cauchy, Normal], ids=["cauchy", "normal"])
@@ -2275,6 +2283,23 @@ def test_students_t_reaches_the_normal_at_a_large_dof(
     _assert_answers(dist, "log_cdf", -40.0, log_cdf_40)
     _assert_answers(dist, "ppf", 1e-10, ppf)
     _assert_answers(dist, "isf", 1e-10, -ppf)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize("dof", [0.99e270, 1e270, 1e300, 1.7e308])
+def test_students_t_quantile_next_to_the_median_is_the_normal_one_at_a_huge_dof(regime: Regime, dof: float) -> None:
+    """`t^2 / dof` is subnormal there, down to `0`. `mpmath` at 60 digits."""
+    dist = _spelled(StudentsT, regime, dof, 0.0, 1.0)
+    _assert_answers(dist, "ppf", 0.5 - 2.0**-54, -1.3914582123358835e-16)
+    _assert_answers(dist, "isf", 0.4999999, 2.5066282747031065e-07)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+def test_students_t_quantile_survives_an_offset_that_loc_brings_back(regime: Regime) -> None:
+    """`scale * |t|` overflows, with `|t|` representable and, at a small `dof`, only its logarithm so."""
+    _assert_answers(_spelled(StudentsT, regime, 3.0, -1e308, 1e308), "ppf", 0.95, 1.3533634348018229e308)
+    _assert_answers(_spelled(StudentsT, regime, 3.0, 1e308, 1e308), "isf", 0.95, -1.3533634348018229e308)
+    _assert_answers(_spelled(StudentsT, regime, 0.01, 1.5e308, 0.9), "ppf", 4e-4, -7.1812915324984975e307)
 
 
 # `StudentsT(3)` two scales below `loc`, where `value - loc = -2e308` overflows. `mpmath` at 60 digits.

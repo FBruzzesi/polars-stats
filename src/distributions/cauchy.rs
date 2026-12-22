@@ -7,7 +7,7 @@ use statrs::consts::LN_PI;
 use statrs::distribution::Cauchy;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, standardise, validated_pair,
+    coerce_f64, on_the_line, on_unit_interval, standardise, unstandardise, validated_pair,
     value_keyed_derived_ternary, ParamDomain, ParamPair, ScalarParams, UndividedZ,
 };
 use crate::rng::{
@@ -155,12 +155,12 @@ pub(super) fn standard_quantile(q: f64) -> f64 {
 }
 
 fn derive_ppf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |q: f64| loc + scale * standard_quantile(q)
+    move |q: f64| unstandardise(loc, scale, standard_quantile(q))
 }
 
 /// `isf(q) = ppf(1 - q)` through the symmetry `2 loc - ppf(q)`, solved on `q` itself.
 fn derive_isf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
-    move |q: f64| loc - scale * standard_quantile(q)
+    move |q: f64| unstandardise(loc, scale, -standard_quantile(q))
 }
 
 #[polars_expr(output_type=Float64)]

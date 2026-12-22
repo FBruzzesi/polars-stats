@@ -67,6 +67,10 @@ const FAR_FROM_LN_RATIO: f64 = 690.0; // keep in sync with `tools/accuracy/audit
 /// The largest `r` whose `ln` is not above [`FAR_FROM_LN_RATIO`], so a normal `r` is classified without its `ln`.
 const FAR_FROM_RATIO: f64 = 4.604_606_404_783_251e299;
 
+/// From this `dof` on the quantile is the normal's, which it matches to `O(1 / dof)`: past `~1e275` the ratio `t^2 / dof`
+/// the solver reads is subnormal next to the median.
+const NORMAL_QUANTILE_FROM_DOF: f64 = 1e270;
+
 /// `r = t^2 / dof` at a standardised point `t`: itself up to [`FAR_FROM_LN_RATIO`], its logarithm past it.
 #[derive(Clone, Copy)]
 enum Ratio {
@@ -211,6 +215,8 @@ impl StandardT {
             Magnitude::Value((1.0 - 2.0 * p) / (2.0 * p * (1.0 - p)).sqrt())
         } else if self.dof == 4.0 {
             Magnitude::Value(quartic_quantile_magnitude(p))
+        } else if self.dof >= NORMAL_QUANTILE_FROM_DOF {
+            Magnitude::Value(SQRT_2 * erfc_inv(2.0 * p))
         } else {
             let equation = QuantileEquation::at(p);
             let ln_t = self.ln_quantile_magnitude(p, equation);
@@ -351,6 +357,7 @@ fn quartic_quantile_magnitude(p: f64) -> f64 {
 }
 
 /// A standard quantile's magnitude, or its logarithm where `|t|` overflows while `scale |t|` may not.
+#[derive(Clone, Copy)]
 enum Magnitude {
     Value(f64),
     Log(f64),
@@ -361,6 +368,13 @@ impl Magnitude {
         match self {
             Self::Value(t) => scale * t,
             Self::Log(ln_t) => scale_exp(scale, ln_t),
+        }
+    }
+
+    fn halved(self) -> Self {
+        match self {
+            Self::Value(t) => Self::Value(0.5 * t),
+            Self::Log(ln_t) => Self::Log(ln_t - LN_2),
         }
     }
 }
@@ -421,12 +435,21 @@ impl<'s> ScaledT<'s> {
         }
     }
 
-    /// `ppf(q) - loc`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`); `isf(q) - loc` is its negation.
-    fn quantile_offset(&self, q: f64) -> f64 {
-        if q <= 0.5 {
-            -self.standard.quantile_magnitude(q).scaled(self.scale)
+    /// The point where `tail` is `q`, solved on `min(q, 1 - q)` (exact by Sterbenz past `1/2`). It is summed at half
+    /// size where `scale |t|` overflows, since `loc` may bring it back.
+    fn quantile(&self, tail: Tail, q: f64) -> f64 {
+        let (tail, p) = if q <= 0.5 {
+            (tail, q)
         } else {
-            self.standard.quantile_magnitude(1.0 - q).scaled(self.scale)
+            (tail.complement(), 1.0 - q)
+        };
+        let sign = if tail == Tail::Lower { -1.0 } else { 1.0 };
+        let magnitude = self.standard.quantile_magnitude(p);
+        let offset = sign * magnitude.scaled(self.scale);
+        if offset.is_finite() {
+            self.loc + offset
+        } else {
+            2.0 * (0.5 * self.loc + sign * magnitude.halved().scaled(self.scale))
         }
     }
 
@@ -463,12 +486,12 @@ fn ln_sf_value(dist: &ScaledT, v: f64) -> Option<f64> {
 }
 
 fn ppf_value(dist: &ScaledT, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| dist.loc + dist.quantile_offset(q), q)
+    on_unit_interval(&|q| dist.quantile(Tail::Lower, q), q)
 }
 
 /// `isf(q) = ppf(1 - q)` through the symmetry `2 loc - ppf(q)`, solved on `q` itself.
 fn isf_value(dist: &ScaledT, q: f64) -> Option<f64> {
-    on_unit_interval(&|q| dist.loc - dist.quantile_offset(q), q)
+    on_unit_interval(&|q| dist.quantile(Tail::Upper, q), q)
 }
 
 fn value_keyed(

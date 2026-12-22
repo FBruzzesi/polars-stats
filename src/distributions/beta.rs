@@ -275,10 +275,9 @@ impl IncompleteBeta {
     /// The point is oriented as `(shape, other_shape, u) = (a, b, x)` or `(b, a, y)`, so the tail evaluated there is
     /// never formed as a complement. Where the side `u < (shape + 1) / (a + b + 2)` has `shape <= 1`, that tail can
     /// sit next to `1` with its complement carrying the answer, so the power series gives both; there `u < 2/3`,
-    /// which bounds the series' length. The side is read off the smaller of `x` and `y`, since the larger one has
-    /// rounded, to `1` next to that bound. Otherwise the side below the mean, `lambda >= 0`, has `shape > 1` (the two
-    /// sides differ only where both shapes are), its tail is below `1 - e^-1`, and the continued fraction times the
-    /// prefactor gives it.
+    /// which bounds the series' length. The side is read off the smaller of `x` and `y`: the larger one has rounded.
+    /// Otherwise the side below the mean, `lambda >= 0`, has `shape > 1` (the two sides differ only where both shapes
+    /// are), its tail is below `1 - e^-1`, and the continued fraction times the prefactor gives it.
     pub(super) fn tails(&self, x: f64, y: f64) -> Tails {
         let (a, b) = (self.a, self.b);
         if x == 0.0 || y == 0.0 {
@@ -504,14 +503,19 @@ fn continued_fraction(a: f64, b: f64, x: f64, y: f64, lambda: f64) -> f64 {
     for m in 1..MAX_TERMS {
         let n = f64::from(m);
         let t = n / a;
-        let scaled = n * (b - n);
-        let w = if scaled.is_finite() {
-            scaled * x
+        let product = n * (b - n);
+        let w = if product.is_finite() {
+            product * x
         } else {
             n * ((b - n) * x)
         };
         let e = a / s;
-        let alpha = growth * (growth + c0) * e * e * (w * x);
+        let lead = growth * (growth + c0);
+        let alpha = if lead.is_finite() {
+            lead * e * e * (w * x)
+        } else {
+            growth * ((growth + c0) * x) * e * e * w
+        };
         let e = (t + 1.0) / (c1 + t + t);
         let beta = n + w / s + e * (c + n * y_plus_one);
         growth = t + 1.0;
