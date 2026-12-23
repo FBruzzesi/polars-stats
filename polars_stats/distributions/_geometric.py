@@ -8,7 +8,7 @@ import polars as pl
 from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class Geometric(DiscreteDistribution):
@@ -33,7 +33,7 @@ class Geometric(DiscreteDistribution):
     _p: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "geometric"
 
-    def __init__(self, p: float | IntoExprColumn) -> None:
+    def __init__(self, p: IntoFloatExpr) -> None:
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
 

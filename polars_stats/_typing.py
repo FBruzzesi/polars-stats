@@ -3,13 +3,31 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
-    from typing import Literal
+    from typing import Literal, Protocol
 
     import polars as pl
     from polars.datatypes import DataType, DataTypeClass
 
     IntoExprColumn: TypeAlias = pl.Expr | str | pl.Series
     PolarsDataType: TypeAlias = DataType | DataTypeClass
+
+    class NumpyInteger(Protocol):
+        """An `np.integer` scalar, matched by shape because numpy is not a dependency."""
+
+        def __index__(self) -> int: ...
+        def item(self) -> int: ...
+
+    class NumpyFloating(Protocol):
+        """An `np.floating` scalar, matched by shape because numpy is not a dependency."""
+
+        def __float__(self) -> float: ...
+        def item(self) -> float: ...
+
+    IntoIntExpr: TypeAlias = int | NumpyInteger | IntoExprColumn
+    """What an integer parameter accepts."""
+
+    IntoFloatExpr: TypeAlias = float | NumpyInteger | NumpyFloating | IntoExprColumn
+    """What a float parameter or a method argument accepts."""
 
     DistributionName: TypeAlias = Literal[
         "bernoulli",

@@ -8,7 +8,7 @@ from polars_stats.distributions._base import DiscreteDistribution, coerce_float,
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class NegativeBinomial(DiscreteDistribution):
@@ -36,7 +36,7 @@ class NegativeBinomial(DiscreteDistribution):
     _p: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "negativebinomial"
 
-    def __init__(self, r: float | IntoExprColumn, p: float | IntoExprColumn) -> None:
+    def __init__(self, r: IntoFloatExpr, p: IntoFloatExpr) -> None:
         self._r = coerce_float(r, name="r")
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(r=scalar_float(r), p=scalar_float(p))

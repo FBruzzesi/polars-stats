@@ -14,7 +14,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 _ROOT_ONE_TWELFTH = math.sqrt(ONE_TWELFTH)
 """`1 / sqrt(12)`, multiplied by for the reason `ONE_TWELFTH` is."""
@@ -42,7 +42,7 @@ class Uniform(ContinuousDistribution):
     _max: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "uniform"
 
-    def __init__(self, min: float | IntoExprColumn, max: float | IntoExprColumn) -> None:  # noqa: A002
+    def __init__(self, min: IntoFloatExpr, max: IntoFloatExpr) -> None:  # noqa: A002
         self._min = coerce_float(min, name="min")
         self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))

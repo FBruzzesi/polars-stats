@@ -1,22 +1,27 @@
 from __future__ import annotations
 
 import inspect
+import operator
 from abc import ABC, abstractmethod
+from numbers import Integral, Real
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, overload
+from typing import TYPE_CHECKING, ClassVar, Literal, overload
 
 import polars as pl
 from polars.exceptions import PolarsError
 from polars.plugins import register_plugin_function
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from typing_extensions import TypeIs
 
     from polars_stats._typing import (
         DistributionName,
         IntoExprColumn,
+        IntoFloatExpr,
+        IntoIntExpr,
+        NumpyInteger,
         ParamFunction,
         PluginFunction,
         PolarsDataType,
@@ -100,27 +105,31 @@ def row_index_expr(params: Iterable[pl.Expr]) -> pl.Expr:
     return pl.int_range(0, pl.max_horizontal(pl.len(), *spans), dtype=pl.UInt64).alias(_ROW_INDEX_NAME)
 
 
-def _is_number(value: object) -> TypeGuard[int | float]:
-    """A plain `int` or `float`; `bool` is neither, though it subclasses `int`."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _is_int(value: object) -> TypeGuard[int]:
-    return _is_number(value) and isinstance(value, int)
+def _python_number(value: object) -> int | float | None:
+    """`value` as the equal `int` or `float` if it is a real number, numpy's included, else `None`; a `bool` is not."""
+    # Exact types: `isinstance` would let `np.float64`, a `float` subclass, through unconverted.
+    if type(value) is int or type(value) is float:
+        return value
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, Integral):
+        # numpy registers `timedelta64` as an `Integral`, but gives it no `__index__`.
+        return operator.index(value) if hasattr(value, "__index__") else None
+    return float(value) if isinstance(value, Real) else None
 
 
 def _coerce(
-    value: float | IntoExprColumn,
+    value: IntoFloatExpr,
     *,
     name: str,
     scalar_label: str,
-    scalar_types: type | tuple[type, ...],
+    to_scalar: Callable[[object], float | None],
     dtype: PolarsDataType | None = None,
 ) -> pl.Expr:
     """Coerce a scalar or `IntoExprColumn` input into a `pl.Expr`.
 
     A `pl.Expr` passes through, a `str` becomes `pl.col(name)`, a `pl.Series` becomes `pl.lit(series)`,
-    and a Python scalar of `scalar_types` becomes `pl.lit(value, dtype)`. `bool` is always rejected.
+    and a scalar becomes `pl.lit(to_scalar(value), dtype)`, or raises `TypeError` where that is `None`.
 
     A constant stays length 1: row alignment belongs to the plugin (`align_inputs`), so an expression
     built only from constants is a scalar column with polars' own semantics (height 1 under `select`,
@@ -132,27 +141,25 @@ def _coerce(
         return pl.col(value)
     if isinstance(value, pl.Series):
         return pl.lit(value)
-    if _is_number(value) and isinstance(value, scalar_types):
-        return pl.lit(value, dtype=dtype)
+    if (scalar := to_scalar(value)) is not None:
+        return pl.lit(scalar, dtype=dtype)
     msg = f"{name} should be {scalar_label} or IntoExprColumn (pl.Expr, str, pl.Series), found {type(value)}"
     raise TypeError(msg)
 
 
-def coerce_float(value: float | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_float(value: IntoFloatExpr, *, name: str) -> pl.Expr:
     """Coerce a float parameter (`mu`, `sigma`, `p`, ...).
 
     An `int` is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`; a `bool` raises `TypeError`.
     """
-    if _is_int(value):
-        value = float(value)
-    return _coerce(value, name=name, scalar_label="a number (int or float)", scalar_types=float, dtype=pl.Float64())
+    return _coerce(value, name=name, scalar_label="a number (int or float)", to_scalar=scalar_float, dtype=pl.Float64())
 
 
 _MAX_WIRE_INT = 2**63 - 1
 """Largest integer that reaches a plugin: kwargs cross FFI as pickle, whose integers are `i64`."""
 
 
-def coerce_count(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_count(value: IntoIntExpr, *, name: str) -> pl.Expr:
     """Coerce a count parameter into a `UInt64` literal or a column the plugin widens to `UInt64`.
 
     The one parameter whose *value* is judged at construction: a Python `int` outside
@@ -166,10 +173,10 @@ def coerce_count(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
         if trials > _MAX_WIRE_INT:
             msg = f"{name} must be at most {_MAX_WIRE_INT} as a Python int, got {trials}: pass a column instead"
             raise ValueError(msg)
-    return _coerce(value, name=name, scalar_label="an int", scalar_types=int, dtype=pl.UInt64())
+    return _coerce(value, name=name, scalar_label="an int", to_scalar=scalar_int, dtype=pl.UInt64())
 
 
-def coerce_int(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
+def coerce_int(value: IntoIntExpr, *, name: str) -> pl.Expr:
     """Coerce a signed integer parameter into an `Int64` literal or a column the plugin widens to `Int64`.
 
     A Python `int` outside `Int64` raises `ValueError` at construction, as `coerce_count` does.
@@ -177,17 +184,17 @@ def coerce_int(value: int | IntoExprColumn, *, name: str) -> pl.Expr:
     if (bound := scalar_int(value)) is not None and not -(2**63) <= bound <= _MAX_WIRE_INT:
         msg = f"{name} must be in [{-(2**63)}, {_MAX_WIRE_INT}] as a Python int, got {bound}: pass a column instead"
         raise ValueError(msg)
-    return _coerce(value, name=name, scalar_label="an int", scalar_types=int, dtype=pl.Int64())
+    return _coerce(value, name=name, scalar_label="an int", to_scalar=scalar_int, dtype=pl.Int64())
 
 
-def scalar_float(value: float | IntoExprColumn) -> float | None:
-    """`value` as a `float` if it is a plain numeric scalar, else `None`."""
-    return float(value) if _is_number(value) else None
+def scalar_float(value: object) -> float | None:
+    """`value` as a `float` if it is a real number, else `None`."""
+    return None if (scalar := _python_number(value)) is None else float(scalar)
 
 
-def scalar_int(value: int | IntoExprColumn) -> int | None:
-    """`value` if it is a plain `int` (not a `bool`), else `None`."""
-    return value if _is_int(value) else None
+def scalar_int(value: object) -> int | None:
+    """`value` as an `int` if it is an integer, else `None`."""
+    return scalar if isinstance(scalar := _python_number(value), int) else None
 
 
 def scalar_kwargs(**params: float | None) -> dict[str, float | int] | None:
@@ -201,14 +208,14 @@ def scalar_kwargs(**params: float | None) -> dict[str, float | int] | None:
     )
 
 
-def as_expr(value: float | IntoExprColumn) -> pl.Expr:
-    """Coerce a value-keyed method input (`value` / `quantile`); an `int` or `float` scalar is accepted."""
-    return _coerce(value, name="value", scalar_label="a number (int or float)", scalar_types=(int, float))
+def as_expr(value: IntoFloatExpr) -> pl.Expr:
+    """Coerce a value-keyed method input (`value` / `quantile`)."""
+    return _coerce(value, name="value", scalar_label="a number (int or float)", to_scalar=_python_number)
 
 
 def _checked_int(value: object, *, name: str, expected: str = "an int") -> int:
-    if _is_int(value):
-        return value
+    if (number := scalar_int(value)) is not None:
+        return number
     msg = f"{name} should be {expected}, found {type(value)}"
     raise TypeError(msg)
 
@@ -321,7 +328,7 @@ class _UnivariateDistribution(ABC):
             params = ", ".join(f"{name}={expr!s}" for name, expr in zip(names, self._param_exprs, strict=True))
         return f"{cls.__name__}({params})"
 
-    def sample(self, seed: int | None = None) -> pl.Expr:
+    def sample(self, seed: int | NumpyInteger | None = None) -> pl.Expr:
         """Draw one random variate per row.
 
         Output length follows the surrounding context (frame length under `select` / `with_columns`,
@@ -362,7 +369,7 @@ class _UnivariateDistribution(ABC):
         """
         return self._draw("sample", seed=_checked_seed(seed))
 
-    def samples(self, size: int, seed: int | None = None) -> pl.Expr:
+    def samples(self, size: int | NumpyInteger, seed: int | NumpyInteger | None = None) -> pl.Expr:
         """Draw `size` random variates per row, as `Array(inner=<element dtype>, shape=size)`.
 
         Each row's draws are consecutive values from one per-row stream keyed by `seed` and the row's
@@ -395,7 +402,7 @@ class _UnivariateDistribution(ABC):
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 
-    def sample_series(self, size: int, seed: int | None = None) -> pl.Series:
+    def sample_series(self, size: int | NumpyInteger, seed: int | NumpyInteger | None = None) -> pl.Series:
         """Draw `size` random variates, eagerly, as a `pl.Series` named `"sample"`.
 
         Bit-identical to `sample(seed)` evaluated on a `size`-row frame, values, name and dtype
@@ -481,14 +488,14 @@ class _UnivariateDistribution(ABC):
         """
         return pl.when(self._validated_params.is_not_null()).then(formula)
 
-    def cdf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def cdf(self, value: IntoFloatExpr) -> pl.Expr:
         """Cumulative distribution function, `P(X <= value)`. Nulls and NaNs in `value` are propagated."""
         return self._cdf(as_expr(value))
 
     def _cdf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("cdf", value)
 
-    def log_cdf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def log_cdf(self, value: IntoFloatExpr) -> pl.Expr:
         """Natural logarithm of the cdf. Nulls and NaNs in `value` are propagated."""
         return self._log_cdf(as_expr(value))
 
@@ -496,21 +503,21 @@ class _UnivariateDistribution(ABC):
         """`<name>_ln_cdf`, a stable form; a distribution without one overrides with `self._cdf(value).log()`."""
         return self._value_plugin("ln_cdf", value)
 
-    def sf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def sf(self, value: IntoFloatExpr) -> pl.Expr:
         """Survival function, `P(X > value) = 1 - cdf(value)`. Nulls and NaNs in `value` are propagated."""
         return self._sf(as_expr(value))
 
     def _sf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("sf", value)
 
-    def log_sf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def log_sf(self, value: IntoFloatExpr) -> pl.Expr:
         """Natural logarithm of the survival function. Nulls and NaNs in `value` are propagated."""
         return self._log_sf(as_expr(value))
 
     def _log_sf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("ln_sf", value)
 
-    def ppf(self, quantile: float | IntoExprColumn) -> pl.Expr:
+    def ppf(self, quantile: IntoFloatExpr) -> pl.Expr:
         """Percent point function (inverse cdf).
 
         A `quantile` outside `[0, 1]` yields **null**. Nulls are propagated and a `NaN` quantile yields
@@ -521,7 +528,7 @@ class _UnivariateDistribution(ABC):
     def _ppf(self, quantile: pl.Expr) -> pl.Expr:
         return self._value_plugin("ppf", quantile)
 
-    def isf(self, quantile: float | IntoExprColumn) -> pl.Expr:
+    def isf(self, quantile: IntoFloatExpr) -> pl.Expr:
         """Inverse survival function, the value `x` with `sf(x) == quantile`.
 
         Same domain contract as `ppf`, with the endpoints reversed: `quantile` outside `[0, 1]` yields
@@ -534,19 +541,15 @@ class _UnivariateDistribution(ABC):
         return self._value_plugin("isf", quantile)
 
     @overload
-    def interval(
-        self, confidence: float | IntoExprColumn, *, as_struct: Literal[False] = False
-    ) -> tuple[pl.Expr, pl.Expr]: ...
+    def interval(self, confidence: IntoFloatExpr, *, as_struct: Literal[False] = False) -> tuple[pl.Expr, pl.Expr]: ...
 
     @overload
-    def interval(self, confidence: float | IntoExprColumn, *, as_struct: Literal[True]) -> pl.Expr: ...
+    def interval(self, confidence: IntoFloatExpr, *, as_struct: Literal[True]) -> pl.Expr: ...
 
     @overload
-    def interval(self, confidence: float | IntoExprColumn, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
+    def interval(self, confidence: IntoFloatExpr, *, as_struct: bool) -> tuple[pl.Expr, pl.Expr] | pl.Expr: ...
 
-    def interval(
-        self, confidence: float | IntoExprColumn, *, as_struct: bool = False
-    ) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
+    def interval(self, confidence: IntoFloatExpr, *, as_struct: bool = False) -> tuple[pl.Expr, pl.Expr] | pl.Expr:
         """Equal-tailed interval, as two expressions named `interval_lower` and `interval_upper`.
 
         With `as_struct=True`, one struct expression named `interval`, with fields `lower` and `upper`.
@@ -592,11 +595,11 @@ class _UnivariateDistribution(ABC):
             │ {8.65102,11.34898} ┆ {6.080072,13.919928} │
             └────────────────────┴──────────────────────┘
         """
-        if _is_number(confidence):
-            if not 0 <= confidence <= 1:
-                msg = f"confidence must be in [0, 1], got {confidence}"
+        if (level := _python_number(confidence)) is not None:
+            if not 0 <= level <= 1:
+                msg = f"confidence must be in [0, 1], got {level}"
                 raise ValueError(msg)
-            tail = pl.lit((1 - confidence) / 2)
+            tail = pl.lit((1 - level) / 2)
         else:
             tail = register_plugin_function(
                 plugin_path=_LIB,
@@ -683,14 +686,14 @@ class _UnivariateDistribution(ABC):
 class DiscreteDistribution(_UnivariateDistribution, ABC):
     """Abstract base class for discrete univariate distributions."""
 
-    def pmf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def pmf(self, value: IntoFloatExpr) -> pl.Expr:
         """Probability mass function, `P(X = value)`. Nulls and NaNs in `value` are propagated."""
         return self._pmf(as_expr(value))
 
     def _pmf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("pmf", value)
 
-    def log_pmf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def log_pmf(self, value: IntoFloatExpr) -> pl.Expr:
         """Natural logarithm of the pmf. Nulls and NaNs in `value` are propagated."""
         return self._log_pmf(as_expr(value))
 
@@ -701,14 +704,14 @@ class DiscreteDistribution(_UnivariateDistribution, ABC):
 class ContinuousDistribution(_UnivariateDistribution, ABC):
     """Abstract base class for continuous univariate distributions."""
 
-    def pdf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def pdf(self, value: IntoFloatExpr) -> pl.Expr:
         """Probability density function evaluated at `value`. Nulls and NaNs in `value` are propagated."""
         return self._pdf(as_expr(value))
 
     def _pdf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("pdf", value)
 
-    def log_pdf(self, value: float | IntoExprColumn) -> pl.Expr:
+    def log_pdf(self, value: IntoFloatExpr) -> pl.Expr:
         """Natural logarithm of the pdf. Nulls and NaNs in `value` are propagated."""
         return self._log_pdf(as_expr(value))
 

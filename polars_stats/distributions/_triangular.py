@@ -14,7 +14,7 @@ from polars_stats.distributions._base import (
 )
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 # Multiplied by, never divided against: polars spells `column / 3` as a reciprocal multiply on some engine and
 # row-count combinations, which would make a moment depend on the frame's height.
@@ -50,9 +50,9 @@ class Triangular(ContinuousDistribution):
 
     def __init__(
         self,
-        min: float | IntoExprColumn,  # noqa: A002
-        mode: float | IntoExprColumn,
-        max: float | IntoExprColumn,  # noqa: A002
+        min: IntoFloatExpr,  # noqa: A002
+        mode: IntoFloatExpr,
+        max: IntoFloatExpr,  # noqa: A002
     ) -> None:
         self._min = coerce_float(min, name="min")
         self._mode = coerce_float(mode, name="mode")

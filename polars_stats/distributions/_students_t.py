@@ -16,7 +16,7 @@ from polars_stats.distributions._base import (
 )
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 _MEAN_DEFINED_ABOVE = 1
 """The largest `dof` with no mean."""
@@ -54,9 +54,9 @@ class StudentsT(ContinuousDistribution):
 
     def __init__(
         self,
-        dof: float | IntoExprColumn,
-        loc: float | IntoExprColumn = 0.0,
-        scale: float | IntoExprColumn = 1.0,
+        dof: IntoFloatExpr,
+        loc: IntoFloatExpr = 0.0,
+        scale: IntoFloatExpr = 1.0,
     ) -> None:
         self._dof = coerce_float(dof, name="dof")
         self._loc = coerce_float(loc, name="loc")
