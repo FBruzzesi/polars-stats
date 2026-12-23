@@ -78,7 +78,7 @@ jobs:
                 tests/*) typing=true test=true ;;
                 # test-latest runs it; the docs build and the type checkers exclude it.
                 docs/notebooks/*) test=true ;;
-                # pyright's `include` in pyproject.toml covers both, and mypy's `files` the second.
+                # Type-checked through the scopes in pyproject.toml.
                 tools/*) typing=true ;;
                 docs/*.py) typing=true docs=true ;;
                 docs/* | overrides/* | zensical.toml) docs=true ;;

@@ -23,7 +23,7 @@ Prefer the `Makefile` targets so flags stay consistent with CI:
 ```bash
 make test       # POLARS_MAX_THREADS=4 uv run --group testing pytest tests
 make typing     # pyrefly + pyright + mypy (all three, as in CI)
-make lint       # every prek hook + cargo fmt (nightly) + clippy (as in CI)
+make lint       # every prek hook CI runs + cargo fmt (nightly) + clippy
 make security   # cargo deny check + uv audit over every uv.lock group (as in CI)
 make benchmark  # polars_stats vs scipy comparison report (tools/benchmarks/)
 ```

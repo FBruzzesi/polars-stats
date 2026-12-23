@@ -193,8 +193,7 @@ warn_unused_ignores = true
 pretty = true
 strict = true
 files = ["polars_stats", "tests", "docs"]
-# `tools/` is left to pyright: it builds on `mpmath`, which ships no stubs, so `disallow_any_unimported`
-# reports every oracle as returning `Any`.
+# `tools/` is left to pyright: `mpmath` ships no stubs, which `disallow_any_unimported` rejects.
 # marimo cells are untyped `def _(...)` functions; CI runs the notebooks as scripts instead.
 exclude = ["^tools/", "^docs/notebooks/"]
 
