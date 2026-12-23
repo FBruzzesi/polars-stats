@@ -32,7 +32,7 @@ extension-module = ["pyo3/extension-module"]
 [dependencies]
 # Exact: 0.29.3 builds macOS wheels that overflow the stack on `import polars_stats`, and a caret range lets
 # lock maintenance pull it back in. The pyo3 rule in `.github/renovate.json5` proposes every later release.
-pyo3 = { version = "=0.29.2", features = ["abi3-py310"] }
+pyo3 = { version = "=0.30.1", features = ["abi3-py310"] }
 pyo3-polars = { version = "0.28.0", features = ["derive", "dtype-array"] }
 serde = { version = "1", features = ["derive"] }
 # `dtype-full` is a correctness requirement (~3.4 MiB on the installed extension, ~0.9 MiB on the
