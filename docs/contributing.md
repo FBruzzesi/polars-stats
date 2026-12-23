@@ -23,7 +23,7 @@ Prefer the `Makefile` targets so flags stay consistent with CI:
 ```bash
 make test       # POLARS_MAX_THREADS=4 uv run --group testing pytest tests
 make typing     # pyrefly + pyright + mypy (all three, as in CI)
-make lint       # prek hooks (ruff, rumdl, ryl) + cargo fmt (nightly) + clippy
+make lint       # every prek hook CI runs + cargo fmt (nightly) + clippy
 make security   # cargo deny check + uv audit over every uv.lock group (as in CI)
 make benchmark  # polars_stats vs scipy comparison report (tools/benchmarks/)
 ```
@@ -112,9 +112,10 @@ Only `polars>=1.15`. No other runtime dependencies.
     property tests; the `tools/benchmarks/` comparison report measures wall-clock time and peak memory against `scipy.stats`.
 * Python is checked by `ruff` (lint + format) and three type checkers in CI (`mypy`, `pyright`, `pyrefly`);
     Rust by `cargo fmt` (nightly) and `cargo clippy --all-features --all-targets -- -D warnings`.
-    Prose and config are linted by `rumdl` (Markdown), `ryl` (YAML), `codespell`, `typos`, and `blacken-docs`, wired
-    through `.pre-commit-config.yaml` and run by `prek` both locally and in CI, so the hook versions pinned there are
-    the single source of truth. Do not bypass the hooks with `--no-verify` unless asked.
+    Prose and config are linted by `rumdl` (Markdown), `ryl` (YAML), `zizmor` (GitHub Actions), `codespell` and
+    `typos`, and `uv-lock` keeps `uv.lock` in step with `pyproject.toml`. All are wired through
+    `.pre-commit-config.yaml` and run by `prek` both locally and in CI, so the hook versions pinned there are the
+    single source of truth. Do not bypass the hooks with `--no-verify` unless asked.
 
 ## Adding a distribution
 

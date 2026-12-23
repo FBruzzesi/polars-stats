@@ -28,8 +28,8 @@ Three method families are compared, one row per method in the `METHOD_SPECS` tab
 ## Running
 
 [run.py](run.py) measures; [publish.py](publish.py) curates what it wrote (see "Publishing"). Run either as a
-module with `uv` and the `tools` dependency group, which provides the extra tooling (`cyclopts`, `rich`, plus
-`scipy` / `numpy`):
+module with `uv` and the `tools` dependency group, which provides the extra tooling
+(`cyclopts`, `great-tables`, `mpmath` and `rich`; `scipy` and `numpy` come from the default `dev` group):
 
 ```bash
 uv run --group tools -m tools.benchmarks.run  # all distributions, rich table in the terminal

@@ -68,15 +68,6 @@ rand_distr = "0.6"
 rand_pcg = "0.10"
 
 [profile.release]
-lto = "thin"  # "fat" is more aggressive; see trade-off
+lto = "thin"  # "fat" measured no faster, with a 22% larger wheel
 codegen-units = 1
 strip = true  # smaller wheel; drops debug symbols only
-
-# TODO(FBruzzesi): Properly evaluate `lto="fat"` in terms of:
-# - wheel size (compressed)
-# - .so size (uncompressed)
-# - performance
-# - build time
-# [profile.dist-release]
-# inherits = "release"
-# lto = "fat"

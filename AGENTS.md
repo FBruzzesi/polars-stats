@@ -27,7 +27,7 @@ parity contracts before you start beats debugging the property suite that encode
 
 ```bash
 make install  # or make install-release, required for any benchmark
-make lint     # prek (ruff, rumdl, ryl) + cargo fmt (nightly) + clippy
+make lint     # every prek hook CI runs + cargo fmt (nightly) + clippy
 make typing   # pyrefly + pyright + mypy, all three as in CI
 make test     # POLARS_MAX_THREADS=4 pytest tests
 make audit    # mpmath tail-accuracy sweep, needed for any new distribution

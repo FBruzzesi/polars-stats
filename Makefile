@@ -11,9 +11,9 @@ security:
 	uv audit --preview-features audit --locked
 
 lint:
-	uvx prek run --all-files ruff-format ruff-check rumdl ryl
+	SKIP=no-commit-to-branch uvx prek run --all-files --show-diff-on-failure
 	cargo +nightly fmt --all --check
-	cargo clippy --all-features
+	cargo clippy --all-features --all-targets -- -D warnings
 
 test:
 	POLARS_MAX_THREADS=4 uv run --group testing pytest tests
@@ -22,9 +22,9 @@ benchmark:
 	uv run --group tools -m tools.benchmarks.run
 
 typing:
-	uv run --group typing pyrefly check . --min-severity info
-	uv run --group typing pyright .
-	uv run --group typing mypy .
+	uv run --group typing pyrefly check
+	uv run --group typing pyright
+	uv run --group typing mypy
 
 install:
 	uvx maturin develop
