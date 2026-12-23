@@ -78,7 +78,7 @@ jobs:
                 tests/*) typing=true test=true ;;
                 # test-latest runs it; the docs build and the type checkers exclude it.
                 docs/notebooks/*) test=true ;;
-                # `pyright .` type-checks both, and `mypy .` the second, whatever `include` and `files` say.
+                # pyright's `include` in pyproject.toml covers both, and mypy's `files` the second.
                 tools/*) typing=true ;;
                 docs/*.py) typing=true docs=true ;;
                 docs/* | overrides/* | zensical.toml) docs=true ;;
@@ -259,11 +259,11 @@ jobs:
       - name: Show resolved dependencies
         run: uv export --no-annotate --no-hashes --group typing
       - name: pyrefly
-        run: uv run --no-sync pyrefly check .
+        run: uv run --no-sync pyrefly check
       - name: pyright
-        run: uv run --no-sync pyright .
+        run: uv run --no-sync pyright
       - name: mypy
-        run: uv run --no-sync mypy .
+        run: uv run --no-sync mypy
 
   test-latest:
     name: test-latest / py${{ matrix.python-version }} ${{ matrix.engine }}

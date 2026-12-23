@@ -193,11 +193,9 @@ show_error_codes = true
 warn_unused_ignores = true
 pretty = true
 strict = true
-files = ["polars_stats", "tests"]
-# `make typing` passes `.` explicitly, which would otherwise pull in `tools/`. That tree is hand-run
-# operator tooling (the accuracy audit and the benchmark harness) on top of `mpmath`, which ships no
-# stubs, so `disallow_any_unimported` reports every oracle as returning `Any`. pyright and pyrefly
-# already scope themselves to the same two packages below; this keeps mypy consistent with them.
+files = ["polars_stats", "tests", "docs"]
+# `tools/` is left to pyright: it builds on `mpmath`, which ships no stubs, so `disallow_any_unimported`
+# reports every oracle as returning `Any`.
 # marimo cells are untyped `def _(...)` functions; CI runs the notebooks as scripts instead.
 exclude = ["^tools/", "^docs/notebooks/"]
 
@@ -213,7 +211,7 @@ reportUnknownLambdaType = "none"
 reportUnusedFunction = "none"
 enableExperimentalFeatures = true
 typeCheckingMode = "strict"
-include = ["polars_stats", "tests"]
+include = ["polars_stats", "tests", "tools", "docs"]
 # marimo cells are untyped; `ignore` also silences the editor, which checks open files whatever `include` says.
 ignore = ["docs/notebooks"]
 

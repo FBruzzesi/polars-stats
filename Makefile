@@ -22,9 +22,9 @@ benchmark:
 	uv run --group tools -m tools.benchmarks.run
 
 typing:
-	uv run --group typing pyrefly check . --min-severity info
-	uv run --group typing pyright .
-	uv run --group typing mypy .
+	uv run --group typing pyrefly check
+	uv run --group typing pyright
+	uv run --group typing mypy
 
 install:
 	uvx maturin develop
