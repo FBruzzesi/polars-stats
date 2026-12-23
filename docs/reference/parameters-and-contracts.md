@@ -132,7 +132,7 @@ is null or `NaN`. See [nulls, NaNs and errors](#nulls-nans-and-errors) below.
 Both arguments are checked at call time. A `size <= 0` raises `ValueError`, and so does a `seed` outside
 `[0, 2**63)`. The seed crosses FFI as a pickled kwarg that Rust decodes as `i64`, one bit short of the `u64` it
 is read into, so polars' own `Expr.sample` takes seeds this library refuses. A `seed` or `size` that is not an
-`int` raises `TypeError`, `bool` and `numpy.int64` included.
+`int` or a numpy integer raises `TypeError`, `bool` included.
 
 `size` has no maximum. A call allocates `rows * size` elements up front: a product that does not fit a `usize`,
 or an allocation the allocator refuses, raises `ComputeError`. When the request reaches the allocator, the message

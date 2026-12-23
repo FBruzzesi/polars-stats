@@ -8,6 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 from polars.exceptions import ComputeError
+from polars.testing import assert_frame_equal
 
 import polars_stats as ps
 from polars_stats.distributions._base import _MAX_WIRE_INT, ROW_INDEX_EXPR, register_plugin
@@ -30,8 +31,8 @@ _SEED_TYPE_MESSAGE = r"seed should be an int or None, found "
 _OUT_OF_RANGE = [-1, -(2**70), _MAX_WIRE_INT + 1, 2**64 - 1, 2**64, 2**70]
 """A negative seed and one past the `i64` ceiling, since the guard has to catch both directions."""
 
-_NON_INTEGERS = [1.0, 1.5, True, "7", np.int64(5)]
-"""Every non-`int` a `seed` or `size` arrives as, including `True` and `np.int64(5)`, which pass a range check."""
+_NON_INTEGERS = [1.0, 1.5, True, "7", np.float64(5.0), np.True_, np.timedelta64(5, "ns")]
+"""Every non-integer a `seed` or `size` arrives as, including `True`, which passes a range check."""
 
 
 _CALLS: dict[str, SamplingCallable] = {
@@ -63,6 +64,27 @@ def test_a_non_integer_seed_raises_at_call_time(seed: object, path: str, call: S
     # callers who get past them.
     with pytest.raises(TypeError, match=_SEED_TYPE_MESSAGE):
         call(dist, cast("int | None", seed))
+
+
+@pytest.mark.parametrize("integer", [np.int64, np.uint8])
+@pytest.mark.parametrize("mu", [0.0, "_"], ids=["scalar", "column"])
+def test_a_numpy_integer_draws_as_the_equal_int(mu: float | str, integer: type[np.int64 | np.uint8]) -> None:
+    dist, size, seed = ps.Normal(mu, 1.0), integer(_SIZE), integer(7)
+
+    got = _FRAME.select(one=dist.sample(seed), many=dist.samples(size, seed))
+
+    assert_frame_equal(got, _FRAME.select(one=dist.sample(7), many=dist.samples(_SIZE, 7)), check_exact=True)
+
+
+def test_sample_series_takes_a_numpy_integer_size_and_seed() -> None:
+    dist = ps.Normal(0.0, 1.0)
+    got = dist.sample_series(np.int64(_ROWS), seed=np.int64(7))
+    assert got.to_list() == dist.sample_series(_ROWS, seed=7).to_list()
+
+
+def test_a_numpy_integer_seed_is_range_checked() -> None:
+    with pytest.raises(ValueError, match=_SEED_RANGE_MESSAGE):
+        ps.Normal(0.0, 1.0).sample(seed=np.uint64(2**63))
 
 
 def test_the_message_names_the_seed_it_rejected() -> None:

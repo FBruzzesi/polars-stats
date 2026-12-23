@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         IntoExprColumn,
         IntoFloatExpr,
         IntoIntExpr,
+        NumpyInteger,
         ParamFunction,
         PluginFunction,
         PolarsDataType,
@@ -210,8 +211,8 @@ def as_expr(value: IntoFloatExpr) -> pl.Expr:
 
 
 def _checked_int(value: object, *, name: str, expected: str = "an int") -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
+    if (number := scalar_int(value)) is not None:
+        return number
     msg = f"{name} should be {expected}, found {type(value)}"
     raise TypeError(msg)
 
@@ -324,7 +325,7 @@ class _UnivariateDistribution(ABC):
             params = ", ".join(f"{name}={expr!s}" for name, expr in zip(names, self._param_exprs, strict=True))
         return f"{cls.__name__}({params})"
 
-    def sample(self, seed: int | None = None) -> pl.Expr:
+    def sample(self, seed: int | NumpyInteger | None = None) -> pl.Expr:
         """Draw one random variate per row.
 
         Output length follows the surrounding context (frame length under `select` / `with_columns`,
@@ -365,7 +366,7 @@ class _UnivariateDistribution(ABC):
         """
         return self._draw("sample", seed=_checked_seed(seed))
 
-    def samples(self, size: int, seed: int | None = None) -> pl.Expr:
+    def samples(self, size: int | NumpyInteger, seed: int | NumpyInteger | None = None) -> pl.Expr:
         """Draw `size` random variates per row, as `Array(inner=<element dtype>, shape=size)`.
 
         Each row's draws are consecutive values from one per-row stream keyed by `seed` and the row's
@@ -398,7 +399,7 @@ class _UnivariateDistribution(ABC):
         """
         return self._draw("samples", size=_checked_size(size), seed=_checked_seed(seed))
 
-    def sample_series(self, size: int, seed: int | None = None) -> pl.Series:
+    def sample_series(self, size: int | NumpyInteger, seed: int | NumpyInteger | None = None) -> pl.Series:
         """Draw `size` random variates, eagerly, as a `pl.Series` named `"sample"`.
 
         Bit-identical to `sample(seed)` evaluated on a `size`-row frame, values, name and dtype
