@@ -445,7 +445,7 @@ fn discreteuniform_ppf(inputs: &[Series]) -> PolarsResult<Series> {
         coerce_bound,
         coerce_bound,
         check_params,
-        build_support,
+        |min, max| Ok(Support::new(min, max)),
         ppf_value,
     )
 }
@@ -457,7 +457,7 @@ fn discreteuniform_isf(inputs: &[Series]) -> PolarsResult<Series> {
         coerce_bound,
         coerce_bound,
         check_params,
-        build_support,
+        |min, max| Ok(Support::new(min, max)),
         isf_value,
     )
 }

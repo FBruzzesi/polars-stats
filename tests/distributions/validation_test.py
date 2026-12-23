@@ -234,8 +234,9 @@ def test_a_pair_rule_reads_every_chunk_beside_a_broadcast_bound(dist: Uniform | 
     chunked = pl.concat([pl.DataFrame({"x": [0, 0], "hi": hi}) for hi in ([1, 2], [None, -1])], rechunk=False)
     assert chunked.n_chunks() > 1
 
-    with pytest.raises(pl.exceptions.ComputeError, match=r"max must be .*, got min=0, max=-1"):
-        chunked.select(dist.cdf(pl.col("x")))
+    for expr in (dist.cdf(pl.col("x")), dist.ppf(pl.col("x"))):
+        with pytest.raises(pl.exceptions.ComputeError, match=r"max must be .*, got min=0, max=-1"):
+            chunked.select(expr)
 
 
 _SLOTS = [
