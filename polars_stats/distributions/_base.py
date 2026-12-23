@@ -107,6 +107,9 @@ def row_index_expr(params: Iterable[pl.Expr]) -> pl.Expr:
 
 def _python_number(value: object) -> int | float | None:
     """`value` as the equal `int` or `float` if it is a real number, numpy's included, else `None`; a `bool` is not."""
+    # Exact types: `isinstance` would let `np.float64`, a `float` subclass, through unconverted.
+    if type(value) is int or type(value) is float:
+        return value
     if isinstance(value, bool):
         return None
     if isinstance(value, Integral):
