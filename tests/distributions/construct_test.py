@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import math
 import re
-from typing import TYPE_CHECKING
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
@@ -26,8 +28,8 @@ if TYPE_CHECKING:
     from tests._registry import DistSpec, InvalidCase, Param
 
 # Values `_coerce` refuses whatever the parameter: not a number, or a `bool` (which subclasses `int`
-# and would otherwise slip through as `0` / `1`).
-_ALWAYS_REFUSED: list[object] = [None, True, False, [0.0], (0.0,), {"x": 0.0}]
+# and would otherwise slip through as `0` / `1`). numpy registers `timedelta64` as a `numbers.Integral`.
+_ALWAYS_REFUSED: list[object] = [None, True, False, [0.0], (0.0,), {"x": 0.0}, np.True_, np.timedelta64(1, "ns")]
 
 _PARAMETERS = [
     pytest.param(spec, param, id=f"{spec.name}.{param.name}") for spec in ALL_SPECS for param in spec.parameters
@@ -42,7 +44,7 @@ def test_a_wrong_scalar_type_is_refused(spec: DistSpec, param: Param) -> None:
     Getting that backwards for one parameter of one distribution is the mistake this catches, and it
     is invisible to any test that only passes valid values.
     """
-    wrong_numbers = [1.5] if param.integer else []
+    wrong_numbers = [1.5, np.float64(1.0), np.float32(1.0)] if param.integer else []
     label = "an int" if param.integer else "a number (int or float)"
     valid = {p.name: p.cast(v) for p, v in spec.pairs()}
 
@@ -73,6 +75,45 @@ def test_an_int_spells_the_equal_float(spec: DistSpec, param: Param) -> None:
         frame.select(density(got, pl.col("x")), got.mean(), got.sample(seed=1)),
         frame.select(density(expected, pl.col("x")), expected.mean(), expected.sample(seed=1)),
     )
+
+
+@pytest.mark.parametrize("scalar_type", [np.int64, np.int8, np.float32, np.float64])
+@pytest.mark.parametrize(("spec", "param"), _PARAMETERS)
+def test_a_numpy_scalar_spells_the_equal_python_number(
+    spec: DistSpec, param: Param, scalar_type: type[np.integer | np.floating]
+) -> None:
+    """Same fast path, rows and `repr` as the Python number `.item()` gives."""
+    valid = {p.name: p.cast(v) for p, v in spec.pairs()}
+    scalar = scalar_type(valid[param.name])
+    if param.integer and isinstance(scalar, np.floating):
+        pytest.skip("an integer parameter refuses a float")
+    if not scalar and valid[param.name] != 0:
+        pytest.skip("the value truncates out of the parameter's domain")
+    frame = pl.DataFrame({"x": [spec.on_support_point] * 3})
+
+    expected, got = spec.cls(**{**valid, param.name: scalar.item()}), spec.cls(**{**valid, param.name: scalar})
+
+    assert repr(got) == repr(expected)
+    assert_frame_equal(
+        frame.select(density(got, pl.col("x")), got.mean(), got.sample(seed=1)),
+        frame.select(density(expected, pl.col("x")), expected.mean(), expected.sample(seed=1)),
+        check_exact=True,
+    )
+
+
+@pytest.mark.parametrize("point", [np.int64(1), np.float32(0.1), np.float64(0.1)])
+def test_a_numpy_scalar_is_an_evaluation_point_and_a_confidence(point: np.int64 | np.float32 | np.float64) -> None:
+    norm = Normal(0.0, 1.0)
+    assert_frame_equal(
+        pl.select(norm.cdf(point), *norm.interval(point)),
+        pl.select(norm.cdf(point.item()), *norm.interval(point.item())),
+        check_exact=True,
+    )
+
+
+def test_a_fraction_is_the_nearest_float() -> None:
+    third: Any = Fraction(1, 3)
+    assert repr(Normal(0.0, third)) == repr(Normal(0.0, 1 / 3))
 
 
 @pytest.mark.parametrize(("spec", "param"), _PARAMETERS)

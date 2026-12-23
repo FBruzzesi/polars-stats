@@ -16,6 +16,9 @@ Constructor parameters and value-keyed method arguments follow the same coercion
 or integer bound rejects a `float`, while a float parameter and a method argument accept either. An `int` given to a
 float parameter is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`.
 
+Any type registered as a `numbers.Real` counts as the equal `int` or the nearest `float`: a numpy integer or floating
+scalar (`np.int64(3)`, `np.float32(0.5)`), or a `Fraction`. `Decimal` is not one and raises `TypeError`.
+
 The bounds of `Uniform` and `DiscreteUniform` sit on opposite sides of the float rule despite sharing the names `min`
 and `max`.
 

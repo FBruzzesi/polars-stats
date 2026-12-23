@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import norm as scipy_norm
@@ -55,8 +56,8 @@ def test_the_interval_covers_at_least_its_confidence(spec: DistSpec) -> None:
         assert (coverage >= frame["c"] - 1e-12).all(), f"{spec.name} covers {coverage.to_list()}"
 
 
-@pytest.mark.parametrize("confidence", _INVALID_CONFIDENCES)
-def test_an_invalid_number_confidence_raises_at_the_call(confidence: float) -> None:
+@pytest.mark.parametrize("confidence", [*_INVALID_CONFIDENCES, np.int64(2), np.float32(-0.5)])
+def test_an_invalid_number_confidence_raises_at_the_call(confidence: float | np.int64 | np.float32) -> None:
     with pytest.raises(ValueError, match=r"confidence must be in \[0, 1\], got"):
         Normal().interval(confidence)
 
