@@ -27,11 +27,9 @@ changelog:
     - title: '⚡ Performance'
       labels:
         - performance
-        - optimization
     - title: '📚 Documentation'
       labels:
         - documentation
-        - docs
     - title: '📦 Dependencies'
       labels:
         - dependencies
@@ -43,8 +41,6 @@ changelog:
     - title: '🔧 Maintenance and internals'
       labels:
         - internal
-        - maintenance
-        - chore
         - refactor
     - title: Other changes
       labels:

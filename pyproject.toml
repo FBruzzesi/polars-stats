@@ -57,7 +57,6 @@ module-name = "polars_stats._internal"
 
 [dependency-groups]
 dev = [
-    "maturin>=1.13.1",
     "numpy>=2.2.6",
     "scipy>=1.15.3",
 ]
