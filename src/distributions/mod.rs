@@ -45,7 +45,7 @@ use std::borrow::Cow;
 
 use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
-use polars_arrow::array::{Array as _, PrimitiveArray};
+use polars_arrow::array::PrimitiveArray;
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
 use polars_arrow::compute::utils::{combine_validities_and, combine_validities_and3};
 use polars_arrow::datatypes::ArrowDataType;
@@ -247,14 +247,14 @@ pub(crate) trait PairDomain {
             .downcast_iter()
             .zip(b_aligned.downcast_iter())
             .all(|(a_chunk, b_chunk)| {
-                if a_chunk.null_count() == 0 && b_chunk.null_count() == 0 {
-                    let pairs = a_chunk.values().iter().zip(b_chunk.values().iter());
-                    pairs.fold(true, |ok, (&a, &b)| ok & Self::accepts(a, b))
-                } else {
-                    a_chunk.iter().zip(b_chunk.iter()).all(|pair| match pair {
-                        (Some(&a), Some(&b)) => Self::accepts(a, b),
-                        _ => true,
-                    })
+                let pairs = a_chunk.values().iter().zip(b_chunk.values().iter());
+                match combine_validities_and(a_chunk.validity(), b_chunk.validity()) {
+                    Some(present) if present.unset_bits() > 0 => {
+                        pairs.zip(&present).fold(true, |ok, ((&a, &b), present)| {
+                            ok & (!present | Self::accepts(a, b))
+                        })
+                    },
+                    _ => pairs.fold(true, |ok, (&a, &b)| ok & Self::accepts(a, b)),
                 }
             });
         if all_valid {

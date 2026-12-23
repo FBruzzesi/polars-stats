@@ -228,16 +228,14 @@ def test_an_invalid_parameter_in_a_later_chunk_raises_the_same_refusal(
         assert got == [expected, expected], f"{spec.name}.{label}: {got} != {expected}"
 
 
-def test_a_pair_rule_reads_every_chunk_beside_a_broadcast_bound() -> None:
-    """A broadcast `min` arrives as one chunk; `max` here is two, with the inverted pair in the second.
-
-    `Uniform` only: `DiscreteUniform` re-checks its bounds per row, which hides a column pass that skips a chunk.
-    """
-    chunked = pl.concat([pl.DataFrame({"x": [0.5, 0.5], "hi": hi}) for hi in ([1.0, 2.0], [3.0, -1.0])], rechunk=False)
+@pytest.mark.parametrize("dist", [Uniform(min=pl.lit(0), max="hi"), DiscreteUniform(min=pl.lit(0), max="hi")])
+def test_a_pair_rule_reads_every_chunk_beside_a_broadcast_bound(dist: Uniform | DiscreteUniform) -> None:
+    """A broadcast `min` arrives as one chunk; `max` here is two, with the inverted pair in the second."""
+    chunked = pl.concat([pl.DataFrame({"x": [0, 0], "hi": hi}) for hi in ([1, 2], [None, -1])], rechunk=False)
     assert chunked.n_chunks() > 1
 
     with pytest.raises(pl.exceptions.ComputeError, match=r"max must be .*, got min=0, max=-1"):
-        chunked.select(Uniform(min=pl.lit(0.0), max="hi").cdf(pl.col("x")))
+        chunked.select(dist.cdf(pl.col("x")))
 
 
 _SLOTS = [
