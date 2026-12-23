@@ -57,20 +57,7 @@ impl PairDomain for ModeAtMostMax {
     }
 }
 
-fn check_params(
-    min: &Float64Chunked,
-    mode: &Float64Chunked,
-    max: &Float64Chunked,
-) -> PolarsResult<()> {
-    MIN.check_column(min)?;
-    MODE.check_column(mode)?;
-    MAX.check_column(max)?;
-    Bounds::check_columns(min, max)?;
-    ModeAtLeastMin::check_columns(min, mode)?;
-    ModeAtMostMax::check_columns(max, mode)
-}
-
-/// Infallible once [`check_params`] has passed.
+/// Infallible once [`TriangularParams::check_columns`] has passed.
 fn build_dist(min: f64, mode: f64, max: f64) -> PolarsResult<Triangle> {
     Ok(Triangle::new(min, mode, max))
 }
@@ -93,6 +80,12 @@ impl ScalarParams<3> for TriangularParams {
         Bounds::check(self.min, self.max)?;
         ModeAtLeastMin::check(self.min, self.mode)?;
         ModeAtMostMax::check(self.max, self.mode)
+    }
+
+    fn check_joint_columns([min, mode, max]: [&Float64Chunked; 3]) -> PolarsResult<()> {
+        Bounds::check_columns(min, max)?;
+        ModeAtLeastMin::check_columns(min, mode)?;
+        ModeAtMostMax::check_columns(max, mode)
     }
 }
 
@@ -422,7 +415,7 @@ fn value_keyed(
     inputs: &[Series],
     select: impl Fn(&Triangle, f64) -> Option<f64>,
 ) -> PolarsResult<Series> {
-    value_keyed_quaternary(inputs, check_params, build_dist, select)
+    value_keyed_quaternary(inputs, TriangularParams::check_columns, build_dist, select)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -508,7 +501,7 @@ fn triangular_isf_scalar(inputs: &[Series], kwargs: TriangularParams) -> PolarsR
 /// The validated `max`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn triangular_max(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_triple(inputs, check_params)
+    validated_triple(inputs, TriangularParams::check_columns)
 }
 
 /// The quantile at one uniform in `[0, 1)` on a `2^-53` grid, so every draw lies in `[min, max]`.
@@ -520,7 +513,13 @@ fn draw(dist: &Triangle, rng: &mut impl rand::Rng) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn triangular_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series> {
-    sample_per_row_quaternary(inputs, kwargs, check_params, build_dist, draw)
+    sample_per_row_quaternary(
+        inputs,
+        kwargs,
+        TriangularParams::check_columns,
+        build_dist,
+        draw,
+    )
 }
 
 #[polars_expr(output_type=Float64)]
@@ -543,5 +542,11 @@ fn triangular_samples_scalar(
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
 fn triangular_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series> {
-    samples_per_row_quaternary(inputs, kwargs, check_params, build_dist, draw)
+    samples_per_row_quaternary(
+        inputs,
+        kwargs,
+        TriangularParams::check_columns,
+        build_dist,
+        draw,
+    )
 }

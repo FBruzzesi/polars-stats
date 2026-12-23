@@ -5,8 +5,7 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::{Distribution as RandDistribution, Open01};
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::{expm1, ln_abs_expm1, standardise, unstandardise};
 use crate::rng::{
@@ -19,11 +18,6 @@ const SCALE: ParamDomain = ParamDomain::positive("scale");
 
 /// `e - E`, the part of Euler's number that [`E`] rounds away.
 const E_ROUNDING_ERROR: f64 = 1.445_646_891_729_250_2e-16;
-
-fn check_params(loc: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
-    LOC.check_column(loc)?;
-    SCALE.check_column(scale)
-}
 
 /// Doubles as the sampler's per-row state.
 #[derive(serde::Deserialize)]
@@ -163,42 +157,42 @@ fn derive_isf(loc: f64, scale: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, on_the_line)
+    GumbelParams::value_keyed_columns(inputs, derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    GumbelParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn gumbel_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    GumbelParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -244,7 +238,7 @@ fn gumbel_isf_scalar(inputs: &[Series], kwargs: GumbelParams) -> PolarsResult<Se
 /// The validated `scale`, which the Python moments gate on.
 #[polars_expr(output_type=Float64)]
 fn gumbel_scale(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, GumbelParams::check_columns)
 }
 
 /// The inverse transform `z = -ln w` at `w = -ln u`, with `u` from [`Open01`]. Its grid `(k + 1/2) 2^-52` holds
@@ -264,7 +258,7 @@ fn gumbel_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        GumbelParams::check_columns,
         build_params,
         draw,
     )
@@ -299,7 +293,7 @@ fn gumbel_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        GumbelParams::check_columns,
         build_params,
         draw,
     )

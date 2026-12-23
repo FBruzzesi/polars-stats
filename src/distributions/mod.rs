@@ -45,7 +45,7 @@ use std::borrow::Cow;
 
 use polars::prelude::arity::{try_binary_elementwise, unary_elementwise};
 use polars::prelude::*;
-use polars_arrow::array::{Array as _, PrimitiveArray};
+use polars_arrow::array::PrimitiveArray;
 use polars_arrow::bitmap::{Bitmap, MutableBitmap};
 use polars_arrow::compute::utils::{combine_validities_and, combine_validities_and3};
 use polars_arrow::datatypes::ArrowDataType;
@@ -247,14 +247,14 @@ pub(crate) trait PairDomain {
             .downcast_iter()
             .zip(b_aligned.downcast_iter())
             .all(|(a_chunk, b_chunk)| {
-                if a_chunk.null_count() == 0 && b_chunk.null_count() == 0 {
-                    let pairs = a_chunk.values().iter().zip(b_chunk.values().iter());
-                    pairs.fold(true, |ok, (&a, &b)| ok & Self::accepts(a, b))
-                } else {
-                    a_chunk.iter().zip(b_chunk.iter()).all(|pair| match pair {
-                        (Some(&a), Some(&b)) => Self::accepts(a, b),
-                        _ => true,
-                    })
+                let pairs = a_chunk.values().iter().zip(b_chunk.values().iter());
+                match combine_validities_and(a_chunk.validity(), b_chunk.validity()) {
+                    Some(present) if present.unset_bits() > 0 => {
+                        pairs.zip(&present).fold(true, |ok, ((&a, &b), present)| {
+                            ok & (!present | Self::accepts(a, b))
+                        })
+                    },
+                    _ => pairs.fold(true, |ok, (&a, &b)| ok & Self::accepts(a, b)),
                 }
             });
         if all_valid {
@@ -393,9 +393,10 @@ where
     Ok(out.into_series())
 }
 
-/// The constant parameters a `_scalar` twin deserialises from its kwargs, checked once per call.
+/// A distribution's float parameters and their rules, which the constant and the column checks both read. An
+/// instance holds the constants a `_scalar` twin deserialises from its kwargs.
 ///
-/// Every method of the arity traits ([`SingleParam`], [`ParamPair`], [`ParamTriple`]) ends in
+/// `value_keyed` of the arity traits ([`SingleParam`], [`ParamPair`], [`ParamTriple`]) ends in
 /// [`value_keyed_scalar`], the instantiation the column driver's length-1 branch runs, so the kwargs
 /// and length-1 spellings of a constant parameterisation agree bit for bit.
 pub(crate) trait ScalarParams<const N: usize> {
@@ -407,6 +408,11 @@ pub(crate) trait ScalarParams<const N: usize> {
 
     /// The rules that span parameters, run after every parameter passed its own domain.
     fn check_joint(&self) -> PolarsResult<()> {
+        Ok(())
+    }
+
+    /// [`Self::check_joint`] over columns of one length. Override both or neither.
+    fn check_joint_columns(_columns: [&Float64Chunked; N]) -> PolarsResult<()> {
         Ok(())
     }
 
@@ -441,6 +447,30 @@ pub(crate) trait SingleParam: ScalarParams<1> {
 impl<P: ScalarParams<1>> SingleParam for P {}
 
 pub(crate) trait ParamPair: ScalarParams<2> {
+    /// [`ScalarParams::check`] over columns of one length: the same rules in the same order.
+    fn check_columns(a: &Float64Chunked, b: &Float64Chunked) -> PolarsResult<()> {
+        let [a_domain, b_domain] = Self::DOMAINS;
+        a_domain.check_column(a)?;
+        b_domain.check_column(b)?;
+        Self::check_joint_columns([a, b])
+    }
+
+    /// [`Self::value_keyed`] over parameter columns: `derive` runs once per row.
+    fn value_keyed_columns<Branches>(
+        inputs: &[Series],
+        derive: impl Fn(f64, f64) -> Branches,
+        select: impl Fn(&Branches, f64) -> Option<f64>,
+    ) -> PolarsResult<Series> {
+        value_keyed_ternary(
+            inputs,
+            coerce_f64,
+            coerce_f64,
+            Self::check_columns,
+            |a, b| Ok(derive(a, b)),
+            select,
+        )
+    }
+
     fn build<State>(
         &self,
         build: impl FnOnce(f64, f64) -> PolarsResult<State>,
@@ -465,6 +495,19 @@ pub(crate) trait ParamPair: ScalarParams<2> {
 impl<P: ScalarParams<2>> ParamPair for P {}
 
 pub(crate) trait ParamTriple: ScalarParams<3> {
+    /// [`ParamPair::check_columns`] over three columns.
+    fn check_columns(
+        a: &Float64Chunked,
+        b: &Float64Chunked,
+        c: &Float64Chunked,
+    ) -> PolarsResult<()> {
+        let [a_domain, b_domain, c_domain] = Self::DOMAINS;
+        a_domain.check_column(a)?;
+        b_domain.check_column(b)?;
+        c_domain.check_column(c)?;
+        Self::check_joint_columns([a, b, c])
+    }
+
     fn build<State>(
         &self,
         build: impl FnOnce(f64, f64, f64) -> PolarsResult<State>,
@@ -741,28 +784,6 @@ where
     Select: Fn(&Branches, f64) -> Option<f64>,
 {
     value_keyed_binary(inputs, domain, |param| Ok(derive(param)), select)
-}
-
-/// [`value_keyed_ternary`] for a closed form over two float parameters.
-pub(crate) fn value_keyed_derived_ternary<Branches, Check, Derive, Select>(
-    inputs: &[Series],
-    check_params: Check,
-    derive: Derive,
-    select: Select,
-) -> PolarsResult<Series>
-where
-    Check: Fn(&Float64Chunked, &Float64Chunked) -> PolarsResult<()>,
-    Derive: Fn(f64, f64) -> Branches,
-    Select: Fn(&Branches, f64) -> Option<f64>,
-{
-    value_keyed_ternary(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        check_params,
-        |a, b| Ok(derive(a, b)),
-        select,
-    )
 }
 
 /// The three-parameter validator plugin: the third parameter where all three are present, null elsewhere, after

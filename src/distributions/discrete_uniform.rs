@@ -102,10 +102,16 @@ struct Support {
     n: f64,
 }
 
+impl Support {
+    fn new(min: i64, max: i64) -> Self {
+        let n = (max as i128 - min as i128 + 1) as f64;
+        Self { min, max, n }
+    }
+}
+
 fn build_support(min: i64, max: i64) -> PolarsResult<Support> {
-    build_dist(min, max)?;
-    let n = (max as i128 - min as i128 + 1) as f64;
-    Ok(Support { min, max, n })
+    Bounds::check(min, max)?;
+    Ok(Support::new(min, max))
 }
 
 /// An evaluation point in its own arithmetic: `f64` for float columns, exact `i128` for integer
@@ -345,6 +351,8 @@ where
 
 /// `value_keyed_ternary` with the point kept in its own arithmetic, for the six methods with an
 /// integer-exact path; same null, `NaN` and constant-parameter contracts.
+///
+/// No row can fail behind [`check_params`], but `try_ternary_elementwise` measured faster than `ternary_elementwise`.
 fn point_keyed<Body>(inputs: &[Series], body: Body) -> PolarsResult<Series>
 where
     Body: Fn(&Support, Point) -> Option<f64>,
@@ -397,7 +405,7 @@ where
             return Ok(Some(f64::NAN));
         }
     }
-    Ok(body(&build_support(min, max)?, point))
+    Ok(body(&Support::new(min, max), point))
 }
 
 #[polars_expr(output_type=Float64)]
@@ -437,7 +445,7 @@ fn discreteuniform_ppf(inputs: &[Series]) -> PolarsResult<Series> {
         coerce_bound,
         coerce_bound,
         check_params,
-        build_support,
+        |min, max| Ok(Support::new(min, max)),
         ppf_value,
     )
 }
@@ -449,7 +457,7 @@ fn discreteuniform_isf(inputs: &[Series]) -> PolarsResult<Series> {
         coerce_bound,
         coerce_bound,
         check_params,
-        build_support,
+        |min, max| Ok(Support::new(min, max)),
         isf_value,
     )
 }

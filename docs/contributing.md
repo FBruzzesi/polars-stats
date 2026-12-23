@@ -147,14 +147,14 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       nulls the row) and the invalid-parameter error contract in one place. The per-row `<name>_sample` /
       `<name>_samples` (multi-draw, backing `samples`) take the parameter columns plus a row index as the last input
       and call `sample_per_row_binary` / `samples_per_row_binary` (one parameter, passing its `ParamDomain`),
-      `sample_per_row_ternary` / `samples_per_row_ternary` (two, passing each parameter's coercer and the
-      `check_params` pass) or `sample_per_row_quaternary` / `samples_per_row_quaternary` (three floats, passing the
-      `check_params` pass), plus a `build` that constructs the row's draw state. The constant-parameter fast paths
-      `<name>_sample_scalar` / `<name>_samples_scalar` build once through `kwargs.params.build(build_dist)` on
-      `SampleScalarKwargs<<Name>Params>` / `SamplesScalarKwargs<<Name>Params>` and hand `sample_by_index` /
-      `samples_by_index` the row index and a draw closure. Every driver takes its output dtype from what `draw`
-      returns, so no call site names a polars type. Give the distribution one named `fn draw` and call it from all
-      four shells; that shared call, not a test, is what keeps them byte-identical.
+      `sample_per_row_ternary` / `samples_per_row_ternary` (two, passing each parameter's coercer and
+      `<Name>Params::check_columns`) or `sample_per_row_quaternary` / `samples_per_row_quaternary` (three floats,
+      passing `<Name>Params::check_columns`), plus a `build` that constructs the row's draw state. The
+      constant-parameter fast paths `<name>_sample_scalar` / `<name>_samples_scalar` build once through
+      `kwargs.params.build(build_dist)` on `SampleScalarKwargs<<Name>Params>` / `SamplesScalarKwargs<<Name>Params>` and
+      hand `sample_by_index` / `samples_by_index` the row index and a draw closure. Every driver takes its output dtype
+      from what `draw` returns, so no call site names a polars type. Give the distribution one named `fn draw` and call
+      it from all four shells; that shared call, not a test, is what keeps them byte-identical.
     * When a method needs a **special function** (`erf`, log-gamma, regularized incomplete beta/gamma, ...) or has
       no elementary closed form: take the special function from `src/maths/` if it is there, otherwise from `statrs`
       where it holds its digits, and hoist every parameter-only term. Either write one `derive_<method>` closure per
@@ -198,27 +198,28 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
           recomputed the parameter-only terms per row regressed the constant-parameter path by up to 195% at 10M
           rows.
         * The per-row shell is one line over `value_keyed_derived_binary(inputs, &DOMAIN, derive, select)` (one
-          parameter) or `value_keyed_derived_ternary(inputs, check_params, derive, select)` (two); these wrap
+          parameter) or `<Name>Params::value_keyed_columns(inputs, derive, select)` (two floats); these wrap
           `value_keyed_binary` / `value_keyed_ternary` with `derive` as an infallible `build`, so every column call
           runs the drivers' one row loop, `LazyNullOutput::write_chunk`. Three float parameters call
-          `value_keyed_quaternary(inputs, check_params, build, select)` directly. `discrete_uniform.rs`'s six
-          `point_keyed` methods keep polars' `try_ternary_elementwise` instead, to hold an integer point in integer
-          arithmetic. The
-          `_scalar` twin is `kwargs.value_keyed(&inputs[0], derive, select)`, which checks the constant and calls
-          `value_keyed_scalar(value, &derive(p), select)`, the same call the driver's constant branch makes.
+          `value_keyed_quaternary(inputs, <Name>Params::check_columns, build, select)` directly.
+          `discrete_uniform.rs`'s six `point_keyed` methods keep polars' `try_ternary_elementwise` instead, to hold an
+          integer point in integer arithmetic. The `_scalar` twin is `kwargs.value_keyed(&inputs[0], derive, select)`,
+          which checks the constant and calls `value_keyed_scalar(value, &derive(p), select)`, the same call the
+          driver's constant branch makes.
     * State each parameter's domain once as a `ParamDomain` constant (`ParamDomain::finite("mu")`,
-      `ParamDomain::positive("sigma")`, `ParamDomain::probability("p")`; for any other rule, add a `Rule` variant)
-      and a joint constraint as a unit struct implementing `PairDomain` (`uniform.rs`'s `Bounds`). Every
-      column-parameter plugin runs `check_column` / `check_columns` over its parameter columns before its row loop,
-      and every `_scalar` twin runs `<Name>Params`' `check` once, so an invalid parameter raises the same
-      `ComputeError` in both regimes whatever else its row holds. In the distribution's file, `<Name>Params`
-      implements `ScalarParams<N>` (defined in `mod.rs`): `DOMAINS` lists the constants in `args()` order, and a
-      joint rule goes in `check_joint`, which `check` runs after the domains (`uniform.rs`, `triangular.rs`). The
-      blanket `SingleParam` / `ParamPair` / `ParamTriple` traits then supply `build` and `value_keyed`; import the one
-      matching the arity. A parameter that is not an `f64`
-      (`Binomial`'s `n`, `DiscreteUniform`'s bounds) cannot ride `args()`, so those two keep inherent methods on
-      their `<Name>Params`. Keep a `build_dist(...) -> PolarsResult<Dist>` around the `statrs` constructor for the
-      row loops; behind the pass it cannot fail.
+      `ParamDomain::positive("sigma")`, `ParamDomain::probability("p")`; for any other rule, add a `Rule` variant) and
+      a joint constraint as a unit struct implementing `PairDomain` (`uniform.rs`'s `Bounds`). Every column-parameter
+      plugin runs `ParamDomain::check_column` (one parameter) or `<Name>Params::check_columns` (two or three) over its
+      parameter columns before its row loop, and every `_scalar` twin runs `<Name>Params`' `check` once, so an invalid
+      parameter raises the same `ComputeError` in both regimes whatever else its row holds. In the distribution's file,
+      `<Name>Params` implements `ScalarParams<N>` (defined in `mod.rs`): `DOMAINS` lists the constants in `args()`
+      order, and both `check` and `check_columns` read it. A joint rule goes in `check_joint` for constants and
+      `check_joint_columns` for columns, which run after the domains: override both, with the same rules in the same
+      order (`uniform.rs`, `triangular.rs`). The blanket `SingleParam` / `ParamPair` / `ParamTriple` traits then supply
+      `build` and `value_keyed`, and the last two `check_columns`; import the one matching the arity. A parameter that
+      is not an `f64` (`Binomial`'s `n`, `DiscreteUniform`'s bounds) cannot ride `args()`, so those two keep inherent
+      methods on their `<Name>Params` and a `check_params` of their own for the columns. Keep a `build_dist(...) ->
+      PolarsResult<Dist>` around the `statrs` constructor for the row loops; behind the pass it cannot fail.
 2. **Python**: add `polars_stats/distributions/_<name>.py`, subclassing `ContinuousDistribution` or
    `DiscreteDistribution`. In `__init__`, coerce each parameter with `coerce_float` / `coerce_count` (types only, **never
    validate values** at construction, let invalid values raise in Rust) and store the fast-path bundle
@@ -238,16 +239,15 @@ code rather than halfway through, write the scipy-parity test first, and keep a 
       quantity that raises on invalid parameters and nulls on a null one (`uniform_range` returns `max - min`,
       `normal_sigma` the validated `sigma`); its suffix must be in `ParamFunction`. Cast each input, run the domain
       pass, then return the quantity: `validated_param(inputs, &DOMAIN)` returns the checked column itself for one
-      parameter (`bernoulli_proba`); `validated_pair(inputs, coerce_a, check_params)` returns the second parameter
-      where both are present (`normal_sigma`, `beta_params`), and `validated_triple(inputs, check_params)` the third of
-      three float parameters (`studentst_scale`); `param_keyed(inputs, coerce_a, coerce_b, check_params,
-      |a, b| ...)` returns any other per-row quantity, null where either parameter is null (`uniform_range`,
-      `beta_entropy`). It takes no output name: polars resolves an expression's output name from its first input. In
-      Python, `_validated_params` is `self._validated("<suffix>", <the same quantity as a polars expr>)`, which runs
-      the plugin per row for column
-      parameters and once, on length-1 literals, for constants; or `self._param_plugin("<suffix>")` when the plugin's
-      own output is the answer on both routings (`DiscreteUniform.support_size`, whose `Float64` count must not be
-      recomputed in polars).
+      parameter (`bernoulli_proba`); `validated_pair(inputs, coerce_a, <Name>Params::check_columns)` returns the second
+      parameter where both are present (`normal_sigma`, `beta_params`), and `validated_triple(inputs,
+      <Name>Params::check_columns)` the third of three float parameters (`studentst_scale`); `param_keyed(inputs,
+      coerce_a, coerce_b, <Name>Params::check_columns, |a, b| ...)` returns any other per-row quantity, null where
+      either parameter is null (`uniform_range`, `beta_entropy`). It takes no output name: polars resolves an
+      expression's output name from its first input. In Python, `_validated_params` is `self._validated("<suffix>",
+      <the same quantity as a polars expr>)`, which runs the plugin per row for column parameters and once, on length-1
+      literals, for constants; or `self._param_plugin("<suffix>")` when the plugin's own output is the answer on both
+      routings (`DiscreteUniform.support_size`, whose `Float64` count must not be recomputed in polars).
     * `_support`, the support's `(lower, upper)` as constants or raw parameter exprs (`(0.0, math.inf)`,
       `(self._min, self._max)`); the base's `support()` gates them on `_validated_params`, casts and names them.
     * The closed-form moments, as `self._moment(<formula over the parameters>)`: one validator mention however many

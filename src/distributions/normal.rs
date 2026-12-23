@@ -8,8 +8,7 @@ use statrs::distribution::Normal;
 use statrs::function::erf;
 
 use crate::distributions::{
-    coerce_f64, on_the_line, on_unit_interval, validated_pair, value_keyed_derived_ternary,
-    ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::{standardise, unstandardise};
 use crate::rng::{
@@ -19,11 +18,6 @@ use crate::rng::{
 
 const MU: ParamDomain = ParamDomain::finite("mu");
 const SIGMA: ParamDomain = ParamDomain::positive("sigma");
-
-fn check_params(mu: &Float64Chunked, sigma: &Float64Chunked) -> PolarsResult<()> {
-    MU.check_column(mu)?;
-    SIGMA.check_column(sigma)
-}
 
 fn build_dist(mu: f64, sigma: f64) -> PolarsResult<Normal> {
     Normal::new(mu, sigma).map_err(|e| polars_err!(ComputeError: "{e}"))
@@ -45,7 +39,7 @@ impl ScalarParams<2> for NormalParams {
 
 #[polars_expr(output_type=Float64)]
 fn normal_sigma(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, NormalParams::check_columns)
 }
 
 #[inline]
@@ -60,7 +54,7 @@ fn normal_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        NormalParams::check_columns,
         build_dist,
         draw,
     )
@@ -91,7 +85,7 @@ fn normal_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Seri
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        NormalParams::check_columns,
         build_dist,
         draw,
     )
@@ -214,42 +208,42 @@ pub(super) fn derive_isf(mu: f64, sigma: f64) -> impl Fn(f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn normal_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_pdf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_pdf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_cdf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_sf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_cdf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_ln_cdf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ln_sf, on_the_line)
+    NormalParams::value_keyed_columns(inputs, derive_ln_sf, on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_ppf, on_unit_interval)
+    NormalParams::value_keyed_columns(inputs, derive_ppf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]
 fn normal_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, derive_isf, on_unit_interval)
+    NormalParams::value_keyed_columns(inputs, derive_isf, on_unit_interval)
 }
 
 #[polars_expr(output_type=Float64)]

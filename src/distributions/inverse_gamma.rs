@@ -15,8 +15,7 @@ use crate::distributions::tail_methods::{
     PositiveTails,
 };
 use crate::distributions::{
-    coerce_f64, gamma, moment, validated_pair, value_keyed_derived_ternary, ParamDomain, ParamPair,
-    ScalarParams,
+    coerce_f64, gamma, moment, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::elementary::{ln_quotient, scale_exp};
 use crate::maths::incomplete_gamma::IncompleteGamma;
@@ -28,11 +27,6 @@ use crate::rng::{
 
 const SHAPE: ParamDomain = ParamDomain::positive("shape");
 const SCALE: ParamDomain = ParamDomain::positive("scale");
-
-fn check_params(shape: &Float64Chunked, scale: &Float64Chunked) -> PolarsResult<()> {
-    SHAPE.check_column(shape)?;
-    SCALE.check_column(scale)
-}
 
 #[derive(serde::Deserialize)]
 struct InverseGammaParams {
@@ -50,7 +44,7 @@ impl ScalarParams<2> for InverseGammaParams {
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_params(inputs: &[Series]) -> PolarsResult<Series> {
-    validated_pair(inputs, coerce_f64, check_params)
+    validated_pair(inputs, coerce_f64, InverseGammaParams::check_columns)
 }
 
 struct ScaledInverseGamma {
@@ -113,52 +107,42 @@ fn pdf_value(dist: &ScaledInverseGamma, x: f64) -> Option<f64> {
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, pdf_value)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, ln_pdf_value)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, positive_cdf)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_ln_cdf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(
-        inputs,
-        check_params,
-        ScaledInverseGamma::new,
-        positive_ln_cdf,
-    )
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_ln_cdf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, positive_sf)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(
-        inputs,
-        check_params,
-        ScaledInverseGamma::new,
-        positive_ln_sf,
-    )
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_ln_sf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_ppf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, positive_ppf)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_ppf)
 }
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_isf(inputs: &[Series]) -> PolarsResult<Series> {
-    value_keyed_derived_ternary(inputs, check_params, ScaledInverseGamma::new, positive_isf)
+    InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, positive_isf)
 }
 
 #[polars_expr(output_type=Float64)]
@@ -222,13 +206,13 @@ fn entropy(shape: f64, scale: f64) -> f64 {
 
 #[polars_expr(output_type=Float64)]
 fn inversegamma_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, entropy)
+    moment(inputs, InverseGammaParams::check_columns, entropy)
 }
 
 /// `scale / (shape - 1)`, `+inf` for `shape <= 1`, where the integral diverges.
 #[polars_expr(output_type=Float64)]
 fn inversegamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, scale| {
+    moment(inputs, InverseGammaParams::check_columns, |shape, scale| {
         if shape > 1.0 {
             scale / (shape - 1.0)
         } else {
@@ -241,7 +225,7 @@ fn inversegamma_mean(inputs: &[Series]) -> PolarsResult<Series> {
 /// over- and underflows where the variance does not.
 #[polars_expr(output_type=Float64)]
 fn inversegamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, scale| {
+    moment(inputs, InverseGammaParams::check_columns, |shape, scale| {
         if shape > 2.0 {
             let spread = scale / (shape - 1.0);
             spread * (spread / (shape - 2.0))
@@ -254,7 +238,7 @@ fn inversegamma_variance(inputs: &[Series]) -> PolarsResult<Series> {
 /// `scale / ((shape - 1) sqrt(shape - 2))`, `+inf` for `shape <= 2`.
 #[polars_expr(output_type=Float64)]
 fn inversegamma_std(inputs: &[Series]) -> PolarsResult<Series> {
-    moment(inputs, check_params, |shape, scale| {
+    moment(inputs, InverseGammaParams::check_columns, |shape, scale| {
         if shape > 2.0 {
             scale / (shape - 1.0) / (shape - 2.0).sqrt()
         } else {
@@ -335,7 +319,7 @@ fn inversegamma_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        InverseGammaParams::check_columns,
         build_sampler,
         draw,
     )
@@ -368,7 +352,7 @@ fn inversegamma_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResul
         kwargs,
         coerce_f64,
         coerce_f64,
-        check_params,
+        InverseGammaParams::check_columns,
         build_sampler,
         draw,
     )
