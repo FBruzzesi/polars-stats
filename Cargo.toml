@@ -6,6 +6,17 @@ description = "Probability distributions as Polars expressions"
 license = "MIT"
 repository = "https://github.com/FBruzzesi/polars-stats"
 publish = false # ships only as a cdylib inside the Python wheel, never to crates.io
+# What the sdist ships. `tests` is there for downstream packagers.
+include = [
+    "/.cargo/config.toml",
+    "/LICENSE",
+    "/README.md",
+    "/polars_stats",
+    "/pyproject.toml",
+    "/rust-toolchain.toml",
+    "/src",
+    "/tests",
+]
 
 [lib]
 name = "polars_stats"

@@ -38,9 +38,12 @@ on:
 permissions:
   contents: read
 
-# Make sure CI fails on any warning, including Clippy lints
 env:
+  # Make sure CI fails on any warning, including Clippy lints
   RUSTFLAGS: "-Dwarnings"
+  # Builds every published file.
+  # renovate: datasource=pypi depName=maturin
+  MATURIN_VERSION: "1.16.0"
 
 jobs:
   # `tools/release.py` tags the `bump-version` commit before its PR is merged, so the
@@ -51,6 +54,7 @@ jobs:
   # on origin, then rerun the release script.
   tag-is-main-plus-bump:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,9 +76,11 @@ jobs:
   linux-just-test:
     needs: linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        # Mirrors PYTHON_VERSIONS_LATEST in pull-request.yml.
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,14 +115,14 @@ jobs:
   linux-min-versions-just-test:
     needs: linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          # Mirrors pull-request.yml's test-oldest: the polars floor is exercised on the
-          # oldest python it publishes wheels for, not on the newest interpreter.
+          # The newest of pull-request.yml's PYTHON_VERSIONS_OLDEST.
           python-version: "3.12"
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -134,6 +140,7 @@ jobs:
 
   linux:
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     strategy:
       matrix:
         platform:
@@ -151,8 +158,9 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           target: ${{ matrix.platform.target }}
-          args: --release --out dist
+          args: --release --locked --out dist
           sccache: false
           manylinux: auto
       - name: Upload wheels
@@ -163,6 +171,7 @@ jobs:
 
   windows:
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     strategy:
       matrix:
         platform:
@@ -179,8 +188,9 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           target: ${{ matrix.platform.target }}
-          args: --release --out dist
+          args: --release --locked --out dist
           sccache: false
       - name: Upload wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -190,6 +200,7 @@ jobs:
 
   macos:
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     strategy:
       matrix:
         platform:
@@ -207,8 +218,9 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           target: ${{ matrix.platform.target }}
-          args: --release --out dist
+          args: --release --locked --out dist
           sccache: false
       - name: Upload wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,6 +235,7 @@ jobs:
     name: test-wheels / ${{ matrix.wheel }}
     needs: [linux, windows, macos]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -277,15 +290,24 @@ jobs:
 
   sdist:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # `maturin sdist` has no `--locked`. A stale Cargo.lock fails the wheel jobs, which `release` needs.
       - name: Build sdist
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           command: sdist
           args: --out dist
+      # Before the check below, which runs unpinned packages: they must not reach the published file.
+      - name: Upload sdist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-sdist
+          path: dist
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
@@ -308,15 +330,11 @@ jobs:
           print(value)
           assert math.isfinite(value), value
           '
-      - name: Upload sdist
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-sdist
-          path: dist
 
   release:
     name: Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     needs:
       - tag-is-main-plus-bump

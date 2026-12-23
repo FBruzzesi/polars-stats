@@ -7,22 +7,17 @@ on:
       - main
 permissions:
   contents: read
-  pages: write
-  id-token: write
 # Pages allows one deployment at a time. Queue rather than cancel, so a merge train
 # does not abort a deploy that is already uploading.
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # `make talks` runs an npm tree without a lockfile, so only `deploy` holds publishing rights.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -31,7 +26,7 @@ jobs:
       # Pull request CI's build job reads the same key, so keep the two in step.
       - name: Restore built wheel
         id: wheel-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dist
           key: >-
@@ -60,6 +55,13 @@ jobs:
       - name: Build abi3 wheel
         if: steps.wheel-cache.outputs.cache-hit != 'true'
         run: uvx maturin build --out dist
+      # Saved here, not at the end of the job, so that `make talks` cannot alter the cached wheel.
+      - name: Save built wheel
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist
+          key: ${{ steps.wheel-cache.outputs.cache-primary-key }}
       # Same install path as the `docs-strict-build` pull request check, so what deploys
       # here is what that check validated.
       - name: Sync project dependencies
@@ -75,5 +77,18 @@ jobs:
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
+
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deployment
