@@ -393,9 +393,10 @@ where
     Ok(out.into_series())
 }
 
-/// The constant parameters a `_scalar` twin deserialises from its kwargs, checked once per call.
+/// A distribution's float parameters and their rules, which the constant and the column checks both read. An
+/// instance holds the constants a `_scalar` twin deserialises from its kwargs.
 ///
-/// Every method of the arity traits ([`SingleParam`], [`ParamPair`], [`ParamTriple`]) ends in
+/// `value_keyed` of the arity traits ([`SingleParam`], [`ParamPair`], [`ParamTriple`]) ends in
 /// [`value_keyed_scalar`], the instantiation the column driver's length-1 branch runs, so the kwargs
 /// and length-1 spellings of a constant parameterisation agree bit for bit.
 pub(crate) trait ScalarParams<const N: usize> {
@@ -410,7 +411,7 @@ pub(crate) trait ScalarParams<const N: usize> {
         Ok(())
     }
 
-    /// [`Self::check_joint`] over parameter columns of one length; a type that overrides one overrides both.
+    /// [`Self::check_joint`] over columns of one length. Override both or neither.
     fn check_joint_columns(_columns: [&Float64Chunked; N]) -> PolarsResult<()> {
         Ok(())
     }
@@ -446,7 +447,7 @@ pub(crate) trait SingleParam: ScalarParams<1> {
 impl<P: ScalarParams<1>> SingleParam for P {}
 
 pub(crate) trait ParamPair: ScalarParams<2> {
-    /// [`ScalarParams::check`] over parameter columns of one length: the same rules in the same order.
+    /// [`ScalarParams::check`] over columns of one length: the same rules in the same order.
     fn check_columns(a: &Float64Chunked, b: &Float64Chunked) -> PolarsResult<()> {
         let [a_domain, b_domain] = Self::DOMAINS;
         a_domain.check_column(a)?;
