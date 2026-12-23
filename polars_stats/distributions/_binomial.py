@@ -15,7 +15,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr, IntoIntExpr
 
 
 class Binomial(DiscreteDistribution):
@@ -44,7 +44,7 @@ class Binomial(DiscreteDistribution):
     _p: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "binomial"
 
-    def __init__(self, n: int | IntoExprColumn, p: float | IntoExprColumn) -> None:
+    def __init__(self, n: IntoIntExpr, p: IntoFloatExpr) -> None:
         self._n = coerce_count(n, name="n")
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(n=scalar_int(n), p=scalar_float(p))

@@ -8,7 +8,7 @@ from polars_stats.distributions._base import ContinuousDistribution, coerce_floa
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class Gamma(ContinuousDistribution):
@@ -31,7 +31,7 @@ class Gamma(ContinuousDistribution):
     _rate: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "gamma"
 
-    def __init__(self, shape: float | IntoExprColumn, rate: float | IntoExprColumn) -> None:
+    def __init__(self, shape: IntoFloatExpr, rate: IntoFloatExpr) -> None:
         self._shape = coerce_float(shape, name="shape")
         self._rate = coerce_float(rate, name="rate")
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), rate=scalar_float(rate))

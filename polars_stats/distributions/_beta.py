@@ -13,7 +13,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class Beta(ContinuousDistribution):
@@ -39,7 +39,7 @@ class Beta(ContinuousDistribution):
     _b: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "beta"
 
-    def __init__(self, a: float | IntoExprColumn, b: float | IntoExprColumn) -> None:
+    def __init__(self, a: IntoFloatExpr, b: IntoFloatExpr) -> None:
         self._a = coerce_float(a, name="a")
         self._b = coerce_float(b, name="b")
         self._scalar_kwargs = scalar_kwargs(a=scalar_float(a), b=scalar_float(b))

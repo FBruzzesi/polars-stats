@@ -7,7 +7,7 @@ import polars as pl
 from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoIntExpr
 
 
 class DiscreteUniform(DiscreteDistribution):
@@ -40,7 +40,7 @@ class DiscreteUniform(DiscreteDistribution):
     _max: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "discreteuniform"
 
-    def __init__(self, min: int | IntoExprColumn, max: int | IntoExprColumn) -> None:  # noqa: A002
+    def __init__(self, min: IntoIntExpr, max: IntoIntExpr) -> None:  # noqa: A002
         self._min = coerce_int(min, name="min")
         self._max = coerce_int(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_int(min), max=scalar_int(max))

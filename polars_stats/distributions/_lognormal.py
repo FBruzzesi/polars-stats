@@ -14,7 +14,7 @@ from polars_stats.distributions._base import (
 )
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 _ROOT_IS_SIGMA_BELOW = 1e-8
@@ -43,7 +43,7 @@ class LogNormal(ContinuousDistribution):
     _sigma: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "lognormal"
 
-    def __init__(self, mu: float | IntoExprColumn = 0.0, sigma: float | IntoExprColumn = 1.0) -> None:
+    def __init__(self, mu: IntoFloatExpr = 0.0, sigma: IntoFloatExpr = 1.0) -> None:
         self._mu = coerce_float(mu, name="mu")
         self._sigma = coerce_float(sigma, name="sigma")
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))

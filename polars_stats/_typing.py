@@ -11,6 +11,12 @@ if TYPE_CHECKING:
     IntoExprColumn: TypeAlias = pl.Expr | str | pl.Series
     PolarsDataType: TypeAlias = DataType | DataTypeClass
 
+    IntoIntExpr: TypeAlias = int | IntoExprColumn
+    """What an integer parameter accepts."""
+
+    IntoFloatExpr: TypeAlias = float | IntoExprColumn
+    """What a float parameter or a method argument accepts."""
+
     DistributionName: TypeAlias = Literal[
         "bernoulli",
         "beta",

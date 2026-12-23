@@ -15,7 +15,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 _LOG_FOUR_PI = math.log(4 * math.pi)
 """Added to `log(scale)` rather than multiplied into it: `log(4 pi scale)` overflows above `scale ~ 1.43e307`, where
@@ -43,7 +43,7 @@ class Cauchy(ContinuousDistribution):
     _scale: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "cauchy"
 
-    def __init__(self, loc: float | IntoExprColumn, scale: float | IntoExprColumn) -> None:
+    def __init__(self, loc: IntoFloatExpr, scale: IntoFloatExpr) -> None:
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))

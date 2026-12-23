@@ -14,7 +14,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class Normal(ContinuousDistribution):
@@ -38,8 +38,8 @@ class Normal(ContinuousDistribution):
 
     def __init__(
         self,
-        mu: float | IntoExprColumn = 0.0,
-        sigma: float | IntoExprColumn = 1.0,
+        mu: IntoFloatExpr = 0.0,
+        sigma: IntoFloatExpr = 1.0,
     ) -> None:
         self._mu = coerce_float(mu, name="mu")
         self._sigma = coerce_float(sigma, name="sigma")

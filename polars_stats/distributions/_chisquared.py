@@ -8,7 +8,7 @@ from polars_stats.distributions._base import ContinuousDistribution, coerce_floa
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class ChiSquared(ContinuousDistribution):
@@ -30,7 +30,7 @@ class ChiSquared(ContinuousDistribution):
     _dof: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "chisquared"
 
-    def __init__(self, dof: float | IntoExprColumn) -> None:
+    def __init__(self, dof: IntoFloatExpr) -> None:
         self._dof = coerce_float(dof, name="dof")
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof))
 

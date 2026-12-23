@@ -14,7 +14,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 _LOG_TWO_E = 1.0 + math.log(2.0)
 """`ln(2 e)`, summed with `log(scale)`: the product `2 e scale` overflows above `scale ~ 3.3e307`, where the entropy is
@@ -39,7 +39,7 @@ class Laplace(ContinuousDistribution):
     _scale: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "laplace"
 
-    def __init__(self, loc: float | IntoExprColumn = 0.0, scale: float | IntoExprColumn = 1.0) -> None:
+    def __init__(self, loc: IntoFloatExpr = 0.0, scale: IntoFloatExpr = 1.0) -> None:
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))

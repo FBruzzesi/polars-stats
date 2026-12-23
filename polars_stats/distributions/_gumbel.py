@@ -15,7 +15,7 @@ from polars_stats.distributions._base import (
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn
+    from polars_stats._typing import DistributionName, IntoFloatExpr
 
 
 class Gumbel(ContinuousDistribution):
@@ -37,7 +37,7 @@ class Gumbel(ContinuousDistribution):
     _scale: pl.Expr
     _distribution_name: ClassVar[DistributionName] = "gumbel"
 
-    def __init__(self, loc: float | IntoExprColumn = 0.0, scale: float | IntoExprColumn = 1.0) -> None:
+    def __init__(self, loc: IntoFloatExpr = 0.0, scale: IntoFloatExpr = 1.0) -> None:
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
