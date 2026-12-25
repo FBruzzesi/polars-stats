@@ -1,5 +1,5 @@
 ---
-draft: true
+draft: false
 date: 2026-12-23
 slug: broadcasting-polars-plugin-inputs
 authors: [fbruzzesi]
