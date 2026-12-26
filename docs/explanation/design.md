@@ -14,11 +14,16 @@ the code does, read [Architecture](architecture.md). If you want to know why it 
 
 ### Column-valued parameters travel in `inputs`, not `kwargs`
 
-Polars plugins receive `inputs: &[Series]` (lazy, length-matched) and `kwargs` (static, JSON-serialised at planning
-time). Putting parameters in `kwargs` would block column-valued parameters, which is the whole differentiator. So every
-plugin call passes `(value, param_1, ..., param_k)` as `inputs`, and `kwargs` carries only static config (`seed`). The
-one exception is the constant-parameter sampler fast path below, which passes scalars in `kwargs` precisely because they
-are known not to be column-valued there.
+Polars plugins receive `inputs: &[Series]` (lazy, evaluated with the query) and `kwargs` (static, pickled when the
+expression is built). Putting every parameter in `kwargs` would block column-valued parameters, which is the whole
+differentiator. So a column-valued parameter always travels in `inputs`, as `(value, param_1, ..., param_k)`, and
+`kwargs` carries what cannot be a column: a sampler's `seed` and `size`.
+
+Constant parameters may travel in `kwargs` too. When *every* parameter is a Python scalar, the samplers and the
+value-keyed methods (`pdf`, `cdf`, `ppf`, ...) call a `_scalar` twin of their plugin, which takes the parameters from
+`kwargs`. That is safe because one column-valued parameter is enough to select the general plugin, so nothing
+column-valued is ever forced into `kwargs`. The moments have no such twin: they send constants as length-1 `inputs`
+(see [Constant parameters validate once, not per row](#constant-parameters-validate-once-not-per-row)).
 
 ### One Rust file per distribution, one plugin function per method that needs Rust
 
@@ -101,8 +106,8 @@ byte-identical to the per-row path for any seed; that equality is the contract, 
 (`test_sample_scalar_fast_path_matches_per_row`) rather than left implicit. The result is less per-row work and lower
 peak memory (no constant columns), with reproducibility and the chunk- and thread-invariance guarantees untouched.
 
-It is the one deliberate exception to "parameters travel in `inputs`, not `kwargs`": admissible precisely because the
-path is selected only when the parameters are known scalars, so nothing column-valued is ever forced into `kwargs`.
+The value-keyed methods have the same kind of twin, `<name>_<method>_scalar`. When constants may ride in `kwargs` is
+stated once, in [the first section](#column-valued-parameters-travel-in-inputs-not-kwargs).
 
 ### Constant parameters validate once, not per row
 

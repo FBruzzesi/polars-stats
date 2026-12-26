@@ -75,9 +75,9 @@ is one row; any column-valued input sets the length instead. See
 On the Rust side, a plugin function receives `inputs: &[Series]` of `(value, param_1, ..., param_k)`, passes each
 through the numeric dtype gate (`coerce_f64`: a numeric or `Null`-typed column casts to `Float64Chunked`, anything else
 raises), iterates per chunk, propagates nulls, and builds the row's state from its parameters: the terms that do not
-depend on the value, or the sampler. `kwargs` carries only static config that cannot be column-valued: the sampler
-`seed`, plus the constant parameters in the sampler fast path below (the one place a parameter rides in `kwargs`, valid
-precisely because there it is known to be a scalar).
+depend on the value, or the sampler. `kwargs` carries only what cannot be column-valued: a sampler's `seed` and `size`,
+and the parameters of a `_scalar` plugin, which the samplers and the value-keyed methods call when every parameter is a
+Python scalar (see [Design notes](design.md#column-valued-parameters-travel-in-inputs-not-kwargs)).
 
 ## Plugin granularity
 
@@ -135,6 +135,10 @@ the same `(root_seed, row_index)` seeding and call the same named `draw` as the 
 byte-identical for the same seed (a property test pins that equality); column-valued parameters still take the general
 per-row plugin, itself a shell over the `sample_per_row_*` / `samples_per_row_*` drivers in the same file.
 
+The value-keyed methods route the same way: `pdf`, `cdf`, `ppf` and the others call `<name>_<method>_scalar`, which
+validates and builds once and takes only the value column across FFI. The moments have no `_scalar` plugin: constants
+reach theirs as length-1 literals.
+
 !!! info "Earlier `ChaCha20` design (removed)"
 
     A previous design advanced a single `ChaCha20Rng` once per row in iteration order, which coupled rows across chunks
@@ -153,7 +157,8 @@ bad column row surface identically.
 ## Stack
 
 The math runs in `src/maths/` and on `statrs` 0.19; the plugin glue is `pyo3-polars` over `pyo3` (abi3); per-row seeded
-RNG is `rand_pcg` (`Pcg64Mcg`), with `rand` for `SysRng`; `serde` deserialises the static `seed` kwarg. The full
-dependency rationale and the deliberately-excluded crates are in [Contributing / Stack](../contributing.md#stack), and
-the repository layout is in [Contributing / Repository layout](../contributing.md#repository-layout). Supported Python,
-Polars, and OS versions are in [Reference / Compatibility](../reference/index.md#compatibility).
+RNG is `rand_pcg` (`Pcg64Mcg`), with `rand` for `SysRng`; `serde` deserialises the plugin `kwargs`: `seed`, `size` and
+the constant parameters. The full dependency rationale and the deliberately-excluded crates are in
+[Contributing / Stack](../contributing.md#stack), and the repository layout is in
+[Contributing / Repository layout](../contributing.md#repository-layout). Supported Python, Polars, and OS versions are
+in [Reference / Compatibility](../reference/index.md#compatibility).

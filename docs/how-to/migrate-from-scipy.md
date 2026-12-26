@@ -60,12 +60,13 @@ Some of these translations are not identities, so check this table rather than g
 | `poisson(mu)` | `Poisson(rate=mu)` | **`mu` is the `rate`** λ, named as in `Exponential` and `Gamma`; `mu = 0` raises here, `scipy` allows it |
 | `randint(low=min, high=max + 1)` | `DiscreteUniform(min=min, max=max)` | **`high` is exclusive, `max` is inclusive**: pass `max = high - 1` |
 
-Two further differences apply everywhere:
+There are two more differences:
 
 * **No `loc` / `scale` shifting**: `scipy` lets you shift and scale any distribution (`expon(loc=5, scale=2)`).
     `polars-stats` does not, so shift the values yourself: `Exponential(rate=0.5).cdf(pl.col("x") - 5.0)`.
-* **Floats are strict**: `scipy.stats.norm(0, 1)` is fine; `ps.Normal(0, 1)` raises `TypeError`. Write `0.0, 1.0`. A
-    count parameter is the opposite: `Binomial(n=10, p=0.3)` needs an `int` for `n`.
+* **Counts and integer bounds are strict**: `scipy.stats.binom(10.0, 0.3)` is fine; `ps.Binomial(n=10.0, p=0.3)` raises
+    `TypeError`. Write `n=10`. The bounds of `DiscreteUniform` also need an `int`. A float parameter accepts an `int`, so
+    `ps.Normal(0, 1)` works.
 
 ## Port a whole-column evaluation
 
