@@ -37,6 +37,7 @@ from polars_stats import (
     InverseGamma,
     Laplace,
     LogNormal,
+    NegativeBinomial,
     Normal,
     Pareto,
     Poisson,
@@ -892,6 +893,21 @@ def test_binomial_entropy_answers_at_any_trial_count(tmp_path: Path) -> None:
     assert got[2**64 - 1, 1e-18] == pytest.approx(2.8717329288348033, rel=1e-14, abs=0.0)
     assert got[10**17, 1 - 2**-53] == pytest.approx(2.6146177939438804, rel=1e-14, abs=0.0)
     assert got[2**64 - 1, 1 - 2**-53] == pytest.approx(5.2312073262399472, rel=1e-14, abs=0.0)
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("r", "p", "variance"),
+    [(1e-300, 1e-300, 1e300), (1e-20, 1e-160, 1e300), (1.0, 1e-160, math.inf), (3.0, 0.25, 36.0)],
+    ids=lambda v: f"{v:g}",
+)
+def test_negative_binomial_variance_is_infinite_only_past_float64(
+    regime: Regime, r: float, p: float, variance: float
+) -> None:
+    dist = _spelled(NegativeBinomial, regime, r, p)
+    got = pl.DataFrame({"_": range(4)}).select(variance=dist.variance(), std=dist.std())
+    assert got["variance"][0] == pytest.approx(variance, rel=1e-15, abs=0.0)
+    assert got["std"][0] == pytest.approx(math.sqrt(r * (1.0 - p)) / p, rel=1e-15, abs=0.0)
 
 
 # --------------------------------------------------------------------------------------------------

@@ -62,7 +62,7 @@ fn negativebinomial_mean(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_variance(inputs: &[Series]) -> PolarsResult<Series> {
     moment(inputs, NegativeBinomialParams::check_columns, |r, p| {
-        r * (1.0 - p) / (p * p)
+        r * (1.0 - p) / p / p
     })
 }
 
