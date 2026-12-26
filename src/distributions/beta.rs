@@ -1,5 +1,5 @@
 //! The density, the tails and the quantiles of `Beta(a, b)` read the incomplete beta at `x`, and
-//! `entropy` runs statrs, as do the samplers: its `Beta`, or its `Gamma` at tiny shapes.
+//! the samplers run statrs' `Beta`, or its `Gamma` at tiny shapes.
 
 use std::hint::select_unpredictable;
 
@@ -8,12 +8,13 @@ use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
 use rand::RngExt;
 use statrs::distribution::{Beta, Gamma};
-use statrs::statistics::Distribution as StatrsDistribution;
+use statrs::function::gamma::{digamma, ln_gamma};
 
 use crate::distributions::{
-    coerce_f64, on_unit_interval, param_keyed, validated_pair, ParamDomain, ParamPair, ScalarParams,
+    coerce_f64, moment, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
 use crate::maths::incomplete_beta::IncompleteBeta;
+use crate::maths::stirling::{ln_minus_digamma, stirling_remainder, LN_2PI, STIRLING_FROM};
 use crate::maths::tails::Tail;
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -318,20 +319,40 @@ fn beta_isf_scalar(inputs: &[Series], kwargs: BetaParams) -> PolarsResult<Series
     kwargs.value_keyed(&inputs[0], IncompleteBeta::new, isf_value)
 }
 
-/// Differential entropy (nats), `ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)`:
-/// log-Beta and digamma have no Polars expression to move to.
+/// Below this smaller shape the entropy is its leading term, `-(1 / a + 1 / b - 2 / (a + b))`, to rounding.
+const LEADING_TERM_BELOW: f64 = 1e-20;
+
+/// Differential entropy (nats), `ln B(a, b) - (a - 1) psi(a) - (b - 1) psi(b) + (a + b - 2) psi(a + b)`. From
+/// [`STIRLING_FROM`] on, a shape's terms of size `z ln z` are cancelled on paper.
+fn entropy(a: f64, b: f64) -> f64 {
+    let (small, large) = (a.min(b), a.max(b));
+    let total = a + b;
+    if small < LEADING_TERM_BELOW {
+        let ratio = small / large;
+        return -(1.0 + ratio * ratio) / (1.0 + ratio) / small;
+    }
+    if large < STIRLING_FROM {
+        return ln_gamma(small) + ln_gamma(large)
+            - ln_gamma(total)
+            - (small - 1.0) * digamma(small)
+            - (large - 1.0) * digamma(large)
+            + (total - 2.0) * digamma(total);
+    }
+    let small_terms = if small < STIRLING_FROM {
+        ln_gamma(small) + small - (small - 1.0) * digamma(small)
+    } else {
+        0.5 * (LN_2PI + small.ln())
+            + stirling_remainder(small)
+            + (small - 1.0) * ln_minus_digamma(small)
+    };
+    let large_and_total_terms = 0.5 * large.ln() - 1.5 * total.ln() + stirling_remainder(large)
+        - stirling_remainder(total)
+        + (large - 1.0) * ln_minus_digamma(large)
+        - (total - 2.0) * ln_minus_digamma(total);
+    small_terms + large_and_total_terms
+}
+
 #[polars_expr(output_type=Float64)]
 fn beta_entropy(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_f64,
-        coerce_f64,
-        BetaParams::check_columns,
-        |a, b| {
-            Ok(Beta::new(a, b)
-                .map_err(|e| polars_err!(ComputeError: "{e}"))?
-                .entropy()
-                .expect("Beta::entropy is Some for every valid (a, b)"))
-        },
-    )
+    moment(inputs, BetaParams::check_columns, entropy)
 }

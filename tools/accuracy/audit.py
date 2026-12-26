@@ -2618,6 +2618,8 @@ class AuditedMethod:
     max_first_param: float = math.inf
     """Skip parameter sets above this, for an oracle that is an `O(n)` sum (Binomial `entropy`) or one that stops
     returning (Beta `ppf`)."""
+    extra_params: tuple[Params, ...] = ()
+    """Parameter sets for this method alone, where the others' oracles do not return."""
 
 
 @dataclass(frozen=True)
@@ -3051,6 +3053,10 @@ def build_registry() -> tuple[DistributionSpec, ...]:
                         SPECIAL_RTOL,
                         seeded_oracle=True,
                         max_first_param=BETAINC_SHAPES,
+                    ),
+                    # The oracle cancels at most 16 of its 50 digits here.
+                    AuditedMethod(
+                        "entropy", beta_entropy, SPECIAL_RTOL, extra_params=((1e8, 1e8), (1e12, 1e12), (2.0, 1e10))
                     ),
                 ),
             ),
@@ -3649,7 +3655,7 @@ def reference_value(method: AuditedMethod, params: Params, x: float, observed: f
 def audit_method(spec: DistributionSpec, method: AuditedMethod, rng: random.Random, samples: int) -> list[Probe]:
     """Probe one method across the whole parameter sweep."""
     probes: list[Probe] = []
-    for params in spec.params:
+    for params in (*spec.params, *method.extra_params):
         if params[0] > method.max_first_param:
             continue
         moment = method.points is None

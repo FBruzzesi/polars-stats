@@ -288,6 +288,40 @@ def test_beta_tails_answer_at_a_shape_near_the_float_ceiling(regime: Regime) -> 
     _assert_answers(_spelled(Beta, regime, 2.0, 1.7e308), "cdf", 1e-308, 0.5067544850576163)
 
 
+_BETA_ENTROPY = [
+    (1e6, 1e6, -6.528537766617507),
+    (3e5, 9.7e6, -8.408618906819797),
+    (1e12, 1e12, -13.436292795599769),
+    (1e15, 1e15, -16.89017043509059),
+    (2.0, 1e10, -21.448635265288925),
+    (1e-20, 1e160, -1e20),
+    (1e300, 1e300, -345.0085461867421),
+    (9.8235, 9.7104, -0.7872310257650804),
+    (9.99, 9.99, -0.7978713044343914),
+    (9.99, 10.01, -0.7983445416612716),
+    (10.01, 10.01, -0.7988161930394369),
+    (0.5, 10.01, -2.2394238782064524),
+    (1e-300, 1e-300, -1e300),
+    (1e-308, 1e-308, -1e308),
+    (6e-309, 1.2e-308, -1.3888888888888887e308),
+    (5e-309, 1.2e-308, -1.6568627450980394e308),
+    (9.99e-21, 3.0, -1.001001001001001e20),
+    (1.01e-20, 3.0, -9.900990099009901e19),
+    (1e-309, 1e-309, -math.inf),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("a", "b", "entropy"), _BETA_ENTROPY, ids=lambda v: f"{v:g}")
+def test_beta_entropy_keeps_its_digits_at_every_shape(regime: Regime, a: float, b: float, entropy: float) -> None:
+    """Rows sit either side of each switch of form and at the ends of `f64`; values are 900-digit mpmath."""
+    got = pl.DataFrame({"_": range(4)}).select(
+        entropy=_spelled(Beta, regime, a, b).entropy(), swapped=_spelled(Beta, regime, b, a).entropy()
+    )
+    assert got["entropy"][0] == pytest.approx(entropy, rel=1e-12, abs=0.0)
+    assert got["swapped"][0] == got["entropy"][0]
+
+
 # --------------------------------------------------------------------------------------------------
 # Binomial: trial counts past the parity grid, the far upper tail, and the point-mass parameters.
 # --------------------------------------------------------------------------------------------------

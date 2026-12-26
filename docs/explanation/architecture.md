@@ -22,8 +22,7 @@ questions, see [Design notes](design.md).
     * `src/maths/`: what this repository computes itself. The regularized incomplete gamma and beta with their inverses,
       Stirling's formula, the discrete inverses' search, and the elementary helpers. It knows nothing about polars or
       plugins. A closed form that only one distribution needs stays in that distribution's file.
-    * `statrs`: the special functions `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, `Beta`'s `entropy`, and most
-      samplers.
+    * `statrs`: the special functions `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, and most samplers.
 
 ## Public method surface
 

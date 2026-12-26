@@ -27,6 +27,23 @@ pub(crate) fn stirling_remainder(z: f64) -> f64 {
     polynomial(&STIRLING_REMAINDER_SERIES, (z * z).recip()) / z
 }
 
+/// `B_2k / (2k)` for `k = 1..=7`: the series of `-mu'(z)` in [`ln_minus_digamma`].
+const LN_MINUS_DIGAMMA_SERIES: [f64; 7] = [
+    0.08333333333333333,
+    -0.008333333333333333,
+    0.003968253968253968,
+    -0.004166666666666667,
+    0.007575757575757576,
+    -0.021092796092796094,
+    0.08333333333333333,
+];
+
+/// `ln z - psi(z) = 1 / (2 z) - mu'(z)` for `mu` the [`stirling_remainder`], from [`STIRLING_FROM`] on.
+pub(crate) fn ln_minus_digamma(z: f64) -> f64 {
+    let inverse_square = (z * z).recip();
+    0.5 / z + inverse_square * polynomial(&LN_MINUS_DIGAMMA_SERIES, inverse_square)
+}
+
 /// `1/3, 1/5, ..., 1/33`, the `atanh` series of [`ln_1p_mx`] past its linear term.
 const ATANH_SERIES: [f64; 16] = [
     1.0 / 3.0,
