@@ -37,6 +37,7 @@ from polars_stats import (
     InverseGamma,
     Laplace,
     LogNormal,
+    NegativeBinomial,
     Normal,
     Pareto,
     Poisson,
@@ -286,6 +287,40 @@ def test_beta_tails_answer_at_a_shape_near_the_float_ceiling(regime: Regime) -> 
     _assert_answers(dist, "cdf", 1e-300, 0.0)
     _assert_answers(dist, "sf", 1e-300, 1.0)
     _assert_answers(_spelled(Beta, regime, 2.0, 1.7e308), "cdf", 1e-308, 0.5067544850576163)
+
+
+_BETA_ENTROPY = [
+    (1e6, 1e6, -6.528537766617507),
+    (3e5, 9.7e6, -8.408618906819797),
+    (1e12, 1e12, -13.436292795599769),
+    (1e15, 1e15, -16.89017043509059),
+    (2.0, 1e10, -21.448635265288925),
+    (1e-20, 1e160, -1e20),
+    (1e300, 1e300, -345.0085461867421),
+    (9.8235, 9.7104, -0.7872310257650804),
+    (9.99, 9.99, -0.7978713044343914),
+    (9.99, 10.01, -0.7983445416612716),
+    (10.01, 10.01, -0.7988161930394369),
+    (0.5, 10.01, -2.2394238782064524),
+    (1e-300, 1e-300, -1e300),
+    (1e-308, 1e-308, -1e308),
+    (6e-309, 1.2e-308, -1.3888888888888887e308),
+    (5e-309, 1.2e-308, -1.6568627450980394e308),
+    (9.99e-21, 3.0, -1.001001001001001e20),
+    (1.01e-20, 3.0, -9.900990099009901e19),
+    (1e-309, 1e-309, -math.inf),
+]
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("a", "b", "entropy"), _BETA_ENTROPY, ids=lambda v: f"{v:g}")
+def test_beta_entropy_keeps_its_digits_at_every_shape(regime: Regime, a: float, b: float, entropy: float) -> None:
+    """Rows sit either side of each switch of form and at the ends of `f64`; values are 900-digit mpmath."""
+    got = pl.DataFrame({"_": range(4)}).select(
+        entropy=_spelled(Beta, regime, a, b).entropy(), swapped=_spelled(Beta, regime, b, a).entropy()
+    )
+    assert got["entropy"][0] == pytest.approx(entropy, rel=1e-12, abs=0.0)
+    assert got["swapped"][0] == got["entropy"][0]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -860,6 +895,21 @@ def test_binomial_entropy_answers_at_any_trial_count(tmp_path: Path) -> None:
     assert got[2**64 - 1, 1 - 2**-53] == pytest.approx(5.2312073262399472, rel=1e-14, abs=0.0)
 
 
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("r", "p", "variance"),
+    [(1e-300, 1e-300, 1e300), (1e-20, 1e-160, 1e300), (1.0, 1e-160, math.inf), (3.0, 0.25, 36.0)],
+    ids=lambda v: f"{v:g}",
+)
+def test_negative_binomial_variance_is_infinite_only_past_float64(
+    regime: Regime, r: float, p: float, variance: float
+) -> None:
+    dist = _spelled(NegativeBinomial, regime, r, p)
+    got = pl.DataFrame({"_": range(4)}).select(variance=dist.variance(), std=dist.std())
+    assert got["variance"][0] == pytest.approx(variance, rel=1e-15, abs=0.0)
+    assert got["std"][0] == pytest.approx(math.sqrt(r * (1.0 - p)) / p, rel=1e-15, abs=0.0)
+
+
 # --------------------------------------------------------------------------------------------------
 # Cauchy: the tails where `0.5 - atan(z) / pi` cancels and `tan(pi (q - 1/2))` loses a small `q`.
 #
@@ -1165,6 +1215,30 @@ def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, 
     """`0` and `-inf` only where the answer itself leaves `float64`."""
     dist = _spelled(LogNormal, regime, case.mu, case.sigma)
     _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("sigma", "entropy"),
+    [
+        (1e155, 358.31962794728173),
+        (1e-162, -371.59984653183074),
+        (1.7e308, 711.1457754264329),
+        (5e-324, -743.0211333881766),
+        (1e-200, -459.09808006560445),
+    ],
+    ids=lambda v: f"{v:g}",
+)
+def test_normal_and_lognormal_entropy_survive_a_sigma_whose_square_leaves_float64(
+    regime: Regime, sigma: float, entropy: float
+) -> None:
+    """`ln(sigma) + ln(2 pi e) / 2`, finite at every positive `sigma`, plus `mu` for `LogNormal`."""
+    got = pl.DataFrame({"_": range(4)}).select(
+        normal=_spelled(Normal, regime, 3.0, sigma).entropy(),
+        lognormal=_spelled(LogNormal, regime, 3.0, sigma).entropy(),
+    )
+    assert got["normal"][0] == pytest.approx(entropy, rel=1e-15, abs=0.0)
+    assert got["lognormal"][0] == pytest.approx(3.0 + entropy, rel=1e-15, abs=0.0)
 
 
 # --------------------------------------------------------------------------------------------------

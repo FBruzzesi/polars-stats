@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import (
+    STANDARD_NORMAL_ENTROPY,
     ContinuousDistribution,
     as_float64,
     coerce_float,
@@ -109,4 +110,4 @@ class LogNormal(ContinuousDistribution):
 
     def entropy(self) -> pl.Expr:
         """Differential entropy, ``mu + 0.5 * log(2 * pi * e * sigma ** 2)``."""
-        return self._moment(self._mu_f64 + 0.5 * (math.tau * math.e * self._sigma_sq).log())
+        return self._moment(self._mu_f64 + STANDARD_NORMAL_ENTROPY + as_float64(self._sigma).log())

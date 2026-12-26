@@ -18,6 +18,7 @@ import numpy as np
 import polars as pl
 import pytest
 from polars.testing import assert_series_equal, assert_series_not_equal
+from scipy.stats import beta as scipy_beta
 
 from polars_stats import (
     Bernoulli,
@@ -36,6 +37,7 @@ from polars_stats import (
 from tests._registry import DRIVER_REGIMES, SPECS_BY_NAME, min_max, moment_is_undefined
 
 if TYPE_CHECKING:
+    from polars_stats._typing import SamplerFunction
     from tests._registry import DistSpec, Regime
 
 _SEED = 42
@@ -639,3 +641,67 @@ def test_a_chi_draw_is_zero_only_where_it_rounds_to_zero() -> None:
     assert drawn.is_nan().sum() == 0
     allowance = _CLT_SIGMAS * math.sqrt(_CHI_ZERO_SHARE * (1 - _CHI_ZERO_SHARE) / _CHI_ROWS)
     assert abs(zero - _CHI_ZERO_SHARE) <= allowance
+
+
+_BETA_ROWS = 200_000
+
+
+def _beta_draws(regime: Regime, a: float, b: float) -> dict[SamplerFunction, pl.Series]:
+    """`_BETA_ROWS` draws through each of `sample` and `samples`."""
+    dist = SPECS_BY_NAME["beta"].build(regime, params=(a, b))
+    per_row = 100
+    return {
+        "sample": _frame(_BETA_ROWS).select(z=dist.sample(seed=_SEED))["z"],
+        "samples": _frame(_BETA_ROWS // per_row).select(z=dist.samples(per_row, seed=_SEED))["z"].explode(),
+    }
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [(0.001, 0.001), (0.01, 0.0001), (0.0001, 0.05), (0.05, 0.0499), (0.05, 0.05)],
+    ids=lambda v: f"{v:g}",
+)
+def test_a_beta_draw_keeps_its_distribution_at_tiny_shapes(regime: Regime, a: float, b: float) -> None:
+    """The mean alone would not do: a coin flip between `0` and `1` has the same one.
+
+    The unequal shapes catch a swap, and the last two rows sit either side of the switch of sampler at `a + b = 0.1`.
+    """
+    for path, drawn in _beta_draws(regime, a, b).items():
+        assert drawn.is_nan().sum() == 0, path
+        for x in (1e-10, 0.01, 0.5, 0.99):
+            expected = float(scipy_beta.cdf(x, a, b))
+            share = (drawn <= x).mean()
+            assert isinstance(share, float)
+            allowance = _CLT_SIGMAS * math.sqrt(expected * (1.0 - expected) / _BETA_ROWS)
+            assert abs(share - expected) <= allowance, f"{path} at x={x}"
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(("a", "b", "mean"), [(1e-310, 1e-310, 0.5), (3e-310, 1e-310, 0.75)], ids=str)
+def test_a_beta_draw_at_a_subnormal_shape_is_a_weighted_coin_flip(
+    regime: Regime, a: float, b: float, mean: float
+) -> None:
+    """`ln(U) / a` overflows for both gamma draws here, and the difference of the two would be NaN."""
+    for path, drawn in _beta_draws(regime, a, b).items():
+        got = drawn.mean()
+        assert isinstance(got, float)
+        assert abs(got - mean) <= _CLT_SIGMAS * math.sqrt(mean * (1.0 - mean) / _BETA_ROWS), path
+
+
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        (0.03, 0.05, [1.2860606609807616e-05, 0.2559749296390096, 1.0, 0.9999998817926714, 2.705983684162032e-07]),
+        (0.05, 0.03, [0.9999985057766785, 0.9996733426291872, 1.0, 1.0, 0.05767663365550756, 0.004450033636937772]),
+    ],
+    ids=["a<b", "a>b"],
+)
+def test_a_seeded_beta_draw_at_tiny_shapes_is_statrs_own(
+    regime: Regime, a: float, b: float, expected: list[float]
+) -> None:
+    """Both samplers read the random stream in one order, so a seed keeps its draws across the switch."""
+    dist = SPECS_BY_NAME["beta"].build(regime, params=(a, b))
+    drawn = _frame(len(expected)).select(z=dist.sample(seed=_SEED))["z"]
+    assert drawn.to_list() == pytest.approx(expected, rel=1e-12, abs=0.0)

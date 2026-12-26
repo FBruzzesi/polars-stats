@@ -89,7 +89,7 @@ polars-stats/
 | `polars-core` | `POOL` and its `rayon` re-export, so the multi-draw fill runs on the thread pool Polars itself uses |
 | `pyo3-polars` | the `#[polars_expr]` macro and FFI glue (source of ABI churn) |
 | `pyo3` | Python FFI, abi3 for forward compatibility |
-| `statrs` 0.19 | `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, `Beta`'s `entropy`, and most samplers |
+| `statrs` 0.19 | `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, and most samplers |
 | `rand_distr` 0.6 | `O(1)`-amortised binomial draw (statrs' is `O(n)` per row) and the Poisson draw (statrs' cancels at a large `rate`); exact build version pinned by `Cargo.lock`, see [Design notes](explanation/design.md#binomial-and-poisson-sampling-use-rand_distr-not-statrs) |
 | `rand` 0.10 | `TryRng` / `SysRng` for the unseeded root seed |
 | `rand_pcg` 0.10 | `Pcg64Mcg` per-row RNG for deterministic seeded sampling |

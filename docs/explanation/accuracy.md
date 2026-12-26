@@ -7,11 +7,10 @@ description: >-
 
 # Numerical accuracy
 
-Part of the maths runs on [`statrs`](https://docs.rs/statrs). For the `entropy` of `Beta`, and for the `erfc` and
-`erfc_inv` that `Normal` and `LogNormal` read, accuracy is inherited: where `statrs` is good, so is this library,
-and where `statrs` 0.19 has a known defect, this release inherits that too. The inherited defects
-are tracked upstream and listed below with a regime and a magnitude, next to the limits that are
-structural. This page states the posture, the tolerances, and every limit worth knowing.
+Part of the maths runs on [`statrs`](https://docs.rs/statrs). For the `erfc` and `erfc_inv` that `Normal` and
+`LogNormal` read, accuracy is inherited: where `statrs` is good, so is this library, and where `statrs` 0.19 has a
+known defect, this release inherits that too. This page states the posture, the tolerances, and every limit worth
+knowing.
 
 ## How it is checked
 
@@ -253,13 +252,15 @@ absolute before any inverse runs.
   a bracketed Halley iteration in the log-odds `ln(x / (1 - x))` on the log of the smaller tail, finished by one Newton
   step in `x` itself: `8.1e-14` relative at worst where the quantile is a normal float, except at shapes of about
   `1e-3` and below, where the rounding of `q` alone moves it by `1.1e-16 / a`. A quantile below the smallest normal
-  float is the root of the tail's leading term, accurate there for any other shape below about `1e290`.
+  float is the root of the tail's leading term, accurate there for any other shape below about `1e290`. `Beta.entropy`
+  is within about `3e-13` of an `mpmath` oracle over shapes from `1e-300` to `1e300`, absolute below magnitude `1` and
+  relative above.
 
     Every `Beta` method reads `a + b`, so none is meaningful where that sum overflows: `Beta(1.5e308, 1.5e308).mean()`
     is `0`.
 
-    The audited range is `Beta` shapes to `1e3`, plus `(1e6, 1e6)` and `(3e5, 7e5)` for the density and tails, and
-    `Binomial`'s `n` to `1e6`.
+    The audited range is `Beta` shapes to `1e3`, plus `(1e6, 1e6)` and `(3e5, 7e5)` for the density and tails,
+    `(1e8, 1e8)`, `(1e12, 1e12)` and `(2, 1e10)` for `entropy`, and `Binomial`'s `n` to `1e6`.
 * **`Binomial(n, p)` reads it at `x = p`**: `sf` is `I_p(k + 1, n - k)` and `cdf` its complement, both keyed on `p`
   itself. `pmf` is Loader's saddle-point form, Stirling's formula with the `n ln n`-sized terms cancelled: it holds
   `3e-13` relative over random `n` to `1e12`, worst where `pmf` is near `1e-228`. `scipy`'s `binom.cdf` is `9.2e-9`
@@ -287,15 +288,6 @@ absolute before any inverse runs.
   it, which a small `r` makes possible below that mean: at `r = 1e-3` and a mean of `1e17`, about one draw in 780.
   No draw saturates. No other sampler has a reachable limit: `Bernoulli` is `Boolean` and
   `Binomial`'s count is bounded by `n`.
-
-### Inherited from `statrs` 0.19, tracked upstream
-
-The defects below live in the `statrs` 0.19 routines this release binds. Each is being reported
-upstream: filed reports are linked, and the remaining links are added here as each one is filed. Per
-the contract at the bottom of this page, a bullet comes out of this list when a fix lands.
-
-* **`Beta.entropy` at very large shapes**: it is a difference of log-gamma and digamma terms that cancels:
-  `3.5e-10` relative at `Beta(1e6, 1e6)`, `2.4e-9` at `Beta(3e5, 9.7e6)`.
 
 ## What to do if you find a defect
 

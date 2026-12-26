@@ -43,6 +43,9 @@ combinations and as a reciprocal multiply on others, which would make a `varianc
 EULER_GAMMA = 0.5772156649015329
 """The Euler-Mascheroni constant, `-digamma(1)`."""
 
+STANDARD_NORMAL_ENTROPY = 1.4189385332046727
+"""`log(2 * pi * e) / 2`. Added to `log(sigma)`, since `sigma ** 2` can overflow or underflow."""
+
 UNDEFINED_MOMENT = pl.lit(None, dtype=pl.Float64)
 """A moment with no value. Typed, so the output schema stays `Float64` rather than `Null`, and so a `when` branch
 returning it never folds into `_moment`'s untyped `otherwise`, which would let polars drop the validating gate."""
