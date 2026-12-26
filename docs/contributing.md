@@ -443,5 +443,5 @@ Tests: assert on `pl.Series` / `pl.DataFrame` via `polars.testing`, not Python l
 mask, not values. You can read a scalar result with `.item(...)` and compare it via `pytest.approx`. scipy parity stays
 on `numpy` `assert_allclose`.
 
-Git: one change per distribution; commit messages mirror the existing history (`feat:`, `fix:`, `refactor:`); add a
-co-authored-by trailer for AI-generated commits. Do not use destructive git operations without explicit approval.
+Git: one change per distribution; commit messages mirror the existing history (`feat:`, `fix:`, `refactor:`). Do not
+use destructive git operations without explicit approval.
