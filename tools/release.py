@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = "FBruzzesi/polars-stats"
 PACKAGE = "polars-stats"
 BRANCH = "bump-version"
-"""The pull request workflow skips its build and test jobs on exactly this branch name."""
+"""The pull request workflow skips its build and test jobs on exactly this branch of this repository."""
 
 console = Console()
 app = App(name="release", help="Bump the polars-stats version, tag it and push both.")

@@ -33,9 +33,9 @@ jobs:
   # then read them via `needs.setup.outputs.*`, keeping `env:` above as the
   # single source of truth.
   #
-  # It also decides which jobs the change can affect. Only a path listed below
-  # skips anything: any other file, `.github/` included, runs every job, and so
-  # does a manual run.
+  # It also decides which jobs the change can affect. Only the release PR and a path
+  # listed below skip anything: any other file, `.github/` included, runs every job,
+  # and so does a manual run.
   setup:
     name: setup
     runs-on: ubuntu-latest
@@ -61,11 +61,25 @@ jobs:
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # `owner:branch`: a fork can reuse the branch name, never the owner.
+          HEAD_LABEL: ${{ github.event.pull_request.head.label }}
+          RELEASE_LABEL: ${{ github.repository_owner }}:bump-version
         run: |
           rust=false deps=false typing=false test=false docs=false
+          # The release PR changes version strings only, so every job that reads these outputs skips
+          # on it (the narwhals pattern): the full suite runs once per release, at tag time, inside
+          # publish_to_pypi.yml on the exact release commit. `prek` still runs (it is the cheap job
+          # that validates the bump itself, via the uv-lock hook). Skipped required checks count as
+          # passing for branch protection.
+          if [ "$HEAD_LABEL" = "$RELEASE_LABEL" ]; then
+            :
+          # The name is reserved for the release PR: a fork that uses it fails here.
+          elif [[ "$HEAD_LABEL" == *:bump-version ]]; then
+            echo "::error::'bump-version' is reserved for this repository's release PR: please rename the branch."
+            exit 1
           # A diff that cannot be read counts as every file changed: it can only run more jobs.
           # `--no-renames` lists both sides of a move, so a file moved out of `src/` still counts.
-          if [ "$EVENT_NAME" != pull_request ] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+          elif [ "$EVENT_NAME" != pull_request ] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
             rust=true deps=true typing=true test=true docs=true
           else
             while IFS= read -r file; do
@@ -116,15 +130,10 @@ jobs:
         env:
           SKIP: no-commit-to-branch
 
-  # A `bump-version` release PR changes version strings only, so the expensive jobs
-  # skip on it (the narwhals pattern): the full suite runs once per release, at tag
-  # time, inside publish_to_pypi.yml on the exact release commit. `prek` still runs
-  # (it is the cheap job that validates the bump itself, via the uv-lock hook).
-  # Skipped required checks count as passing for branch protection.
   rust-lint:
     name: lint / cargo fmt + clippy
     needs: setup
-    if: github.head_ref != 'bump-version' && needs.setup.outputs.rust == 'true'
+    if: needs.setup.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -148,13 +157,12 @@ jobs:
   # typing / test jobs just download and pip-install it.
   build:
     name: build wheel
-    # Skipping this on `bump-version` also skips everything that needs it
-    # (typing, test-latest, test-oldest, docs-strict-build), and so does a change
-    # none of them can see.
+    # Skips when none of the jobs that need it (typing, test-latest, test-oldest,
+    # docs-strict-build) runs: on the release PR, or on a change none of them can see.
     needs: setup
     if: >-
-      github.head_ref != 'bump-version' && (needs.setup.outputs.typing == 'true'
-      || needs.setup.outputs.test == 'true' || needs.setup.outputs.docs == 'true')
+      needs.setup.outputs.typing == 'true' || needs.setup.outputs.test == 'true'
+      || needs.setup.outputs.docs == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -202,7 +210,7 @@ jobs:
   macos-import:
     name: macos import
     needs: setup
-    if: github.head_ref != 'bump-version' && needs.setup.outputs.deps == 'true'
+    if: needs.setup.outputs.deps == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
