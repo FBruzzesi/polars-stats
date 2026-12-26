@@ -1,10 +1,13 @@
 //! The density, the tails and the quantiles of `Beta(a, b)` read the incomplete beta at `x`, and
-//! `entropy` and the samplers run statrs.
+//! `entropy` runs statrs, as do the samplers: its `Beta`, or its `Gamma` at tiny shapes.
+
+use std::hint::select_unpredictable;
 
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::distr::Distribution as RandDistribution;
-use statrs::distribution::Beta;
+use rand::RngExt;
+use statrs::distribution::{Beta, Gamma};
 use statrs::statistics::Distribution as StatrsDistribution;
 
 use crate::distributions::{
@@ -19,10 +22,6 @@ use crate::rng::{
 
 const A: ParamDomain = ParamDomain::positive("a");
 const B: ParamDomain = ParamDomain::positive("b");
-
-fn build_dist(a: f64, b: f64) -> PolarsResult<Beta> {
-    Beta::new(a, b).map_err(|e| polars_err!(ComputeError: "{e}"))
-}
 
 #[derive(serde::Deserialize)]
 struct BetaParams {
@@ -43,9 +42,76 @@ fn beta_params(inputs: &[Series]) -> PolarsResult<Series> {
     validated_pair(inputs, coerce_f64, BetaParams::check_columns)
 }
 
+/// Below this `a + b`, both of statrs' gamma draws can underflow, and `0 / 0` is `NaN`: a chance of about
+/// `10^(-323.6 (a + b))`, `4e-33` here. The switch reads the shapes only, since redrawing would bias the result.
+const TINY_SHAPES_BELOW: f64 = 0.1;
+
+enum BetaSampler {
+    Statrs(Beta),
+    TinyShapes(TinyShapesSampler),
+}
+
+/// `x / (x + y)` for `x = G(a + 1) U^(1 / a)` and `y = G(b + 1) V^(1 / b)`, with the larger of the two powers divided
+/// out, so at most one of `x` and `y` underflows.
+struct TinyShapesSampler {
+    gamma_a_plus_1: Gamma,
+    gamma_b_plus_1: Gamma,
+    smaller_shape: f64,
+    smaller_over_a: f64,
+    smaller_over_b: f64,
+}
+
+impl TinyShapesSampler {
+    /// Out of line: inlined, it slows a column of ordinary shapes by 15%.
+    #[cold]
+    #[inline(never)]
+    fn new(a: f64, b: f64) -> PolarsResult<Self> {
+        let standard_gamma =
+            |shape| Gamma::new(shape, 1.0).map_err(|e| polars_err!(ComputeError: "{e}"));
+        let smaller_shape = a.min(b);
+        Ok(Self {
+            gamma_a_plus_1: standard_gamma(a + 1.0)?,
+            gamma_b_plus_1: standard_gamma(b + 1.0)?,
+            smaller_shape,
+            smaller_over_a: smaller_shape / a,
+            smaller_over_b: smaller_shape / b,
+        })
+    }
+
+    /// Reads the random stream in statrs' order, so a seed gives statrs' draw to rounding wherever both of statrs'
+    /// gamma draws are normal floats.
+    fn draw(&self, rng: &mut impl rand::Rng) -> f64 {
+        let ln_u = rng.random::<f64>().ln();
+        let gamma_a = RandDistribution::sample(&self.gamma_a_plus_1, rng);
+        let ln_v = rng.random::<f64>().ln();
+        let gamma_b = RandDistribution::sample(&self.gamma_b_plus_1, rng);
+        // `ln_u / a - ln_v / b`, whose two quotients both overflow at subnormal shapes.
+        let ln_power_ratio =
+            (ln_u * self.smaller_over_a - ln_v * self.smaller_over_b) / self.smaller_shape;
+        let smaller_power = (-ln_power_ratio.abs()).exp();
+        let a_is_smaller = ln_power_ratio < 0.0;
+        let x = gamma_a * select_unpredictable(a_is_smaller, smaller_power, 1.0);
+        let y = gamma_b * select_unpredictable(a_is_smaller, 1.0, smaller_power);
+        x / (x + y)
+    }
+}
+
+fn build_sampler(a: f64, b: f64) -> PolarsResult<BetaSampler> {
+    if a + b < TINY_SHAPES_BELOW {
+        TinyShapesSampler::new(a, b).map(BetaSampler::TinyShapes)
+    } else {
+        Beta::new(a, b)
+            .map(BetaSampler::Statrs)
+            .map_err(|e| polars_err!(ComputeError: "{e}"))
+    }
+}
+
 #[inline]
-fn draw(dist: &Beta, rng: &mut impl rand::Rng) -> f64 {
-    RandDistribution::sample(dist, rng)
+fn draw(sampler: &BetaSampler, rng: &mut impl rand::Rng) -> f64 {
+    match sampler {
+        BetaSampler::Statrs(beta) => RandDistribution::sample(beta, rng),
+        BetaSampler::TinyShapes(tiny_shapes) => tiny_shapes.draw(rng),
+    }
 }
 
 #[polars_expr(output_type=Float64)]
@@ -56,7 +122,7 @@ fn beta_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResult<Series> 
         coerce_f64,
         coerce_f64,
         BetaParams::check_columns,
-        build_dist,
+        build_sampler,
         draw,
     )
 }
@@ -66,8 +132,8 @@ fn beta_sample_scalar(
     inputs: &[Series],
     kwargs: SampleScalarKwargs<BetaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build(build_dist)?;
-    sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&dist, rng))
+    let sampler = kwargs.params.build(build_sampler)?;
+    sample_by_index(&inputs[0], kwargs.seed, |rng| draw(&sampler, rng))
 }
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
@@ -75,8 +141,10 @@ fn beta_samples_scalar(
     inputs: &[Series],
     kwargs: SamplesScalarKwargs<BetaParams>,
 ) -> PolarsResult<Series> {
-    let dist = kwargs.params.build(build_dist)?;
-    samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| draw(&dist, rng))
+    let sampler = kwargs.params.build(build_sampler)?;
+    samples_by_index(&inputs[0], kwargs.seed, kwargs.size, |rng| {
+        draw(&sampler, rng)
+    })
 }
 
 #[polars_expr(output_type_func_with_kwargs=samples_f64_output)]
@@ -87,7 +155,7 @@ fn beta_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsResult<Series
         coerce_f64,
         coerce_f64,
         BetaParams::check_columns,
-        build_dist,
+        build_sampler,
         draw,
     )
 }
@@ -260,7 +328,8 @@ fn beta_entropy(inputs: &[Series]) -> PolarsResult<Series> {
         coerce_f64,
         BetaParams::check_columns,
         |a, b| {
-            Ok(build_dist(a, b)?
+            Ok(Beta::new(a, b)
+                .map_err(|e| polars_err!(ComputeError: "{e}"))?
                 .entropy()
                 .expect("Beta::entropy is Some for every valid (a, b)"))
         },
