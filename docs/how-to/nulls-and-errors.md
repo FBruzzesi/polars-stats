@@ -7,14 +7,14 @@ description: >-
 
 # Handle nulls and errors
 
-**A null input gives a null result; an invalid parameter raises**: that one rule governs the whole surface, and this
-page shows how to work with it. For the exhaustive table of cases, see
+**A null input gives a null result; an invalid parameter raises**: this rule applies to every method. This page shows
+how to work with it. For the full table of cases, see
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 
 ## Let nulls flow through
 
-A `null` in any input on a row produces `null` on that row, never a stand-in constant, so you can score a frame with
-gaps and deal with them downstream:
+A `null` in any input on a row gives `null` on that row, never a stand-in constant. So you can score a frame with gaps
+and handle the gaps later:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 import polars as pl
@@ -25,16 +25,15 @@ df = pl.DataFrame({"x": [0.0, None, 1.0]}, schema={"x": pl.Float64})
 print(df.with_columns(density=ps.Normal().pdf("x")))
 ```
 
-A null *parameter* behaves the same way: that row's result is null, and no error is raised. This matters when
-parameters are estimated, because an under-sized group yields a null `sigma`. The rule has no exceptions, so a
-null parameter nulls the row even where the evaluation point alone would have settled the answer; see
+A null *parameter* has the same effect: that row's result is null, and no error is raised. You see this when you
+estimate parameters, because a group with too few rows gives a null `sigma`. The rule has no exceptions. A null
+parameter makes the row null even where the evaluation point alone would give the answer; see
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 
 ## Read an undefined moment
 
-A moment the distribution does not have is `null` on every row whose parameters are valid. `Cauchy` has no
-moments of any order, so `mean()`, `variance()` and `std()` are null while `median()` and `entropy()` stay
-ordinary values:
+If the distribution does not have a moment, that moment is `null` on every row whose parameters are valid. `Cauchy` has
+no moments of any order, so `mean()`, `variance()` and `std()` are null. `median()` and `entropy()` are ordinary values:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 heavy_tailed = ps.Cauchy(loc=0.0, scale=2.0)
@@ -46,21 +45,20 @@ print(
 )
 ```
 
-That null is an answer rather than a failure, so a downstream `.mean()`, `.sum()` or `.drop_nulls()` absorbs
-it silently. Check for it where a moment feeds an aggregate. An invalid `scale` on the row still raises, so a
-null never stands in for a bad parameter.
+That null is an answer, not a failure, so a downstream `.mean()`, `.sum()` or `.drop_nulls()` silently absorbs it. Check
+for it where a moment goes into an aggregate. An invalid `scale` on the row still raises, so a null never hides a bad
+parameter.
 
-A moment whose integral diverges is `+inf`, as in scipy.
-`Pareto(scale, shape).mean()` is `+inf` for `shape <= 1` and `variance()` / `std()` for `shape <= 2`, as are
-`InverseGamma(shape, scale)`'s, and each is
-finite above its threshold, so a column of shapes straddling `1` yields finite means and infinities rather than
-nulls, and an aggregate over it is `inf` rather than silently shortened.
+A moment whose integral diverges is `+inf`, as in scipy. For `Pareto(scale, shape)` and `InverseGamma(shape, scale)`,
+`mean()` is `+inf` for `shape <= 1`, and `variance()` / `std()` for `shape <= 2`. Each is finite above its threshold. A
+column of shapes on both sides of `1` therefore gives finite means and infinities, with no nulls. An aggregate over it
+is `inf`, and no row is silently lost.
 
 ## Find the rows that would raise
 
 An invalid parameter *value* (`sigma <= 0`, `max <= min`, `p` outside `[0, 1]`, a `NaN` or an infinity) fails the
-whole evaluation with a `ComputeError`, whatever else is on the row. Locate the offending rows with an ordinary filter
-before scoring:
+whole evaluation with a `ComputeError`, whatever else is on the row. Before you score, find these rows with an ordinary
+filter:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 frame = pl.DataFrame(
@@ -76,7 +74,7 @@ print(frame.filter(pl.col("sigma") <= 0))
 
 ## Score anyway, quarantining the bad rows
 
-Filter the invalid rows out of the scored branch. Nulls need no special handling; they propagate:
+Filter the invalid rows out of the branch that you score. Nulls need no special handling, because they propagate:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 dist = ps.Normal(mu="mu", sigma="sigma")
@@ -88,7 +86,7 @@ print(scored)
 print(quarantined)
 ```
 
-If you would rather keep every row, replace the invalid parameters with `null` and let the result null out:
+To keep every row, replace the invalid parameters with `null`. Those rows then give a null result:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 guarded = frame.with_columns(sigma=pl.when(pl.col("sigma") > 0).then("sigma").otherwise(None)).with_columns(
@@ -97,13 +95,12 @@ guarded = frame.with_columns(sigma=pl.when(pl.col("sigma") > 0).then("sigma").ot
 print(guarded)
 ```
 
-Doing this converts a loud failure into a silent one, so do it only where a null result is genuinely the answer you
-want.
+This changes a visible failure into a silent one. Do it only where a null result is the answer that you want.
 
 ## Catch the error instead
 
-When failing the query is acceptable and you only need to report it, catch `pl.exceptions.ComputeError`. The message
-names the parameter and the offending values:
+If the query is allowed to fail and you only need to report the error, catch `pl.exceptions.ComputeError`. The message
+names the parameter and the invalid values:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 try:
@@ -112,8 +109,8 @@ except pl.exceptions.ComputeError as exc:
     print(str(exc).splitlines()[0])
 ```
 
-A scalar parameter is checked once and a column parameter over the whole column before any row computes, and a bad
-scalar and a bad column row surface the same way:
+A scalar parameter is checked once. A column parameter is checked over the whole column before any row computes. A bad
+scalar and a bad column row give the same error:
 
 ```python exec="yes" source="above" session="nulls-and-errors" result="python"
 try:
@@ -122,7 +119,7 @@ except pl.exceptions.ComputeError as exc:
     print(str(exc).splitlines()[0])
 ```
 
-A wrong parameter *type* is caught earlier, at construction, with a `TypeError`: no query runs.
+A wrong parameter *type* raises a `TypeError` earlier, at construction, and no query runs.
 
 ## Related
 

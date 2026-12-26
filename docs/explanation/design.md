@@ -7,43 +7,49 @@ description: >-
 
 # Design notes
 
-The *why* behind the choices in [Architecture](architecture.md), and the questions still open. If you want to know what
-the code does, read [Architecture](architecture.md). If you want to know why it does it that way, read this.
+This page gives the reasons for the choices in [Architecture](architecture.md), and the questions that are still open.
+To learn what the code does, read [Architecture](architecture.md).
 
 ## Decisions taken
 
 ### Column-valued parameters travel in `inputs`, not `kwargs`
 
-Polars plugins receive `inputs: &[Series]` (lazy, length-matched) and `kwargs` (static, JSON-serialised at planning
-time). Putting parameters in `kwargs` would block column-valued parameters, which is the whole differentiator. So every
-plugin call passes `(value, param_1, ..., param_k)` as `inputs`, and `kwargs` carries only static config (`seed`). The
-one exception is the constant-parameter sampler fast path below, which passes scalars in `kwargs` precisely because they
-are known not to be column-valued there.
+Polars plugins receive `inputs: &[Series]` (lazy, evaluated with the query) and `kwargs` (static, pickled when the
+expression is built). If every parameter went in `kwargs`, no parameter could be a column, and column-valued parameters
+are the main feature of this library. So a column-valued parameter always travels in `inputs`, as
+`(value, param_1, ..., param_k)`. `kwargs` carries what cannot be a column: a sampler's `seed` and `size`.
+
+Constant parameters may travel in `kwargs` too. When *every* parameter is a Python scalar, the samplers and the
+value-keyed methods (`pdf`, `cdf`, `ppf`, ...) call a `_scalar` twin of their plugin. The twin takes the parameters from
+`kwargs`. This is safe because one column-valued parameter is enough to select the general plugin, so a column never
+goes into `kwargs`. The moments have no such twin: they send constants as length-1 `inputs`
+(see [Constant parameters validate once, not per row](#constant-parameters-validate-once-not-per-row)).
 
 ### One Rust file per distribution, one plugin function per method that needs Rust
 
-Three options were considered:
+There were three options:
 
 1. one function per `(distribution, method)`;
 2. one function per method with an internal `DistKind` enum dispatch and a row-level `match`;
 3. Rust only where a Polars expression cannot express the method, Python otherwise.
 
-The result is **1 & 3**. Rust gets the RNG, the special functions (`erf`, log-gamma, the regularized incomplete beta
-or gamma), and anything with no elementary closed form. A Rust binding for arithmetic Polars does natively is dead FFI
-surface: more to compile, one more plugin name to keep literal, one more path to hold in parity with its own fast-path
-twin, and no accuracy or speed gain for it.
+The library uses **1 and 3**. Rust gets the RNG, the special functions (`erf`, log-gamma, the regularized incomplete
+beta or gamma), and anything with no elementary closed form. A Rust binding for arithmetic that Polars does natively
+gives no accuracy or speed gain. It adds code to compile, a plugin name to keep literal, and a path to keep in parity
+with its fast-path twin.
 
-Being expressible in Polars is necessary for staying in Python, but not sufficient. The second test is **whether every
-row reaches the validator**: a `pl.Expr` cannot raise per row, so a method that must reject an invalid parameterisation
-depends on the validating plugin actually running on the offending row. From polars 1.44 a `when` / `then` /
-`otherwise` **arm** is masked to null on the rows it does not select, so a validator reachable only from inside an arm
-never sees them and the method silently returns a value
-([pola-rs/polars#29005](https://github.com/pola-rs/polars/issues/29005)). The **condition** is not masked, and an
-unbranched expression has nothing to mask. So a closed form stays in Python when its validated parameter is read
-unconditionally or named in a `when(...)` condition, and moves to Rust when it is read only inside an arm, which is
-what branching on the evaluation value always looks like.
+A method that Polars can express does not always stay in Python. The second test is **whether every row reaches the
+validator**. A `pl.Expr` cannot raise per row, so a method that must reject an invalid parameterisation needs the
+validating plugin to run on the invalid row. From polars 1.44, a `when` / `then` / `otherwise` **arm** is masked to null
+on the rows it does not select. A validator that is only inside an arm never sees those rows, and the method silently
+returns a value ([pola-rs/polars#29005](https://github.com/pola-rs/polars/issues/29005)). The **condition** is not
+masked, and an expression with no branch has nothing to mask.
 
-The table below is the rule, which every distribution follows. Method by method:
+So a closed form stays in Python when it reads its validated parameter unconditionally, or names it in a `when(...)`
+condition. It moves to Rust when it reads the parameter only inside an arm. A method that branches on the evaluation
+value always does that.
+
+Every distribution follows the rule in this table:
 
 | Method | In Rust? | Notes |
 |---|---|---|
@@ -61,153 +67,162 @@ The table below is the rule, which every distribution follows. Method by method:
 
 ### Expose the conventional parameterisation, document the scipy mapping
 
-A distribution takes the parameters it is conventionally defined by, which is also what `statrs` takes. A
-scipy-spelled alias is never added: `Exponential` takes `rate`, not scipy's `scale = 1 / rate`, and gains nothing from
-accepting both. An alias has to be coerced, validated, tested on both fast paths, and explained forever.
+A distribution takes its conventional parameters, which are also the parameters that `statrs` takes. The library never
+adds an alias with the scipy name. `Exponential` takes `rate`, not scipy's `scale = 1 / rate`, and gains nothing if it
+accepts both. An alias must be coerced, validated, tested on both fast paths, and explained in the docs.
 
-Where the two conventions genuinely differ, the divergence gets **exactly three mentions**: the class docstring, the
+Where the two conventions differ, the docs mention the difference in **exactly three places**: the class docstring, the
 catalogue row in the [API reference](../reference/index.md#catalogue), and
-[How-to / Migrate from scipy.stats](../how-to/migrate-from-scipy.md). Diverge from scipy's *convention* rather than
-just its spelling only where scipy's is a footgun, and say why in the docstring.
+[How-to / Migrate from scipy.stats](../how-to/migrate-from-scipy.md). Use a different
+*convention*, and not only a different spelling, only where scipy's convention causes user errors. Give the reason in
+the docstring.
 
 ### Sampling derives a fresh per-row RNG from `(root_seed, row_index)`
 
-Every sampler needs one property: a deterministic, independent stream per row that depends only on
-`(root_seed, row_index)`, never on position within a chunk. That makes output invariant to how Polars chunks or threads
-the input, so `sample` is genuinely elementwise.
+Every sampler needs one property: each row has a deterministic, independent stream that depends only on
+`(root_seed, row_index)`, never on the position within a chunk. The output is then the same however Polars chunks or
+threads the input, so `sample` is elementwise.
 
-The generator is `Pcg64Mcg` (`rand_pcg`): cheap to construct (no key schedule), good statistical quality, and output
-stable across releases and platforms, so each row's random stream is the same everywhere. Seeded draws repeat bit for
-bit on one platform; [Sample reproducibly](../how-to/sampling.md#make-results-reproducible) covers the cross-platform
-case. The root seed is resolved once per call (`SysRng` when `seed=None`); each row then derives its own generator from
-`(root_seed, row_index)`.
+The generator is `Pcg64Mcg` (`rand_pcg`). It is cheap to construct (no key schedule) and has good statistical quality.
+Its output is stable across releases and platforms, so each row's random stream is the same everywhere. Seeded draws
+repeat bit for bit on one platform; [Sample reproducibly](../how-to/sampling.md#make-results-reproducible) covers the
+cross-platform case. The root seed is resolved once per call (`SysRng` when `seed=None`). Each row then derives its own
+generator from `(root_seed, row_index)`.
 
-This replaced an earlier "single `ChaCha20Rng` advanced once per row in iteration order" design, which coupled rows
-across chunks (order-dependent, not streaming-safe). The naive fix, a `ChaCha20Rng` per row, made sampling markedly
-slower (a key schedule plus a keystream block per draw). A one-shot hash-to-uniform would be cheaper still but only
-serves distributions needing a single uniform per draw, so it is deliberately not the foundation.
+An earlier design advanced a single `ChaCha20Rng` once per row in iteration order. That coupled rows across chunks, so
+the output depended on the order and was not streaming-safe. One `ChaCha20Rng` per row corrects this, but it made
+sampling markedly slower (a key schedule plus a keystream block per draw). A one-shot hash-to-uniform would be cheaper
+still. It is not the foundation because it serves only distributions that need a single uniform per draw.
 
 ### Constant parameters take a sampler fast path
 
-`sample` ships a second plugin, `<name>_sample_scalar`, used when every parameter is a Python scalar. The general
-sampler is built for the differentiator (column-valued parameters), but it makes the common constant-parameter case pay
-for machinery it does not use: each scalar is broadcast to a full-length column, marshalled across FFI, checked
-over the whole column, and the distribution is rebuilt per row. For a cheap draw (uniform is one multiply-add) that
-fixed overhead dominates the draw itself.
+`sample` has a second plugin, `<name>_sample_scalar`, for calls where every parameter is a Python scalar. The general
+sampler is built for column-valued parameters. With constant parameters it does work that it does not need: it
+broadcasts each scalar to a full-length column, sends it across FFI, checks the whole column, and rebuilds the
+distribution per row. For a cheap draw (uniform is one multiply-add), that fixed work costs more than the draw.
 
 The fast path passes the constant parameters in `kwargs`, validates and builds the distribution once, and sends only the
-row index as an input. It keeps the exact `(root_seed, row_index)` seeding and the same draw, so its output is
-byte-identical to the per-row path for any seed; that equality is the contract, pinned by a property test
-(`test_sample_scalar_fast_path_matches_per_row`) rather than left implicit. The result is less per-row work and lower
-peak memory (no constant columns), with reproducibility and the chunk- and thread-invariance guarantees untouched.
+row index as an input. It uses the same `(root_seed, row_index)` seeding and the same draw, so its output is
+byte-identical to the per-row path for any seed. A property test (`test_sample_scalar_fast_path_matches_per_row`) pins
+that contract. The fast path does less work per row and has a lower peak memory (no constant columns). Reproducibility
+and the chunk- and thread-invariance guarantees do not change.
 
-It is the one deliberate exception to "parameters travel in `inputs`, not `kwargs`": admissible precisely because the
-path is selected only when the parameters are known scalars, so nothing column-valued is ever forced into `kwargs`.
+The value-keyed methods have the same kind of twin, `<name>_<method>_scalar`.
+[The first section](#column-valued-parameters-travel-in-inputs-not-kwargs) states when constants may travel in `kwargs`.
 
 ### Constant parameters validate once, not per row
 
 The moments (`mean`, `variance`, `std`, `entropy`) and `support` do not build a distribution; they compute a Polars
-expression. But they still route their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`,
+expression. They still send their *validation* through a small Rust plugin (`normal_sigma`, `uniform_range`,
 `bernoulli_proba`, `binomial_params`, `lognormal_sigma`, `exponential_rate`, `geometric_p`, `beta_params`,
 `cauchy_scale`, `gumbel_scale`, `laplace_scale`, `pareto_shape`, `weibull_scale`, `poisson_rate`, `chisquared_dof`,
-`studentst_scale`, `triangular_max`, `chi_dof`, `gamma_params`, `inversegamma_params`, `negativebinomial_params`) so
-an invalid parameterisation raises the same `ComputeError` as the sampler and value-keyed methods rather than silently
-producing a nonsense moment (see "Invalid parameters raise"). With column parameters that plugin checks each parameter
-column once, over the whole column, before any row is built.
+`studentst_scale`, `triangular_max`, `chi_dof`, `gamma_params`, `inversegamma_params`, `negativebinomial_params`). An
+invalid parameterisation then raises the same `ComputeError` as the sampler and the value-keyed methods, and never gives
+a meaningless moment (see "Invalid parameters raise"). With column parameters, the plugin checks each whole parameter
+column once, before it builds any row.
 
-For all-scalar parameters the same plugin is called on length-1 `pl.lit` inputs, so its elementwise closure runs once.
-The validated quantity is returned behind a `pl.when(...)` validity gate, except for the `entropy` of `Beta`,
-`Binomial`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `Poisson`, the `mean` / `variance` / `std` of `Gamma`,
-`InverseGamma`, `NegativeBinomial`, `Pareto` and `Weibull`, and the `mean` / `variance` of `Chi` (whose `std` is the
-root of its `variance`), where the moment is its own plugin's output, validated inside. Nothing in the expression is
-longer than one row, so the moment is a *scalar* column that polars broadcasts wherever it meets a longer one; only the
-standalone height differs (`df.select(Normal(0.0, 1.0).variance())` is one row). This needs no new plugin and no
-kwargs, only the existing validators called on fewer rows. The two spellings can disagree in the last bit; see
-[Numerical accuracy](accuracy.md#structural).
+When all parameters are scalars, the same plugin runs on length-1 `pl.lit` inputs, so its elementwise closure runs once.
+A `pl.when(...)` validity gate then returns the validated quantity. In these cases there is no gate, because the moment
+is the output of its own plugin, which validates inside:
 
-It is the same "constant parameters take a fast path" idea as the sampler, applied to validation: nothing leaves Rust,
-and the raise contract is unchanged (pinned by `moment_test.py` and the `*_scalar` validation tests). For a constant,
-"per row" and "once" are the same check.
+* the `entropy` of `Beta`, `Binomial`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `Poisson`;
+* the `mean` / `variance` / `std` of `Gamma`, `InverseGamma`, `NegativeBinomial`, `Pareto` and `Weibull`;
+* the `mean` / `variance` of `Chi` (whose `std` is the root of its `variance`).
 
-The value-keyed methods do the same, and they reach it by *length* rather than by expression kind. A Python scalar
-rides in `kwargs`, but `pl.lit(0.3)` and `pl.col("x").min()` arrive as ordinary length-1 inputs whose length polars
-only knows once the aggregate has run. When every parameter is length 1 the driver casts and checks those length-1
-columns, builds once, and maps the method body over the value column, so the parameters are never expanded to full
-height and never re-validated per row. What that changes for the caller (a 0-row frame, and which of two simultaneous
-errors is reported) is in [Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
+Nothing in the expression is longer than one row, so the moment is a *scalar* column, and polars broadcasts it where it
+meets a longer one. Only the standalone height differs (`df.select(Normal(0.0, 1.0).variance())` is one row). This needs
+no new plugin and no kwargs, only the existing validators on fewer rows. The two spellings can disagree in the last bit;
+see [Numerical accuracy](accuracy.md#structural).
+
+This is the constant-parameter fast path of the sampler, applied to validation. The check stays in Rust and the raise
+contract does not change (`moment_test.py` and the `*_scalar` validation tests pin it). For a constant, "per row" and
+"once" are the same check.
+
+The value-keyed methods do the same, but they select the path by *length*, not by expression kind. A Python scalar
+travels in `kwargs`. `pl.lit(0.3)` and `pl.col("x").min()` arrive as ordinary length-1 inputs, and polars knows their
+length only after the aggregate has run. When every parameter is length 1, the driver casts and checks those length-1
+columns, builds once, and maps the method body over the value column. It never expands the parameters to full height and
+never validates them again per row. This changes two things for the caller: the result on a 0-row frame, and which of
+two simultaneous errors is reported. Both are in
+[Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 
 ### `samples` draws each row's array in one native call
 
-`sample_iter` was rejected for the multi-draw loop body: it advances a single stream in row order, which couples rows
-across chunks and breaks the invariance the per-row seeding exists to provide. `samples` instead uses one stream *per
-row*: row `i`'s `size` draws are consecutive values from the `(root_seed, i)` stream, the same stream `sample` takes its
-single draw from. That stays chunk-invariant because the stream is keyed by global row position; what remains rejected
-is any stream shared across rows. The per-row stream is what makes `samples(size=1)` equal `sample` bit for bit and
-`samples` prefix-stable in `size` (both pinned by property tests).
+The multi-draw loop does not use `sample_iter`. That method advances a single stream in row order, which couples rows
+across chunks and breaks the invariance that per-row seeding gives. `samples` uses one stream *per row*: the `size`
+draws of row `i` are consecutive values from the `(root_seed, i)` stream, the same stream that gives `sample` its single
+draw. The global row position is the key of the stream, so the output stays chunk-invariant. The per-row stream also
+makes `samples(size=1)` equal `sample` bit for bit, and makes `samples` prefix-stable in `size` (property tests pin
+both). Any stream shared across rows is still rejected.
 
-It also runs as a single native plugin call that fills the whole `Array(inner, size)` column in one pass, replacing an
-earlier construction of `size` separate `sample` calls glued by `concat_arr`.
+`samples` is a single native plugin call that fills the whole `Array(inner, size)` column in one pass. It replaced a
+construction of `size` separate `sample` calls joined by `concat_arr`.
 
 ### Binomial and Poisson sampling use `rand_distr`, not `statrs`
 
 `statrs` (still true on 0.19) implements `Distribution<u64> for Binomial` as `(0..n).fold(...)`, one uniform draw per
-trial, so a sampled row costs `n` RNG draws. At `n = 10_000` that is 10,000 uniforms per row, turning the sampler
-`O(n)`; the constant-factor wins over scipy held only for small `n`. The binomial sampler therefore draws from
-`rand_distr::Binomial` (inversion for small `n*p`, BTPE otherwise, both `O(1)`-amortised), keeping sampling time flat
-in `n`. The value-keyed methods (`pmf`, `cdf`, `ppf`, ...) and `entropy` are computed in the crate.
+trial. A sampled row then costs `n` RNG draws, 10,000 uniforms at `n = 10_000`, and the sampler is `O(n)`. It was faster
+than scipy only for small `n`. The binomial sampler therefore draws from `rand_distr::Binomial` (inversion for small
+`n*p`, BTPE otherwise, both `O(1)`-amortised), which keeps the sampling time flat in `n`. The crate itself computes the
+value-keyed methods (`pmf`, `cdf`, `ppf`, ...) and `entropy`.
 
-The Poisson sampler draws from `rand_distr::Poisson` for accuracy, and is no slower for it: the two tie at `rate = 4.5`,
-where both use Knuth's method, and `rand_distr` is 2.5x to 3.5x faster from `rate = 20`. `statrs`' rejection sampler
-accepts a candidate `k` by comparing against `k ln(rate) - ln(k!)` less `rate`, terms of size `rate ln(rate)` that
-cancel to a number of order `ln(rate)`. The comparison is off by `5.5e-3` in the log at `rate = 1e12` and by more than a
-factor of `e` from `1e15`, where it accepts its logistic proposal outright. That proposal shares the Poisson's mean and
-variance, so the draws look right on both, but carry its excess kurtosis: `1.0` at `rate = 1e16`, where a Poisson's is
-`1e-16`. `rand_distr`'s (Knuth's product of uniforms below `rate = 12`, Ahrens and Dieter's PD above it) reads the same
-ratio off `ln(1 + v)` with `v = (rate - k) / k`, which has nothing to cancel. `NegativeBinomial` draws its count
-from `rand_distr::Poisson` too, at a Gamma rate, so it rests on the same algorithm.
+The Poisson sampler draws from `rand_distr::Poisson` for accuracy, and is no slower for it. The two tie at `rate = 4.5`,
+where both use Knuth's method, and `rand_distr` is 2.5x to 3.5x faster from `rate = 20`.
+
+`statrs`' rejection sampler accepts a candidate `k` by comparing against `k ln(rate) - ln(k!)` less `rate`. These terms
+have the size of `rate ln(rate)` and cancel to a number of order `ln(rate)`. The comparison is off by `5.5e-3` in the
+log at `rate = 1e12`, and by more than a factor of `e` from `1e15`, where it accepts its logistic proposal outright.
+That proposal has the mean and variance of the Poisson, so the draws look right on both. Its excess kurtosis is
+different: `1.0` at `rate = 1e16`, where a Poisson's is `1e-16`.
+
+`rand_distr` uses Knuth's product of uniforms below `rate = 12`, and Ahrens and Dieter's PD above it. It reads the same
+ratio from `ln(1 + v)` with `v = (rate - k) / k`, which has nothing to cancel. `NegativeBinomial` also draws its count
+from `rand_distr::Poisson`, at a Gamma rate, so it depends on the same algorithm.
 
 ### Invalid parameters raise, they never silently null
 
-An invalid parameter value, scalar or one bad column row (`sigma <= 0`, `max <= min`, `p` outside `[0, 1]`, any
-non-finite parameter), raises `ComputeError` from the library's own domain check and fails the whole evaluation. The
-check runs over each parameter column before any row is built, so a null sibling parameter on the same row does not
-hide it.
+An invalid parameter value raises `ComputeError` from the library's own domain check and fails the whole evaluation.
+This applies to a scalar and to one bad column row (`sigma <= 0`, `max <= min`, `p` outside `[0, 1]`, any non-finite
+parameter). The check runs over each parameter column before any row is built, so a null sibling parameter on the same
+row does not hide the invalid value.
 
-This reverses an earlier "produce null, keep the pipeline running" decision. Silently nulling hides a modelling error: a
-user who does not check for nulls gets wrong answers downstream, and an invalid-parameter null is indistinguishable from
-a legitimately-null input. Raising is loud, uniform across distributions, and uniform across scalar vs column inputs,
-because a scalar and a column pass through the same domain check. Construction rejects only wrong
-*types*. A closed-form distribution cannot raise from a bare `pl.Expr`, so it routes parameters through one small
-validating plugin (see [Architecture / Plugin granularity](architecture.md#plugin-granularity)).
+An earlier design returned null and kept the pipeline running. A silent null hides a modelling error: a user who does
+not check for nulls gets wrong answers downstream, and cannot tell an invalid-parameter null from a null input. A raise
+is visible, and it is the same for every distribution. It is also the same for scalar and column inputs, because both go
+through the same domain check. Construction rejects only wrong *types*. A closed-form distribution cannot raise from a
+bare `pl.Expr`, so it sends its parameters through one small validating plugin
+(see [Architecture / Plugin granularity](architecture.md#plugin-granularity)).
 
-The `confidence` of `interval` follows the same rule, though it is a method argument: it says which interval to compute,
-so `interval(95)` is a mistake rather than a data point with no answer. A `q` outside `[0, 1]` is data, and `ppf` /
-`isf` answer null there. scipy splits them the same way: `norm.ppf(1.5)` is `nan` and `norm.interval(1.5)` raises.
+The `confidence` of `interval` follows the same rule, although it is a method argument. It says which interval to
+compute, so `interval(95)` is a mistake. A `q` outside `[0, 1]` is data, and `ppf` / `isf` answer null there. scipy
+makes the same distinction: `norm.ppf(1.5)` is `nan` and `norm.interval(1.5)` raises.
 
 ### Moments that are undefined return null; divergent ones return `+inf`
 
-`Cauchy` bites one half, `Pareto` and `InverseGamma` the other: `Cauchy`'s `mean()`, `variance()` and `std()` are
-null on every valid row, `Pareto`'s and `InverseGamma`'s are `+inf` below `shape = 1` (the mean) and `shape = 2` (the
-variance). `StudentsT` bites both, by `dof`:
-all three are null up to `dof = 1`, and `variance()` / `std()` are `+inf` up to `dof = 2`.
-Three outcomes, and the distinction is what the quantity does rather than whether the user asked a reasonable question:
+`Cauchy`'s `mean()`, `variance()` and `std()` are null on every
+valid row. `Pareto`'s and `InverseGamma`'s are `+inf` up to `shape = 1` (the mean) and `shape = 2` (the variance).
+`StudentsT` has both cases, by `dof`: all three are null up to `dof = 1`, and `variance()` / `std()` are `+inf` up to
+`dof = 2`.
+
+There are three outcomes, and the behaviour of the quantity decides which one applies:
 
 * **Undefined**, permanently or only on part of the range (a Cauchy mean; a Student-t mean at `dof <= 1`): **null**.
-  It is Polars' own representation of "no value here", it is what scipy's `nan` maps to under the Polars idiom, and it
-  keeps a parameter sweep across the threshold from dying on an exception.
+  Polars uses null for "no value here", and it is the Polars equivalent of scipy's `nan`. A parameter sweep across the
+  threshold also continues, where an exception would stop it.
 * **Divergent** (a Pareto mean at `shape <= 1`, its variance at `shape <= 2`): **`+inf`**, matching scipy. The
-  integral has an answer and it is infinite, which is different from having none. Both thresholds are closed, as in
-  scipy: `Pareto(1.0, 1.0).mean()` is `+inf`.
-* **Invalid parameterisation**: raises, as everywhere else. This is the case the other two must not be confused with,
-  so a moment with no formula at all still routes through the parameter validator: `Cauchy.mean()` is null for a valid
-  `scale` and raises for a negative one.
+  integral has an answer, and the answer is infinite. Both thresholds are closed, as in scipy:
+  `Pareto(1.0, 1.0).mean()` is `+inf`.
+* **Invalid parameterisation**: raises, as everywhere else. A moment with no formula still goes through the parameter
+  validator, so that this case stays separate from the other two: `Cauchy.mean()` is null for a valid `scale` and raises
+  for a negative one.
 
 **An undefined moment is null, not `NotImplementedError`**: an earlier version of this note said the opposite for the
-permanently-undefined case. It was reversed because the two cases are indistinguishable to a user sweeping a
-parameter, and because raising makes a mixed `select` unusable: one column having no mean should not fail the query.
+permanently-undefined case. The rule changed for two reasons. A user who sweeps a parameter cannot tell the two cases
+apart. A raise also makes a mixed `select` unusable, because one column with no mean fails the whole query.
 
-The cost is real and belongs in the class docstring rather than being hidden: a null is silently absorbed by a
-downstream `.mean()`, `.sum()` or `.drop_nulls()`, so a user who does not know `Cauchy.mean()` is null can lose rows
-without noticing. `NotImplementedError` is reserved for a quantity this library has not implemented, such as a
-`NegativeBinomial` entropy with no closed form at all. It raises as the expression is built, on both parameter
-routings, so a query that asks for it fails before it runs rather than carrying a null that means something else.
+This has a cost, and the class docstring must state it: a downstream `.mean()`, `.sum()` or `.drop_nulls()` silently
+absorbs a null. A user who does not know that `Cauchy.mean()` is null can lose rows and not see it.
+
+`NotImplementedError` is only for a quantity that this library has not implemented, such as the `NegativeBinomial`
+entropy, which has no closed form at all. It raises as the expression is built, on both parameter routings, so the query
+fails before it runs and never carries a null with a different meaning.

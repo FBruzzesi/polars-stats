@@ -7,8 +7,8 @@ description: >-
 
 # Discrete distributions
 
-Every discrete distribution inherits the shared method surface from `DiscreteDistribution` (shown first); the concrete
-classes follow, alphabetically, and list only what they define or override.
+Every discrete distribution inherits the shared methods from `DiscreteDistribution`, which comes first on this page. The
+concrete classes follow in alphabetical order, and list only what they define or override.
 
 ## Base class
 

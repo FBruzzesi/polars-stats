@@ -7,12 +7,12 @@ description: >-
 
 # Compose in lazy pipelines
 
-Keep the statistics inside the query: no `collect()` in the middle, no `to_numpy()`, no Python callback.
+Keep the statistics inside the query, with no `collect()` in the middle, no `to_numpy()` and no Python callback.
 
 ## Score inside a lazy query
 
-Every method returns a `pl.Expr`, so it slots into a `LazyFrame` plan and runs under the optimiser. Join the
-parameters, score, filter, and collect once:
+Every method returns a `pl.Expr`, so it goes into a `LazyFrame` plan and runs under the optimiser. Join the parameters,
+score, filter, and collect once:
 
 ```python exec="yes" source="above" session="lazy-pipelines" result="python"
 import polars as pl
@@ -42,13 +42,14 @@ anomalies = (
 print(anomalies)
 ```
 
-Each reading is scored against the baseline carried on its own row, the tail probability is filtered in the same plan,
-and the whole thing collects once.
+Polars scores each reading against the baseline on its own row, filters on the tail probability in the same plan, and
+collects once.
 
 ## Aggregate a density within a window
 
-Methods are elementwise, so they compose inside a window expression: compute per row, then aggregate with `over`. Here
-each row's density is divided by its group's total to give a within-group share, kept aligned to the frame:
+Methods are elementwise, so they compose inside a window expression: compute per row, then aggregate with `over`. This
+example divides each row's density by its group's total. The result is a within-group share that stays aligned to the
+frame:
 
 ```python exec="yes" source="above" session="lazy-pipelines" result="python"
 df = pl.DataFrame(
@@ -70,14 +71,13 @@ print(
 
 ## Collect per-group values with `group_by`
 
-Under `group_by(...).agg(...)` the same elementwise call collects into one list per group rather than reducing:
+Under `group_by(...).agg(...)`, the same elementwise call does not reduce. It collects into one list per group:
 
 ```python exec="yes" source="above" session="lazy-pipelines" result="python"
 print(df.group_by("group", maintain_order=True).agg(density=dist.pdf("x")))
 ```
 
-Wrap it in an aggregation if you want a single number per group, for example
-`agg(mean_density=dist.pdf("x").mean())`.
+To get a single number per group, put it in an aggregation, for example `agg(mean_density=dist.pdf("x").mean())`.
 
 ## Related
 
