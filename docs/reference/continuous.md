@@ -7,8 +7,8 @@ description: >-
 
 # Continuous distributions
 
-Every continuous distribution inherits the shared method surface from `ContinuousDistribution`, documented first.
-The concrete classes follow, alphabetically, and list only what they define or override.
+Every continuous distribution inherits the shared methods from `ContinuousDistribution`, which comes first on this page.
+The concrete classes follow in alphabetical order, and list only what they define or override.
 
 ## Base class
 

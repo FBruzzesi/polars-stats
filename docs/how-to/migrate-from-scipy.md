@@ -7,11 +7,10 @@ description: >-
 
 # Migrate from scipy.stats
 
-Port `scipy.stats` code that runs against Polars data. The method names line up closely; the parameterisation is where
-the traps are.
+Use this page to port `scipy.stats` code that runs against Polars data. The method names are almost the same. Most
+errors come from the parameters.
 
-The `scipy` snippets on this page are shown for comparison and are not executed when the docs are built; the
-`polars-stats` ones are.
+The build of this page runs the `polars-stats` snippets. It does not run the `scipy` snippets, which are for comparison.
 
 ## Translate the method names
 
@@ -32,8 +31,8 @@ The `scipy` snippets on this page are shown for comparison and are not executed 
 
 ## Translate the parameters
 
-`scipy` parameterises through `loc` / `scale` shims; `polars-stats` uses each distribution's conventional parameters.
-Some of these translations are not identities, so check this table rather than guessing:
+`scipy` sets parameters through `loc` / `scale` shims; `polars-stats` uses each distribution's conventional parameters.
+Some parameters do not have the same value in both, so check this table:
 
 | `scipy.stats` | `polars-stats` | Watch out |
 |---|---|---|
@@ -70,7 +69,7 @@ There are two more differences:
 
 ## Port a whole-column evaluation
 
-Before, leaving Polars and coming back:
+Before, the code leaves Polars and comes back:
 
 ```python
 import numpy as np
@@ -80,7 +79,7 @@ x = df["x"].to_numpy()
 df = df.with_columns(upper_tail=pl.Series(stats.norm(loc=0.0, scale=1.0).sf(x)))
 ```
 
-After, staying inside the expression engine:
+After, the code stays inside the expression engine:
 
 ```python exec="yes" source="above" session="migrate" result="python"
 import polars as pl
@@ -93,8 +92,8 @@ print(df.with_columns(upper_tail=ps.Normal(mu=0.0, sigma=1.0).sf("x")))
 
 ## Port per-row parameters
 
-`scipy` broadcasts parameter arrays, so this part is not about vectorisation. It is about the round trip: three
-`to_numpy()` calls, a `pl.Series` on the way back, and manual realignment if any filter comes between.
+`scipy` broadcasts parameter arrays, so both versions are vectorised. The difference is the round trip: three
+`to_numpy()` calls, a `pl.Series` on the way back, and manual realignment if there is a filter between them.
 
 ```python
 x = df["x"].to_numpy()
@@ -103,7 +102,7 @@ sigma = df["sigma"].to_numpy()
 df = df.with_columns(density=pl.Series(stats.norm(loc=mu, scale=sigma).pdf(x)))
 ```
 
-After, as one expression that a `LazyFrame` can plan:
+After, the code is one expression that a `LazyFrame` can plan:
 
 ```python exec="yes" source="above" session="migrate" result="python"
 per_row = pl.DataFrame({"mu": [0.0, 10.0], "sigma": [1.0, 2.0], "x": [0.5, 11.2]})
@@ -113,8 +112,8 @@ print(per_row.with_columns(density=ps.Normal(mu="mu", sigma="sigma").pdf("x")))
 
 ## Port a per-group fit
 
-`scipy` has `fit`; `polars-stats` does not. For the distributions shipped today the estimators are Polars expressions,
-which keeps the fit and the scoring in one query:
+`scipy` has `fit`; `polars-stats` does not. For the distributions in the catalogue, the estimators are Polars
+expressions, so the fit and the scoring stay in one query:
 
 ```python
 # scipy: group, fit, score, reassemble
@@ -141,8 +140,8 @@ print(
 )
 ```
 
-`scipy.stats.norm.fit` returns the maximum-likelihood estimate, which divides by `n`, so pass `ddof=0` to match it.
-Polars defaults to `ddof=1`.
+`scipy.stats.norm.fit` returns the maximum-likelihood estimate, which divides by `n`. Polars defaults to `ddof=1`, so
+pass `ddof=0` to match `scipy`.
 
 ## Behaviour differences to expect
 
@@ -170,5 +169,4 @@ Polars defaults to `ddof=1`.
 * Distributions outside the [catalogue](../reference/index.md#catalogue), which is short but growing.
 * Multivariate distributions, `rv_histogram`, and hypothesis tests: out of scope.
 
-Where a distribution or method is missing, `scipy` remains the right tool; the two libraries coexist in one project
-without conflict.
+Where a distribution or method is missing, use `scipy`. The two libraries work together in one project.

@@ -7,20 +7,20 @@ description: >-
 
 # Parameters and contracts
 
-What every distribution accepts, what it returns, and what happens when an input is missing or invalid. This page is
-the lookup table; the how-to guides show what to do about it.
+This page lists what every distribution accepts, what it returns, and what happens when an input is missing or invalid.
+The how-to guides show what to do about it.
 
 ## Accepted inputs
 
-Constructor parameters and value-keyed method arguments follow the same coercion rules, with one asymmetry: a count
-or integer bound rejects a `float`, while a float parameter and a method argument accept either. An `int` given to a
-float parameter is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`.
+Constructor parameters and value-keyed method arguments follow the same coercion rules, with one difference. A count or
+integer bound rejects a `float`, while a float parameter and a method argument accept both. An `int` given to a float
+parameter is read as the equal `float`, so `Normal(0, 1)` is `Normal(0.0, 1.0)`.
 
 Any type registered as a `numbers.Real` counts as the equal `int` or the nearest `float`: a numpy integer or floating
 scalar (`np.int64(3)`, `np.float32(0.5)`), or a `Fraction`. `Decimal` is not one and raises `TypeError`.
 
-The bounds of `Uniform` and `DiscreteUniform` sit on opposite sides of the float rule despite sharing the names `min`
-and `max`.
+`Uniform` and `DiscreteUniform` both name their bounds `min` and `max`, but the bounds of `Uniform` are float parameters
+and the bounds of `DiscreteUniform` are integer bounds.
 
 | Input | Float parameter (`mu`, `sigma`, `loc`, `scale`, `p`, `rate`, `a`, `b`, `Uniform`'s `min` / `max`, `Triangular`'s `min` / `mode` / `max`) | Count parameter (`n`) | Integer bound (`DiscreteUniform`'s `min` / `max`) | Method argument (`x`, `q`) |
 |---|---|---|---|---|
@@ -36,25 +36,24 @@ A `str` is always a column reference, never a literal value. A Python scalar bec
 scalar column that the Rust plugin broadcasts to the call's row count
 (see [Architecture](../explanation/architecture.md#column-valued-parameters)).
 
-Polars' own scalar semantics then apply. An expression whose inputs are *all* constant is a scalar column:
-`df.select(Normal(0.0, 1.0).mean())` returns **one row**, `group_by().agg()` returns a scalar rather than a list per
-group, and a 0-row frame still returns one row. Any column-valued input sets the length instead.
+The scalar semantics of Polars then apply. An expression whose inputs are *all* constant is a scalar column:
+`df.select(Normal(0.0, 1.0).mean())` returns **one row**, `group_by().agg()` returns a scalar and not a list per group,
+and a 0-row frame still returns one row. Any column-valued input sets the length instead.
 
-`sample()` and `samples()` are the exception. They pass a per-row index as a hidden full-length input, so they are
-full height whatever the parameters are, and a 0-row frame returns no rows.
+`sample()` and `samples()` are the exception. They pass a per-row index as a hidden full-length input. So they are full
+height for all parameters, and a 0-row frame returns no rows.
 
-A length-1 *expression* is accepted wherever a column is and broadcasts rather than truncating, so
+You can use a length-1 *expression* wherever you can use a column. It broadcasts and does not truncate, so
 `Normal(mu=pl.col("mu").mean(), sigma=1.0).pdf("x")` is full height. Lengths that are neither equal nor 1 raise.
 
 !!! warning "Length-1 inputs inside `over()` and `group_by().agg()` need polars 1.34"
 
-    Before polars 1.34 a length-1 input is mishandled by polars itself once the expression is evaluated *inside* a
-    partition context. Depending on the distribution and method you get either a `PanicException` or, below 1.33,
-    values returned in group order rather than scattered back to row order. Both defects are fixed upstream and
-    need no change here.
+    Before polars 1.34, polars itself mishandles a length-1 input when it evaluates the expression *inside* a partition
+    context. The result depends on the distribution and method. You get a `PanicException` or, below 1.33, values in
+    group order that are not scattered back to row order. Both defects are fixed upstream and need no change here.
 
-    Nothing else is affected. `select` and `with_columns` broadcast correctly on every supported version, and so
-    does the pattern of aggregating first and applying the distribution to the result:
+    Nothing else is affected. `select` and `with_columns` broadcast correctly on every supported version. You can also
+    aggregate first and apply the distribution to the result:
 
     ```python
     (
@@ -64,38 +63,42 @@ A length-1 *expression* is accepted wherever a column is and broadcasts rather t
     )
     ```
 
-    Computing a parameter with `.over("g")` and using it in a plain `select` is fine too; it is only putting the
-    distribution expression itself inside `over()` or `agg()` that is affected.
+    You can also compute a parameter with `.over("g")` and use it in a plain `select`. The defect applies only when the
+    distribution expression itself is inside `over()` or `agg()`.
 
 A column in either position must be numeric: any `Int*` or `UInt*` width up to `Int128` / `UInt128`, `Float16` /
 `Float32` / `Float64`, or `Decimal`. A `Null`-typed column counts as numeric and propagates nulls. Numeric columns
 are cast to `Float64` at evaluation, so an integer column works wherever a float is expected.
 
-The closed-form moments cast the same way before their arithmetic, so an integer, `Decimal` or `Float32` column gives
-the moment of its `Float64` cast, as a `Float64`. The exception is a moment that returns a parameter column unchanged
-(`Normal`'s `mean`, `std` and `median`, `Laplace`'s `mean` and `median`, the `median` of `Cauchy` and `StudentsT`): it
-keeps the column's dtype.
+The closed-form moments cast the same way before their arithmetic. An integer, `Decimal` or `Float32` column therefore
+gives the moment of its `Float64` cast, as a `Float64`. The exception is a moment that returns a parameter column
+unchanged (`Normal`'s `mean`, `std` and `median`, `Laplace`'s `mean` and `median`, the `median` of `Cauchy` and
+`StudentsT`): it keeps the column's dtype.
 
-The integer parameters are the exception to the cast: the count `n` and `DiscreteUniform`'s bounds must already hold
-integers, of any integer dtype, because casting a float one would silently truncate. `n` widens to `UInt64` and the
-bounds to `Int64`, so a `UInt64` bound *value* above `i64::MAX` raises rather than wrapping. The rule is judged on the
-dtype, so a float column raises even when every value in it is null; a `Null`-dtype column
-propagates nulls like any other parameter.
+The integer parameters are the exception to the cast. The count `n` and `DiscreteUniform`'s bounds must already hold
+integers, of any integer dtype, because a cast from float would silently truncate. `n` widens to `UInt64` and the
+bounds to `Int64`, so a `UInt64` bound *value* above `i64::MAX` raises and does not wrap. The rule looks at the dtype,
+so a float column raises even when every value in it is null. A `Null`-dtype column propagates nulls like any other
+parameter.
 
-In **either position** the Rust plugin enforces that rule on every method: a `Boolean`, `String`, `Categorical`,
-`Enum`, `Struct`, `Object` or temporal column raises `ComputeError` naming the column and the dtype the plugin
-received (`Object` arrives as `binary`), and no row computes. Nothing is parsed and nothing is read as `0` / `1`.
-The one variation is the exception type: where a closed-form moment's own polars arithmetic meets a parameter
-column before the plugin does (`Uniform.mean()` on a `String` `min`), polars raises `InvalidOperationError` instead.
-Cast a column to `Float64` when you mean a number. (On polars older than 1.25, an `Object` column in either position
-raises `PanicException` from polars' own arrow export instead.)
+In **either position** the Rust plugin enforces that rule on every method. A `Boolean`, `String`, `Categorical`, `Enum`,
+`Struct`, `Object` or temporal column raises `ComputeError`, and no row computes. The error names the column and the
+dtype that the plugin received (`Object` arrives as `binary`). The plugin does not parse anything, and does not read
+anything as `0` / `1`. If you mean a number, cast the column to `Float64`.
+
+Only the exception type can vary:
+
+* Where a closed-form moment's own polars arithmetic meets a parameter column before the plugin does (`Uniform.mean()`
+  on a `String` `min`), polars raises `InvalidOperationError`.
+* On polars older than 1.25, an `Object` column in either position raises `PanicException` from polars' own arrow
+  export.
 
 ## Parameter validity
 
 Values are validated at *evaluation*, not at construction, and identically for scalar and column-valued parameters.
-The count parameter `n` is the exception: a Python `int` outside `[0, 2**63 - 1]` raises `ValueError` at
-construction, since it is coerced to a `UInt64` literal and passed to the fast paths as a kwarg. An `n` *column*
-may hold any count its dtype can, up to `UInt64`.
+The count parameter `n` is the exception. A Python `int` outside `[0, 2**63 - 1]` raises `ValueError` at construction,
+because it is coerced to a `UInt64` literal and passed to the fast paths as a kwarg. An `n` *column* may hold any count
+that its dtype can, up to `UInt64`.
 
 | Distribution | Required | Also required |
 |---|---|---|
@@ -122,29 +125,30 @@ may hold any count its dtype can, up to `UInt64`.
 | `NegativeBinomial(r, p)` | `r > 0`, `0 < p <= 1` | both finite; `sample` / `samples` also need `r (1 - p) / p <= 1.844e19` |
 | `Poisson(rate)` | `rate > 0` | finite; `sample` / `samples` also need `rate <= 1.844e19` |
 
-A violation raises `ComputeError` and fails the whole evaluation. The check runs over each parameter column before
-any row computes, so an invalid value raises even on a row whose other parameter is null or whose evaluation point
-is null or `NaN`. See [nulls, NaNs and errors](#nulls-nans-and-errors) below.
+A violation raises `ComputeError` and fails the whole evaluation. The check runs over each parameter column before any
+row computes. So an invalid value raises even on a row whose other parameter is null, or whose evaluation point is null
+or `NaN`. See [nulls, NaNs and errors](#nulls-nans-and-errors) below.
 
 ## Sampling
 
 `sample(seed)` returns one variate per row; `samples(size, seed)` returns `Array(inner=<element dtype>, shape=size)`.
-Both arguments are checked at call time. A `size <= 0` raises `ValueError`, and so does a `seed` outside
-`[0, 2**63)`. The seed crosses FFI as a pickled kwarg that Rust decodes as `i64`, one bit short of the `u64` it
-is read into, so polars' own `Expr.sample` takes seeds this library refuses. A `seed` or `size` that is not an
-`int` or a numpy integer raises `TypeError`, `bool` included.
+Both arguments are checked at call time. A `size <= 0` raises `ValueError`, and so does a `seed` outside `[0, 2**63)`. A
+`seed` or `size` that is not an `int` or a numpy integer raises `TypeError`, `bool` included.
 
-`size` has no maximum. A call allocates `rows * size` elements up front: a product that does not fit a `usize`,
-or an allocation the allocator refuses, raises `ComputeError`. When the request reaches the allocator, the message
-names the size, the row count and the byte count; a `size` too large for the plugin's kwargs decoder to read
-raises before that with a generic message. A request the allocator accepts but the machine cannot back is still
-killed by the OS, with no exception to catch.
+The seed crosses FFI as a pickled kwarg that Rust decodes as `i64`, one bit less than the `u64` that it is read into. So
+polars' own `Expr.sample` accepts some seeds that this library refuses.
 
-`sample_series(size, seed)` returns `size` variates as a `pl.Series` named `"sample"`, bit-identical to
-`sample(seed)` over a `size`-row frame. It takes constant parameters only: a column-valued one, `pl.lit(...)`
-included, raises `TypeError`. Its `size` may be `0`, which gives an empty Series; a negative one raises `ValueError`.
+`size` has no maximum. A call allocates `rows * size` elements at the start. It raises `ComputeError` if that product
+does not fit a `usize`, or if the allocator refuses the allocation. When the request reaches the allocator, the message
+names the size, the row count and the byte count. A `size` too large for the plugin's kwargs decoder raises before that,
+with a generic message. If the allocator accepts a request that the machine cannot back, the OS kills the process, and
+there is no exception to catch.
 
-Element dtype is per distribution and is not normalised to `Float64`:
+`sample_series(size, seed)` returns `size` variates as a `pl.Series` named `"sample"`, bit-identical to `sample(seed)`
+over a `size`-row frame. It takes constant parameters only: a column-valued one, `pl.lit(...)` included, raises
+`TypeError`. Its `size` may be `0`, which gives an empty Series. A negative `size` raises `ValueError`.
+
+The element dtype depends on the distribution and is not normalised to `Float64`:
 
 | Distribution | Sample dtype |
 |---|---|
@@ -164,11 +168,11 @@ Element dtype is per distribution and is not normalised to `Float64`:
 
 ## Nulls, NaNs and errors
 
-**`null` is reserved for missing inputs; an invalid parameter raises**: a silent null from a bad parameter would be
-indistinguishable from a legitimately missing input, and would propagate wrong answers downstream.
+**`null` is only for missing inputs; an invalid parameter raises**: if a bad parameter gave a silent
+null, you could not tell it from a missing input, and it would propagate wrong answers downstream.
 
-The rows are in precedence order: per row, the first that applies decides, so a raise outranks a null and a null
-parameter outranks a `NaN` evaluation point. "Present" means non-null.
+The rows are in order of precedence. For each row of data, the first case that applies decides the result. So a raise
+outranks a null, and a null parameter outranks a `NaN` evaluation point. "Present" means non-null.
 
 | Situation | When detected | Behaviour |
 |---|---|---|
@@ -188,29 +192,31 @@ parameter outranks a `NaN` evaluation point. "Present" means non-null.
 | `pmf(3.5)` for a discrete distribution | per row | `0.0` (matches scipy) |
 | Deep-tail underflow (`sf` of a 60-sigma event) | per row | `0.0`; `log_sf` keeps resolution where it has a stable form, see [Numerical accuracy](../explanation/accuracy.md) |
 
-**A `null` parameter nulls the answer, on the support and off it**: a missing parameter is a missing answer, as
-`null * 0` is `null` in polars, so no off-support constant outranks it: on a row whose `p` is null,
-`Bernoulli(p="p").pmf(2)` is `null` rather than `0.0`, and so is `Exponential(rate="rate").cdf(-1)`. The same holds
-per bound for `Uniform`, whose two bounds might otherwise have settled the answer between them: on a row whose `min`
-is null and whose `max` is `1.0`, `pdf(5.0)` and `cdf(5.0)` are both `null`, as is every method at `0.5`. Both
-inverses null at every quantile under either null bound, in range and out.
+**A `null` parameter nulls the answer, on the support and off it**: a missing parameter gives a missing answer, as
+`null * 0` is `null` in polars. No off-support constant outranks it. On a row whose `p` is null,
+`Bernoulli(p="p").pmf(2)` is `null` and not `0.0`, and so is `Exponential(rate="rate").cdf(-1)`.
+
+The same rule applies to each bound of `Uniform`, although one bound can be enough to give the answer. On a row whose
+`min` is null and whose `max` is `1.0`, `pdf(5.0)` and `cdf(5.0)` are both `null`, and so is every method at `0.5`. If
+either bound is null, both inverses are null at every quantile, in range and out.
 
 **On a 0-row frame, a constant parameterisation is still checked and a parameter column is not**: a Python scalar and
-a length-1 expression (`pl.lit(5.0)`, `pl.col("x").min()`) are one parameterisation, validated once per call before
-any row is read, so `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` both raise on an empty frame. A
-parameter column is validated over its values, and an empty column has none, so `Uniform(pl.col("lo"), pl.col("hi"))`
-returns an empty result instead. This applies to a value the strict cast refuses (`Binomial(n=pl.lit(-5))`) as much as
-to one outside its domain. The same once-per-call check runs before the value column's dtype gate, so when both are
-invalid a constant parameterisation reports the parameter and a parameter column reports the value column. `interval`
-checks a `confidence` column first, so it reports that column either way.
+a length-1 expression (`pl.lit(5.0)`, `pl.col("x").min()`) are one parameterisation, validated once per call before any
+row is read. So `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` both raise on an empty frame. A parameter
+column is validated over its values, and an empty column has none, so `Uniform(pl.col("lo"), pl.col("hi"))` returns an
+empty result. This applies to a value that the strict cast refuses (`Binomial(n=pl.lit(-5))`) and to a value outside its
+domain.
 
-`Cauchy` and `StudentsT` (at `dof <= 1`) are the shipped distributions with a moment that has no value, and `Pareto`,
-`InverseGamma` and `StudentsT` (at `1 < dof <= 2`) the ones with a moment that diverges on part of its parameter range;
-every other one has finite moments wherever its parameters are valid.
-The policy behind the two answers is in
-[Design notes](../explanation/design.md#moments-that-are-undefined-return-null-divergent-ones-return-inf).
+The same once-per-call check runs before the value column's dtype gate. So when both are invalid, a constant
+parameterisation reports the parameter and a parameter column reports the value column. `interval` checks a `confidence`
+column first, so it reports that column in both cases.
+
+`Cauchy` and `StudentsT` (at `dof <= 1`) are the distributions with a moment that has no value. `Pareto`,
+`InverseGamma` and `StudentsT` (at `1 < dof <= 2`) are the ones with a moment that diverges on part of the parameter
+range. Every other distribution has finite moments wherever its parameters are valid. The reasons for the two answers
+are in [Design notes](../explanation/design.md#moments-that-are-undefined-return-null-divergent-ones-return-inf).
 
 ## Related
 
 * [Handle nulls and errors](../how-to/nulls-and-errors.md): what to do about each of these cases.
-* [Design notes](../explanation/design.md#invalid-parameters-raise-they-never-silently-null): why raising, not nulling.
+* [Design notes](../explanation/design.md#invalid-parameters-raise-they-never-silently-null): why it raises.

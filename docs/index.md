@@ -4,29 +4,29 @@ icon: lucide/sigma
 
 # polars-stats
 
-`polars-stats` is a [Polars](https://pola.rs) expression plugin that exposes
-[`scipy.stats`](https://docs.scipy.org/doc/scipy/reference/stats.html)-style probability distributions natively inside
-Polars expressions, with parameters that can be columns. The math runs in Rust, partly on the
-[`statrs`](https://docs.rs/statrs) crate; the Python layer is a thin, typed surface of distribution classes.
+`polars-stats` is a [Polars](https://pola.rs) expression plugin. It gives you
+[`scipy.stats`](https://docs.scipy.org/doc/scipy/reference/stats.html)-style probability distributions as native Polars
+expressions, with parameters that can be columns. The math runs in Rust, partly on the
+[`statrs`](https://docs.rs/statrs) crate. The Python layer is a thin, typed set of distribution classes.
 
 ## Why
 
-Statistical work on Polars data usually means leaving Polars. `scipy.stats` already handles per-row parameters:
+Statistical work on Polars data usually means leaving Polars. `scipy.stats` already has per-row parameters:
 `stats.norm(loc=mu_array, scale=sigma_array).sf(x_array)` evaluates every element against its own distribution,
-vectorised, with no Python loop. What it returns is a NumPy array rather than a `pl.Expr`, and that costs three things:
+vectorised, with no Python loop. But it returns a NumPy array and not a `pl.Expr`, and that has three costs:
 
 * **The lazy plan**: a `LazyFrame` has to `collect()` first, and pushdown stops at that boundary.
-* **Alignment**: keeping the result row-aligned through later joins, filters and `over` is the caller's job.
-* **Nulls**: NumPy has no null, and an invalid parameter such as `scale=-1` returns `NaN` instead of raising.
+* **Alignment**: you must keep the result row-aligned through later joins, filters and `over`.
+* **Nulls**: NumPy has no null, and an invalid parameter such as `scale=-1` returns `NaN` and does not raise.
 
-The alternatives that stay inside Polars are a Python UDF through `map_elements`, which is slow and holds the GIL, or a
-hand-rolled expression per distribution, which is easy to get subtly wrong in the tails. `polars-stats` returns a
-`pl.Expr` instead, so the plan, the alignment and the nulls stay with Polars. [Why polars-stats](explanation/index.md) has the full
-comparison, including what this library gives up.
+Two alternatives stay inside Polars. A Python UDF through `map_elements` is slow and holds the GIL. A hand-written
+expression per distribution can easily be wrong in the tails. `polars-stats` returns a `pl.Expr`, so the plan, the
+alignment and the nulls stay with Polars. [Why polars-stats](explanation/index.md) has the full comparison, including
+what this library does not do.
 
 ## Quick example
 
-Anomaly scoring, where each row carries its own baseline:
+This example finds anomalies when each row has its own baseline:
 
 ```python exec="yes" source="above" session="index" result="python"
 import polars as pl
@@ -46,15 +46,15 @@ anomalies = readings.with_columns(upper_tail=norm.sf("value")).filter(pl.col("up
 print(anomalies)
 ```
 
-Each row is scored against its own `Normal(mu, sigma)`, in one vectorised pass, without leaving the lazy engine.
+Polars scores each row against its own `Normal(mu, sigma)`, in one vectorised pass, inside the lazy engine.
 
 Every distribution follows the same contracts:
 
 * **Lazy-native**: every method returns a `pl.Expr`, so a distribution composes in a `LazyFrame` query like any other
   expression.
 
-* **Column-valued parameters**: a parameter can be a scalar, a column name or any Polars expression, so a single
-  instance describes a different distribution per row:
+* **Column-valued parameters**: a parameter can be a scalar, a column name or any Polars expression, so one instance
+  describes a different distribution per row:
 
     ```python
     import polars as pl
@@ -65,21 +65,21 @@ Every distribution follows the same contracts:
     ```
 
 * **Polars null and error semantics**: a `null` input gives a `null` result, and an invalid parameter raises a
-  `ComputeError` rather than returning `NaN`.
+  `ComputeError`.
 
-* **Reproducible sampling**: every draw is keyed on `(seed, row index)`, so a seeded column repeats across runs,
-  chunkings, thread counts, and both engines.
+* **Reproducible sampling**: every draw is keyed on `(seed, row index)`, so a seeded column is the same for all runs,
+  chunkings and thread counts, and on both engines.
 
 ## Performance
 
-[Performance](performance.md) has the speedup over `scipy.stats` for every distribution and method, in each parameter
-regime and at every row count, with the machine and versions that produced it.
+[Performance](performance.md) shows the speedup over `scipy.stats` for every distribution and method, in each parameter
+regime and at every row count. It also gives the machine and the versions.
 
 ## Numerical accuracy
 
-Every method of every distribution is checked against an [`mpmath`](https://mpmath.org) oracle at 50 digits, including
-inputs many decades past where `scipy` itself saturates. [Numerical accuracy](explanation/accuracy.md) has the tolerances, which methods
-to use in the tails, and every known limit with its regime and magnitude.
+Every method of every distribution is checked against an [`mpmath`](https://mpmath.org) oracle at 50 digits. The inputs
+go many decades past the point where `scipy` saturates. [Numerical accuracy](explanation/accuracy.md) gives the
+tolerances, the methods to use in the tails, and every known limit with its regime and magnitude.
 
 ## Installation
 
@@ -91,7 +91,7 @@ Requires Python `>=3.10` and `polars>=1.15`.
 
 ## Documentation
 
-Pick the entry point that matches what you are doing:
+Choose the page for your task:
 
 | Page | What it covers |
 |---|---|
@@ -118,24 +118,22 @@ If you spot Rust that should be written differently, an issue or PR is very welc
 
 ## Related projects
 
-`polars-stats` is not the first take on statistics inside Polars expressions. Three projects cover neighbouring
-ground and may fit better if your need matches their scope:
+Three other projects do statistics inside Polars expressions. One of them may be a better fit for your scope:
 
 * [`polars-random`](https://github.com/diegoglozano/polars-random) generates random columns as native Polars
   expressions (uniform, normal, binomial, integers), with column-valued parameters, per-call seeds and a global
-  `set_random_seed`. Its `.random` namespaces on `Expr`, `DataFrame` and `LazyFrame` read naturally when sampling is
-  the whole job. `polars-stats` treats sampling as one method of a full distribution, next to `pdf` / `cdf` / `sf` /
+  `set_random_seed`. It has `.random` namespaces on `Expr`, `DataFrame` and `LazyFrame`, which read naturally when you
+  only need to sample. In `polars-stats`, sampling is one method of a full distribution, next to `pdf` / `cdf` / `sf` /
   `ppf`, their log variants and closed-form moments.
-* [`polars_rng`](https://github.com/alipatti/polars_rng) exposes one sampling expression per distribution
+* [`polars_rng`](https://github.com/alipatti/polars_rng) has one sampling expression per distribution
   (`prng.normal(mu=pl.col("x"), sigma=3)`), also as a Rust plugin over `statrs` with column-valued parameters. Its
-  sampling catalogue is wider (categorical and integer draws), so for pure simulation it may be the better fit. It has
-  no `pdf` / `cdf` / `ppf` or moments, and it draws from a thread-local RNG with no `seed` argument, where
-  `polars-stats` keys every draw on `(seed, row index)`.
+  sampling catalogue is wider (categorical and integer draws), so it may be the better fit for pure simulation. It has
+  no `pdf` / `cdf` / `ppf` or moments. It draws from a thread-local RNG with no `seed` argument, where `polars-stats`
+  keys every draw on `(seed, row index)`.
 * [`polars_normal_stats`](https://github.com/MaxwellB13/polars_normal_stats) handles the Normal distribution with
-  three expressions, `normal_cdf` / `normal_ppf` / `normal_pdf`, evaluated at a column of points with a scalar `mean`
-  and `std`, which covers the common case. `polars-stats` generalises the idea to a catalogue of distributions behind
-  one scipy-like API, with column-valued parameters, survival functions, `log_cdf` / `log_sf` and reproducible
-  sampling.
+  three expressions, `normal_cdf` / `normal_ppf` / `normal_pdf`. They evaluate a column of points with a scalar `mean`
+  and `std`, which covers the common case. `polars-stats` has a catalogue of distributions behind one scipy-like API,
+  with column-valued parameters, survival functions, `log_cdf` / `log_sf` and reproducible sampling.
 
 ## License
 

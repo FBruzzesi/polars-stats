@@ -7,12 +7,11 @@ description: >-
 
 # Use column-valued parameters
 
-Give each row its own distribution, either from columns you already have or from parameters you compute in the same
-query.
+Give each row its own distribution. Use columns that you already have, or parameters that you compute in the same query.
 
 ## Pass columns as parameters
 
-Any parameter accepts a scalar, a column name (`str`), a `pl.Expr`, or a `pl.Series`, and you can mix them in one
+Any parameter accepts a scalar, a column name (`str`), a `pl.Expr`, or a `pl.Series`. You can mix them in one
 constructor:
 
 ```python
@@ -53,7 +52,7 @@ always a column reference, never a literal.
 
 ## Keep parameters in a lookup table
 
-When parameters belong to an entity rather than a row, join them in and pass the joined columns:
+When parameters belong to an entity and not to a row, join them to the frame and pass the joined columns:
 
 ```python exec="yes" source="above" session="column-parameters" result="python"
 readings = pl.DataFrame(
@@ -73,8 +72,8 @@ print(
 
 ## Derive parameters from the data
 
-There is no `fit` method. Estimate the parameters with ordinary Polars expressions, then feed those columns in. A
-per-group Normal fit is a mean and a standard deviation:
+There is no `fit` method. Estimate the parameters with ordinary Polars expressions, then pass those columns. A per-group
+Normal fit is a mean and a standard deviation:
 
 ```python exec="yes" source="above" session="column-parameters" result="python"
 history = pl.DataFrame(
@@ -92,15 +91,15 @@ print(
 )
 ```
 
-The same shape works for a rolling baseline (`rolling_mean` / `rolling_std` instead of `mean` / `std`) or for
+Use the same pattern for a rolling baseline (`rolling_mean` / `rolling_std` instead of `mean` / `std`), or for
 method-of-moments estimates of other distributions
 (`Exponential(rate=1 / pl.col("reading").mean().over("sensor"))`).
 
-Estimated parameters can be invalid: a group with one row gives `sigma = null`, and that propagates to `null` rather
-than raising. See [Handle nulls and errors](nulls-and-errors.md).
+An estimate can be missing: a group with one row gives `sigma = null`. That null propagates to the result and does not
+raise. See [Handle nulls and errors](nulls-and-errors.md).
 
 ## Related
 
 * [Compose in lazy pipelines](lazy-pipelines.md): the same parameters inside a `LazyFrame`, a window, or a `group_by`.
 * [Reference / Parameters and contracts](../reference/parameters-and-contracts.md): every accepted input type.
-* [Why polars-stats](../explanation/index.md): why row-varying parameters are the point.
+* [Why polars-stats](../explanation/index.md): why the library has row-varying parameters.

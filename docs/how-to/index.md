@@ -7,8 +7,8 @@ description: >-
 
 # How-to guides
 
-Recipes for specific problems. Each page assumes you have `polars-stats` installed and know what a distribution is; if
-not, start with [Getting started](../getting-started.md) or the [tutorial](../tutorial.md).
+Each page here solves one specific problem. You need `polars-stats` installed, and you need to know what a distribution
+is. If you do not, start with [Getting started](../getting-started.md) or the [tutorial](../tutorial.md).
 
 | I want to ... | Guide |
 |---|---|

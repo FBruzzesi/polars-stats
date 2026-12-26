@@ -7,8 +7,8 @@ description: >-
 
 # Getting started
 
-The 60-second version: install, evaluate one distribution, know where to go next. For a guided build of something
-real, take the [tutorial](tutorial.md) instead.
+Install the package, evaluate one distribution, and find the next page to read. To build something real step by step, do
+the [tutorial](tutorial.md).
 
 ## Install
 
@@ -16,8 +16,8 @@ real, take the [tutorial](tutorial.md) instead.
 pip install polars-stats
 ```
 
-Requires Python `>=3.10` and `polars>=1.15`. On the platforms below there is nothing to compile: the wheels are
-`abi3`, so a single wheel per platform serves every Python from 3.10 up.
+Requires Python `>=3.10` and `polars>=1.15`. On the platforms below you do not compile anything. The wheels are `abi3`,
+so one wheel per platform works for every Python from 3.10 up.
 
 | Platform | Targets |
 | --- | --- |
@@ -26,16 +26,16 @@ Requires Python `>=3.10` and `polars>=1.15`. On the platforms below there is not
 | Windows | `x64` |
 | Source | sdist, built on install and needs a Rust toolchain |
 
-Alpine (musl) and Windows on ARM are the two gaps: `polars` itself publishes wheels for both, `polars-stats` does
-not yet, so `pip` falls back to the sdist there. [Open an issue](https://github.com/FBruzzesi/polars-stats/issues)
-if you need one and it gets added.
+There are no wheels for Alpine (musl) and Windows on ARM. `polars` publishes wheels for both, but `polars-stats` does
+not yet, so `pip` uses the sdist there. If you need one of these wheels,
+[open an issue](https://github.com/FBruzzesi/polars-stats/issues) and it gets added.
 
-To build from source deliberately, see [Contributing](contributing.md#build-from-source).
+To build from source, see [Contributing](contributing.md#build-from-source).
 
 ## Evaluate a distribution
 
-Pick a class, parameterise it, call a method. Every method returns a `pl.Expr`, so it goes wherever an expression
-goes:
+Choose a class, give it parameters, and call a method. Every method returns a `pl.Expr`, so you can use it in any
+expression context:
 
 ```python exec="yes" source="above" session="getting-started" result="python"
 import polars as pl
@@ -53,9 +53,9 @@ print(
 )
 ```
 
-Parameters are named after the distribution's own convention (`mu` / `sigma`, `min` / `max`, `a` / `b`), and each
-class docstring gives the `scipy.stats` translation. A `str` argument such as `pdf("x")` is a column reference,
-identical to `pdf(pl.col("x"))`.
+Parameters have the conventional names of the distribution (`mu` / `sigma`, `min` / `max`, `a` / `b`). Each class
+docstring gives the `scipy.stats` translation. A `str` argument such as `pdf("x")` is a column reference, identical to
+`pdf(pl.col("x"))`.
 
 ## Parameters can be columns
 
@@ -67,7 +67,7 @@ per_row = pl.DataFrame({"mu": [0.0, 10.0], "sigma": [1.0, 2.0], "x": [0.5, 11.2]
 print(per_row.with_columns(density=ps.Normal(mu="mu", sigma="sigma").pdf("x")))
 ```
 
-Each row got its own `Normal`, and the density came back as an ordinary column you can filter, join, or aggregate on.
+Each row has its own `Normal`. The density is an ordinary column that you can filter, join, or aggregate.
 
 ## Where to next
 

@@ -7,8 +7,8 @@ description: >-
 
 # Sample reproducibly
 
-Draw random variates as part of a query, with results that do not depend on the engine, the thread count or how
-Polars chunks the data.
+Draw random variates as part of a query. The results do not depend on the engine, the thread count or how Polars chunks
+the data.
 
 ## Draw one variate per row
 
@@ -32,12 +32,13 @@ print(df.with_columns(draw=dist.sample(seed=42)))
 print(df.with_columns(draws=dist.samples(3, seed=42)))
 ```
 
-`samples(size=1)` matches `sample` bit for bit for the same seed, and increasing `size` extends each row's array
-without changing the draws already there.
+For the same seed, `samples(size=1)` matches `sample` bit for bit. A larger `size` extends each row's array and does not
+change the draws that are already there.
 
-`size` has no maximum, and the whole `rows * size` result is materialised at once: a million rows at
-`size=10_000` asks for 74.5 GiB. Too large to allocate raises `ComputeError`; too large for the machine
-to back is an OS kill, as the equivalent `numpy` array would be. Draw in batches of rows instead.
+`size` has no maximum, and the whole `rows * size` result is materialised at once: a million rows at `size=10_000` needs
+74.5 GiB. If the result is too large to allocate, the call raises `ComputeError`. If the allocation succeeds but the
+machine does not have the memory, the OS kills the process, as it does for the equivalent `numpy` array. To prevent
+this, draw in batches of rows.
 
 ## Draw without a frame
 
@@ -50,9 +51,9 @@ norm = ps.Normal()
 print(norm.sample_series(3, seed=42))
 ```
 
-These are the draws `sample(seed)` makes over a 3-row frame, bit for bit. Column-valued parameters need that frame to
-evaluate against, so `sample_series` raises `TypeError` on them. A `Null` column of one row per draw holds no data, so
-it costs no memory:
+These draws are bit for bit the draws that `sample(seed)` makes over a 3-row frame. Column-valued parameters need that
+frame, so `sample_series` raises `TypeError` on them. To draw in a lazy query without your own frame, use a `Null`
+column with one row per draw. It holds no data, so it costs no memory:
 
 ```python exec="yes" source="above" session="sampling" result="python"
 size = 3
@@ -61,7 +62,7 @@ print(pl.select(pl.repeat(None, n=size, dtype=pl.Null()), eager=False).select(dr
 
 ## Reduce or expand the draws
 
-Stay in the array to summarise per row:
+To summarise per row, stay in the array:
 
 ```python exec="yes" source="above" session="sampling" result="python"
 print(
@@ -72,7 +73,7 @@ print(
 )
 ```
 
-Or `explode` to get one row per draw:
+To get one row per draw, use `explode`:
 
 ```python exec="yes" source="above" session="sampling" result="python"
 print(df.with_columns(draw=dist.samples(2, seed=7)).explode("draw"))
@@ -91,22 +92,22 @@ print(lazy.with_columns(draw=expr).collect())
 print(lazy.with_columns(draw=expr).collect(engine="streaming"))
 ```
 
-Omit `seed` (or pass `None`) for non-reproducible draws seeded from OS entropy. There is no global seed to set: the
-`seed` argument is the only control, which means a sampled column is reproducible from the query alone.
+For non-reproducible draws, omit `seed` (or pass `None`); the OS entropy then gives the seed. There is no global seed.
+The `seed` argument is the only control, so you can reproduce a sampled column from the query alone.
 
-Across operating systems and architectures, each row's random stream is the same, but most samplers turn it into a
-draw through a transcendental function (`ln`, `exp`, `tan`), and each platform's math library may round those
-differently in the last bit. A seeded draw on Linux can therefore differ from the same draw on macOS in its last digits,
-and in principle a rejection sampler can then accept a different candidate. On any one platform the output repeats bit
-for bit.
+Across operating systems and architectures, each row's random stream is the same, but the draws can differ. Most
+samplers turn the stream into a draw through a transcendental function (`ln`, `exp`, `tan`), and each platform's math
+library may round the last bit differently. So a seeded draw on Linux can differ from the same draw on macOS in its last
+digits. In principle, a rejection sampler can then accept a different candidate. On any one platform the output repeats
+bit for bit.
 
-Reproducibility holds **across releases** too, from `0.0.1` onward: for a given seed, row position, parameters and
-platform, `sample` and `samples` return the same values on every later version. Changing a draw algorithm is therefore a
-breaking change, and it will be called out as one in that version's release notes rather than shipped alongside an
+Draws are also reproducible **across releases**, from `0.0.1` onward. For a given seed, row position, parameters and
+platform, `sample` and `samples` return the same values on every later version. A change to a draw algorithm is
+therefore a breaking change. The release notes of that version will say so, and the change will not ship with an
 unrelated fix.
 
-Determinism does not depend on evaluation order. Each row derives its own generator from `(seed, row_index)`, so a
-row's draw depends only on its position in the frame, never on how Polars chunked or threaded the data.
+The evaluation order has no effect. Each row derives its own generator from `(seed, row_index)`, so a row's draw depends
+only on its position in the frame, and never on how Polars chunked or threaded the data.
 
 ## Related
 
@@ -114,6 +115,6 @@ row's draw depends only on its position in the frame, never on how Polars chunke
     distribution, output length rules, and seed behaviour.
 * [Explanation / Architecture](../explanation/architecture.md#sampling): the per-row RNG mechanics.
 * [Explanation / Design notes](../explanation/design.md#sampling-derives-a-fresh-per-row-rng-from-root_seed-row_index):
-    why it is built that way, and the design that was replaced.
+    the reasons for that design, and the design that it replaced.
 * [Blog / Same seed, same output](../blog/posts/reproducible-random-sampling-polars.md): why a seeded generator inside
-    `map_batches` is not reproducible, and how per-row seeding fixes it.
+    `map_batches` is not reproducible, and how per-row seeding corrects this.
