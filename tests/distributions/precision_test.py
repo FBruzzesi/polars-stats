@@ -1201,6 +1201,30 @@ def test_lognormal_answers_where_an_intermediate_leaves_float64(regime: Regime, 
     _assert_answers(dist, case.method, case.point, case.expected, rel=_rel_tolerance(case.method))
 
 
+@pytest.mark.parametrize("regime", DRIVER_REGIMES)
+@pytest.mark.parametrize(
+    ("sigma", "entropy"),
+    [
+        (1e155, 358.31962794728173),
+        (1e-162, -371.59984653183074),
+        (1.7e308, 711.1457754264329),
+        (5e-324, -743.0211333881766),
+        (1e-200, -459.09808006560445),
+    ],
+    ids=lambda v: f"{v:g}",
+)
+def test_normal_and_lognormal_entropy_survive_a_sigma_whose_square_leaves_float64(
+    regime: Regime, sigma: float, entropy: float
+) -> None:
+    """`ln(sigma) + ln(2 pi e) / 2`, finite at every positive `sigma`, plus `mu` for `LogNormal`."""
+    got = pl.DataFrame({"_": range(4)}).select(
+        normal=_spelled(Normal, regime, 3.0, sigma).entropy(),
+        lognormal=_spelled(LogNormal, regime, 3.0, sigma).entropy(),
+    )
+    assert got["normal"][0] == pytest.approx(entropy, rel=1e-15, abs=0.0)
+    assert got["lognormal"][0] == pytest.approx(3.0 + entropy, rel=1e-15, abs=0.0)
+
+
 # --------------------------------------------------------------------------------------------------
 # Laplace: a point and a location of opposite signs near `f64::MAX`, whose distance overflows while the
 # number of scales between them is ordinary.
