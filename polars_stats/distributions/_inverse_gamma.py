@@ -4,7 +4,7 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import checked_float64, fit_struct, log_gap, solve_gamma
+from polars_stats.distributions._fit import checked_float64, fit_struct, gamma_equations, log_gap
 
 if TYPE_CHECKING:
     import polars as pl
@@ -71,16 +71,16 @@ class InverseGamma(ContinuousDistribution):
             └────────┴──────────┴───────────┘
         """
         x = checked_float64(value)
-        # Not `1.0 / x`: with a scalar on the left, some polars versions ignore the filter of a filtered `x` in `agg`.
+        # Not `1.0 / x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
         reciprocal = x.pow(-1.0)
         mean = reciprocal.drop_nulls().mean()
-        # Not from the reciprocals, whose rounding costs digits on nearly constant data.
+        # Not from `reciprocal`, whose rounding costs digits on nearly constant data.
         deviation = (x - 1.0 / mean) / x * -1.0
         gap = log_gap(deviation, reciprocal / mean)
         return fit_struct(
             cls.__name__,
             x,
-            solve_gamma("shape", "scale", mean=mean, gap=gap),
+            gamma_equations("shape", "scale", mean=mean, gap=gap),
             support="non-negative and finite",
             outside_support=x < 0,
             usable=x.min() < x.max(),

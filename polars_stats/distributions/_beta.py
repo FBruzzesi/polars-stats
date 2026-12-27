@@ -11,15 +11,17 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, fit_struct, log_gap, solve_beta
+from polars_stats.distributions._fit import beta_equations, checked_float64, fit_struct, log_gap
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 _COMPLEMENT_FROM_MEAN = 0.75
-"""From this mean on, `fit` takes its deviations from `1 - x`, which holds the digits of a sample next to `1`. Not from
-`0.5`: `1 - x` rounds below it, which nearly constant data on both sides of `0.5` would lose digits to."""
+"""From this mean on, `fit` takes its deviations from `1 - x`, which holds the digits of a sample next to `1`.
+
+Above `0.5`, because `1 - x` rounds for an `x` below that.
+"""
 
 
 class Beta(ContinuousDistribution):
@@ -81,18 +83,18 @@ class Beta(ContinuousDistribution):
             └────────┴──────────┴──────────┘
         """
         x = checked_float64(value)
-        # Not `1.0 - x`: with a scalar on the left, some polars versions ignore the filter of a filtered `x` in `agg`.
+        # Not `1.0 - x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
         complement = x * -1.0 + 1.0
         mean, complement_mean = x.drop_nulls().mean(), complement.drop_nulls().mean()
-        near_one = (complement - complement_mean) * -1.0
-        deviation = pl.when(mean < _COMPLEMENT_FROM_MEAN).then(x - mean).otherwise(near_one)
+        mirrored_deviation = (complement - complement_mean) * -1.0
+        deviation = pl.when(mean < _COMPLEMENT_FROM_MEAN).then(x - mean).otherwise(mirrored_deviation)
         gap = log_gap(deviation / mean, x / mean)
-        # Not `-deviation`, which raises in an empty `group_by`: polars has no dtype to negate there.
+        # Not `-deviation`, which raises in an empty `group_by`.
         complement_gap = log_gap(deviation * -1.0 / complement_mean, complement / complement_mean)
         return fit_struct(
             cls.__name__,
             x,
-            solve_beta(mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap),
+            beta_equations(mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap),
             support="in [0, 1]",
             outside_support=(x < 0) | (x > 1),
             usable=x.min() < x.max(),

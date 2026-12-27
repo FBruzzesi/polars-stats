@@ -21,8 +21,8 @@ fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
 
 /// `d - ln(1 + d)` from `d` and `1 + d`, which keeps the digits of `1 + d` near `0`.
 ///
-/// One plugin, so that the expression reads `d` once: `d` holds a mean, and on the streaming engine two reads of it can
-/// differ in the last digit, which would not cancel between the two terms.
+/// A plugin, so that both terms share one read of `d`: on the streaming engine two reads of the mean in it can differ in
+/// the last digit.
 #[polars_expr(output_type=Float64)]
 fn log_gap_term(inputs: &[Series]) -> PolarsResult<Series> {
     let inputs = align_inputs(inputs)?;
@@ -34,10 +34,10 @@ fn log_gap_term(inputs: &[Series]) -> PolarsResult<Series> {
     Ok(terms.into_series())
 }
 
-/// The likelihood equations with no closed-form solution. Mirrored by `EquationFamily` in `_typing.py`.
+/// The likelihood equations that have no closed-form solution. Mirrored by `EquationFamily` in `_typing.py`.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum LikelihoodEquations {
+enum EquationFamily {
     /// `shape` and `rate` from `mean(x)` and `ln(mean(x)) - mean(ln x)`.
     Gamma,
     /// `dof` from `mean(ln(x / 2))`.
@@ -46,7 +46,7 @@ enum LikelihoodEquations {
     Beta,
 }
 
-impl LikelihoodEquations {
+impl EquationFamily {
     /// One column per parameter, `NaN` where the statistics have no solution.
     fn solve(self, distribution: &str, statistics: &[Series]) -> PolarsResult<Vec<Series>> {
         match self {
@@ -137,7 +137,7 @@ struct FitKwargs {
     support: String,
     strict: bool,
     /// `None` where the inputs are the estimates themselves.
-    equations: Option<LikelihoodEquations>,
+    equations: Option<EquationFamily>,
     parameters: Vec<Parameter>,
 }
 

@@ -56,38 +56,40 @@ def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
 def log_gap(deviation: pl.Expr, ratio: pl.Expr) -> pl.Expr:
     """`ln(mean(y)) - mean(ln(y))`, from `ratio = y / mean(y)` and `deviation = ratio - 1`.
 
-    `deviation` must not come from the rounded `ratio`, or nearly constant data loses its digits.
+    Do not take `deviation` from the rounded `ratio`: nearly constant data would lose its digits.
     """
     return _row_plugin("log_gap_term", deviation, ratio).drop_nulls().mean()
 
 
-class SolvedParameters(NamedTuple):
-    """Positive parameters with no closed form, which `fit_struct` solves for together."""
+class LikelihoodEquations(NamedTuple):
+    """Equations that `fit_struct` solves for the positive `parameters`, given one value per group of each statistic."""
 
-    names: tuple[str, ...]
     family: EquationFamily
+    parameters: tuple[str, ...]
     statistics: tuple[pl.Expr, ...]
 
 
-def solve_gamma(shape: str, rate: str, *, mean: pl.Expr, gap: pl.Expr) -> SolvedParameters:
-    """The parameters named `shape` and `rate`, from the mean and the `log_gap` of a gamma sample."""
-    return SolvedParameters((shape, rate), "gamma", (mean, gap))
+def gamma_equations(shape: str, rate: str, *, mean: pl.Expr, gap: pl.Expr) -> LikelihoodEquations:
+    """For the parameters named `shape` and `rate`, from the mean and the `log_gap` of a gamma sample."""
+    return LikelihoodEquations("gamma", (shape, rate), (mean, gap))
 
 
-def solve_chi_squared(*, mean_log: pl.Expr) -> SolvedParameters:
-    """`dof`, from the mean logarithm of a chi-squared sample."""
-    return SolvedParameters(("dof",), "chi_squared", (mean_log - math.log(2.0),))
+def chi_squared_equations(*, mean_log: pl.Expr) -> LikelihoodEquations:
+    """For `dof`, from the mean logarithm of a chi-squared sample."""
+    return LikelihoodEquations("chi_squared", ("dof",), (mean_log - math.log(2.0),))
 
 
-def solve_beta(*, mean: pl.Expr, complement_mean: pl.Expr, gap: pl.Expr, complement_gap: pl.Expr) -> SolvedParameters:
-    """`a` and `b`, from the mean and the `log_gap` of `x` and of `1 - x` in a beta sample."""
-    return SolvedParameters(("a", "b"), "beta", (mean, complement_mean, gap, complement_gap))
+def beta_equations(
+    *, mean: pl.Expr, complement_mean: pl.Expr, gap: pl.Expr, complement_gap: pl.Expr
+) -> LikelihoodEquations:
+    """For `a` and `b`, from the mean and the `log_gap` of `x` and of `1 - x` in a beta sample."""
+    return LikelihoodEquations("beta", ("a", "b"), (mean, complement_mean, gap, complement_gap))
 
 
 def fit_struct(  # noqa: PLR0913
     distribution: str,
     x: pl.Expr,
-    parameters: Estimates | SolvedParameters,
+    parameters: Estimates | LikelihoodEquations,
     *,
     support: str,
     outside_support: pl.Expr | None = None,
@@ -99,7 +101,7 @@ def fit_struct(  # noqa: PLR0913
     Arguments:
         distribution: The class name, for the messages.
         x: The sample, through `checked_float64` or `checked_int64`, nulls included.
-        parameters: The estimate of each constructor parameter, or what to solve for them.
+        parameters: The estimate of each constructor parameter, or the equations to solve for them.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
         usable: What a group needs besides estimates that pass their rules.
@@ -108,18 +110,19 @@ def fit_struct(  # noqa: PLR0913
     is_outside = x.is_infinite()
     if outside_support is not None:
         is_outside = (is_outside | outside_support) & x.is_not_nan()
-    if isinstance(parameters, SolvedParameters):
-        equations, inputs = parameters.family, parameters.statistics
-        rules: list[ParameterKwargs] = [{"name": name, "rule": "positive"} for name in parameters.names]
+    fields: list[ParameterKwargs]
+    if isinstance(parameters, LikelihoodEquations):
+        family, inputs = parameters.family, parameters.statistics
+        fields = [{"name": name, "rule": "positive"} for name in parameters.parameters]
     else:
-        equations, inputs = None, tuple(estimate for estimate, _ in parameters.values())
-        rules = [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()]
+        family, inputs = None, tuple(estimate for estimate, _ in parameters.values())
+        fields = [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()]
     kwargs: FitKwargs = {
         "distribution": distribution,
         "support": support,
         "strict": strict,
-        "equations": equations,
-        "parameters": rules,
+        "equations": family,
+        "parameters": fields,
     }
     return register_plugin_function(
         plugin_path=_LIB,

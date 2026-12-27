@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 
 from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma
-from polars_stats.distributions._fit import fit_struct, solve_beta
+from polars_stats.distributions._fit import beta_equations, fit_struct
 from tests._polars_compat import ENGINES, Engine, collect_on
 from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
 
@@ -388,10 +388,10 @@ def test_a_solve_whose_steps_leave_float64_gives_null(fit: Fit, x: list[float]) 
 
 def test_statistics_of_no_sample_raise_instead_of_giving_null() -> None:
     """The one way to a solve that does not converge: an input whose reads differ, so that the statistics disagree."""
-    parameters = solve_beta(
+    equations = beta_equations(
         mean=pl.lit(0.45), complement_mean=pl.lit(0.86), gap=pl.lit(-1.16), complement_gap=pl.lit(0.61)
     )
-    fit = fit_struct("Beta", pl.lit(0.5), parameters, support="in [0, 1]", strict=False)
+    fit = fit_struct("Beta", pl.lit(0.5), equations, support="in [0, 1]", strict=False)
     with pytest.raises(pl.exceptions.ComputeError, match=r"Beta.fit: .*did not converge.*unseeded random input"):
         pl.select(fit)
 

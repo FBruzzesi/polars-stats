@@ -4,7 +4,7 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import checked_float64, fit_struct, solve_chi_squared
+from polars_stats.distributions._fit import checked_float64, chi_squared_equations, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
@@ -68,7 +68,7 @@ class ChiSquared(ContinuousDistribution):
         return fit_struct(
             cls.__name__,
             x,
-            solve_chi_squared(mean_log=x.log().drop_nulls().mean()),
+            chi_squared_equations(mean_log=x.log().drop_nulls().mean()),
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,

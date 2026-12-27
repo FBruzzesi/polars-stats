@@ -4,7 +4,7 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import checked_float64, fit_struct, log_gap, solve_gamma
+from polars_stats.distributions._fit import checked_float64, fit_struct, gamma_equations, log_gap
 
 if TYPE_CHECKING:
     import polars as pl
@@ -73,7 +73,7 @@ class Gamma(ContinuousDistribution):
         return fit_struct(
             cls.__name__,
             x,
-            solve_gamma("shape", "rate", mean=mean, gap=gap),
+            gamma_equations("shape", "rate", mean=mean, gap=gap),
             support="non-negative and finite",
             outside_support=x < 0,
             usable=x.min() < x.max(),
