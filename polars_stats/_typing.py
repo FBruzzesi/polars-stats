@@ -73,3 +73,6 @@ if TYPE_CHECKING:
     """Every parameter-keyed plugin. No `_scalar` twin: constant parameters run it once on length-1 literals."""
 
     PluginFunction: TypeAlias = ValueFunction | SamplerFunction | ParamFunction
+
+    ParameterRule: TypeAlias = Literal["finite", "positive", "probability", "positive_probability"]
+    """What a constructor accepts for one float parameter, named as the Rust `Rule`."""

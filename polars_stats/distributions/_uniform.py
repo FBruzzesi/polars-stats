@@ -6,15 +6,17 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     ONE_TWELFTH,
     ContinuousDistribution,
+    as_expr,
     coerce_float,
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _ROOT_ONE_TWELFTH = math.sqrt(ONE_TWELFTH)
 """`1 / sqrt(12)`, multiplied by for the reason `ONE_TWELFTH` is."""
@@ -46,6 +48,29 @@ class Uniform(ContinuousDistribution):
         self._min = coerce_float(min, name="min")
         self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``min`` and ``max`` are those of the sample.
+
+        Arguments:
+            value: One numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates of its group ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of answering
+                null. Off by default, unlike ``cast(strict=...)``.
+        """
+        x = checked_float64(as_expr(value))
+        low, high = x.min(), x.max()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"min": (low, "finite"), "max": (high, "finite")},
+            support="finite",
+            usable=(high - low).is_between(0, math.inf, closed="none"),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

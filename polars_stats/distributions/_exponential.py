@@ -3,12 +3,19 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    ContinuousDistribution,
+    as_expr,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Exponential(ContinuousDistribution):
@@ -34,6 +41,28 @@ class Exponential(ContinuousDistribution):
     def __init__(self, rate: IntoFloatExpr) -> None:
         self._rate = coerce_float(rate, name="rate")
         self._scalar_kwargs = scalar_kwargs(rate=scalar_float(rate))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``rate`` is ``1 / mean``.
+
+        Arguments:
+            value: One numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
+                ``NaN`` makes the estimates of its group ``NaN``.
+            strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of answering
+                null. Off by default, unlike ``cast(strict=...)``.
+        """
+        x = checked_float64(as_expr(value))
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"rate": (1 / x.drop_nulls().mean(), "positive")},
+            support="non-negative and finite",
+            outside=x < 0,
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

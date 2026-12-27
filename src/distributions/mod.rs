@@ -117,7 +117,8 @@ pub(crate) fn coerce_f64(input: &Series) -> PolarsResult<Float64Chunked> {
 
 /// What one float parameter must satisfy on its own. Every rule spells finiteness because the
 /// `statrs` constructors do not (`Normal::new(0.0, f64::INFINITY)` is `Ok`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Rule {
     Finite,
     Positive,
@@ -127,7 +128,7 @@ pub(crate) enum Rule {
 
 impl Rule {
     #[inline(always)]
-    fn accepts(self, x: f64) -> bool {
+    pub(crate) fn accepts(self, x: f64) -> bool {
         match self {
             Self::Finite => x.is_finite(),
             Self::Positive => x.is_finite() && x > 0.0,

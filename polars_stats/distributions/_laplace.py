@@ -5,16 +5,18 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     ContinuousDistribution,
+    as_expr,
     as_float64,
     coerce_float,
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _LOG_TWO_E = 1.0 + math.log(2.0)
 """`ln(2 e)`, summed with `log(scale)`: the product `2 e scale` overflows above `scale ~ 3.3e307`, where the entropy is
@@ -43,6 +45,29 @@ class Laplace(ContinuousDistribution):
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``loc`` is the median and ``scale`` the mean absolute deviation from it.
+
+        Arguments:
+            value: One numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates of its group ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of answering
+                null. Off by default, unlike ``cast(strict=...)``.
+        """
+        x = checked_float64(as_expr(value))
+        loc = x.median()
+        scale = deviations(x, loc).abs().mean()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"loc": (loc, "finite"), "scale": (scale, "positive")},
+            support="finite",
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

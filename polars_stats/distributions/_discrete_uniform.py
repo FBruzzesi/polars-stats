@@ -4,10 +4,19 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
+from polars_stats.distributions._base import (
+    ONE_TWELFTH,
+    DiscreteDistribution,
+    as_expr,
+    coerce_int,
+    register_plugin,
+    scalar_int,
+    scalar_kwargs,
+)
+from polars_stats.distributions._fit import fit_struct
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoIntExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoIntExpr
 
 
 class DiscreteUniform(DiscreteDistribution):
@@ -44,6 +53,32 @@ class DiscreteUniform(DiscreteDistribution):
         self._min = coerce_int(min, name="min")
         self._max = coerce_int(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_int(min), max=scalar_int(max))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``min`` and ``max`` are those of the sample, in its own integer dtype.
+
+        Arguments:
+            value: One integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
+            strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows ``Int64``)
+                raises ``ComputeError`` instead of answering null. Off by default, unlike ``cast(strict=...)``.
+        """
+        sample = as_expr(value)
+        low, high = sample.min(), sample.max()
+        # One value at a time: over `(low, high)` the constructor's gate would raise on the width as well.
+        gated = register_plugin(cls._distribution_name, "range", (sample, sample))
+        # Negative where it overflows, since polars integer arithmetic wraps.
+        span = high.cast(pl.Int64(), strict=False) - low.cast(pl.Int64(), strict=False)
+        return fit_struct(
+            cls.__name__,
+            gated,
+            {"min": (low, None), "max": (high, None)},
+            support="an integer that fits in Int64",
+            usable=span.is_between(0, 2**63 - 2),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

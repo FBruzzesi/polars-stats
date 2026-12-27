@@ -5,10 +5,17 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._base import (
+    DiscreteDistribution,
+    as_expr,
+    coerce_float,
+    scalar_float,
+    scalar_kwargs,
+)
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Geometric(DiscreteDistribution):
@@ -36,6 +43,28 @@ class Geometric(DiscreteDistribution):
     def __init__(self, p: IntoFloatExpr) -> None:
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``p`` is ``1 / mean``.
+
+        Arguments:
+            value: One numeric column. Nulls are dropped, and a value that is not an integer ``>= 1`` raises
+                ``ComputeError``. A ``NaN`` makes the estimates of its group ``NaN``.
+            strict: Whether a group with no estimate (an empty one) raises ``ComputeError`` instead of answering null.
+                Off by default, unlike ``cast(strict=...)``.
+        """
+        x = checked_float64(as_expr(value))
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"p": (1 / x.drop_nulls().mean(), "positive_probability")},
+            support="an integer >= 1",
+            outside=(x < 1) | (x != x.floor()),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

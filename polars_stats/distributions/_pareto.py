@@ -5,16 +5,18 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     ContinuousDistribution,
+    as_expr,
     as_float64,
     coerce_float,
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Pareto(ContinuousDistribution):
@@ -46,6 +48,31 @@ class Pareto(ContinuousDistribution):
         self._scale = coerce_float(scale, name="scale")
         self._shape = coerce_float(shape, name="shape")
         self._scalar_kwargs = scalar_kwargs(scale=scalar_float(scale), shape=scalar_float(shape))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+
+        ``scale`` is the minimum and ``shape`` is ``1 / mean(ln(x / scale))``.
+
+        Arguments:
+            value: One numeric column. Nulls are dropped, and a value that is not positive and finite raises
+                ``ComputeError``. A ``NaN`` makes the estimates of its group ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of answering
+                null. Off by default, unlike ``cast(strict=...)``.
+        """
+        x = checked_float64(as_expr(value))
+        scale = x.min()
+        # `log1p` of the relative excess: `x / scale` rounds near `1`, where the shape is large.
+        shape = 1 / ((x - scale) / scale).log1p().drop_nulls().mean()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"scale": (scale, "positive"), "shape": (shape, "positive")},
+            support="positive and finite",
+            outside=x <= 0,
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
