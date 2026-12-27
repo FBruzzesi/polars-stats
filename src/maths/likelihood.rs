@@ -93,7 +93,8 @@ pub(crate) struct BetaStatistics {
 
 const MAX_BETA_STEPS: usize = 50;
 
-/// The step in either unknown past which Newton is shortened.
+/// The step in either unknown past which Newton is shortened. Samples converge without it. Statistics that belong to no
+/// sample would run off to `inf`, which reads as a group with no estimate.
 const LONGEST_BETA_STEP: f64 = 2.0;
 
 /// Newton leaves about the square of its last step.
@@ -105,13 +106,20 @@ impl BetaStatistics {
         self.mean * self.log_gap + self.complement_mean * self.complement_log_gap
     }
 
-    /// `(share of a, share of b, ln(share of a / mean) - shift)` at a shift.
+    /// The statistics of `1 - x`, whose shapes are `b` and `a`.
+    fn mirrored(&self) -> Self {
+        Self {
+            mean: self.complement_mean,
+            complement_mean: self.mean,
+            log_gap: self.complement_log_gap,
+            complement_log_gap: self.log_gap,
+        }
+    }
+
+    /// `(share of a, share of b, ln(share of a / mean) - shift)` at a shift. For a `mean` up to `1/2`, past which
+    /// `ln_total` cancels against the shift.
     fn shares(&self, shift: f64) -> (f64, f64, f64) {
-        let ln_total = if shift <= 0.0 {
-            (self.mean * shift.exp_m1()).ln_1p()
-        } else {
-            shift + (self.complement_mean * (-shift).exp_m1()).ln_1p()
-        };
+        let ln_total = (self.mean * shift.exp_m1()).ln_1p();
         (
             self.mean * (shift - ln_total).exp(),
             self.complement_mean * (-ln_total).exp(),
@@ -127,6 +135,10 @@ impl BetaStatistics {
     /// Its unknowns are `ln(a + b)` and `shift = logit(a / (a + b)) - logit(mean)`, which is small there and so keeps the
     /// digits that tell the equations apart.
     pub(crate) fn shapes(&self) -> [f64; 2] {
+        if self.mean > self.complement_mean {
+            let [b, a] = self.mirrored().shapes();
+            return [a, b];
+        }
         let mut shift = 0.0;
         let mut ln_size = -(2.0 * self.spread()).ln();
         for _ in 0..MAX_BETA_STEPS {

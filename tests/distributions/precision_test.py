@@ -3014,3 +3014,11 @@ def test_a_solved_fit_satisfies_its_likelihood_equations(fit: Fit, x: list[float
     """
     got = pl.DataFrame({"x": x}).select(fit("x")).unnest("x").row(0)
     assert got == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+def test_beta_fit_holds_where_few_values_carry_the_mean() -> None:
+    """`a / (a + b)` is then far from the mean. Oracled by an 80-digit solve."""
+    a, b = 0.202873528529107, 5697.335103328721
+    x = pl.DataFrame({"x": [2.0**-20] * 19_999 + [0.5]})
+    assert x.select(Beta.fit("x")).unnest("x").row(0) == pytest.approx((a, b), rel=1e-13, abs=0.0)
+    assert x.select(Beta.fit(pl.col("x") * -1 + 1)).unnest("x").row(0) == pytest.approx((b, a), rel=1e-13, abs=0.0)
