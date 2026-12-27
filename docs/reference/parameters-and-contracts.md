@@ -226,7 +226,7 @@ result:
 |---|---|
 | A value outside the support, or an infinite value | `ComputeError`, fails the whole evaluation |
 | A `NaN` | `NaN` in every estimated field; the `n` of `Binomial` stays |
-| No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` |
+| No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` (off by default, unlike in `cast`) |
 | Any other group | the estimates |
 
 These groups have no estimate:
@@ -238,6 +238,9 @@ These groups have no estimate:
 * every group, for `Binomial` with `n = 0`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
+
+`fit` reads its input more than once. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
+again at each read, and the fields then describe different samples. Give it a seed, or put it in a column first.
 
 `Binomial.fit` checks `n` when you call it: `TypeError` for anything but one integer, and `ValueError` outside
 `[0, 2**63 - 1]`.

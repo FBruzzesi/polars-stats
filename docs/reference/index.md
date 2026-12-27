@@ -106,12 +106,12 @@ closed form:
 | `Uniform` | `min` and `max` of the sample |
 | `Bernoulli` | `p` is the mean |
 | `Binomial` | `p = mean / n`; `fit(value, n)` takes `n` as one integer and returns it as a field |
-| `DiscreteUniform` | `min` and `max` of the sample, in its integer dtype |
+| `DiscreteUniform` | `min` and `max` of the sample, as `Int64` |
 | `Geometric` | `p = 1 / mean` |
 | `Poisson` | `rate` is the mean |
 
-The struct has the name of its input. If polars cannot tell that name before it runs the query, as for a selector, the
-name is `fit`. What happens to nulls, `NaN` and a group with no estimate is in
+The struct has the name of its input, and an input of several columns, such as a selector, gives one struct each. What
+happens to nulls, `NaN` and a group with no estimate is in
 [Parameters and contracts](parameters-and-contracts.md#fit).
 
 ## Type guards

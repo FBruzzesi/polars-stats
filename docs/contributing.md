@@ -56,7 +56,7 @@ polars-stats/
 ├── rust-toolchain.toml
 ├── src/
 │   ├── lib.rs                # pymodule entry + global allocator
-│   ├── fit.rs                # `checked_f64` and `fit_struct`, the first and last step of every `fit`
+│   ├── fit.rs                # `checked_f64`, `checked_i64` and `fit_struct`, the first and last step of every `fit`
 │   ├── interval.rs           # `interval_tail`, the `confidence` column check
 │   ├── rng.rs                # per-row RNG + the sampler drivers every plugin shells over
 │   ├── maths/                # special functions and numeric helpers, no polars
