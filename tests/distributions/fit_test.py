@@ -163,10 +163,10 @@ def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, e
 @pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
 def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, window: bool) -> None:  # noqa: ARG001
     """Some polars versions ignore the filter in `agg` where a scalar is on the left of the column."""
-    frame = _frame(case, a=case.sample, b=case.sample)
-    kept = frame.with_columns(keep=pl.lit(value=True))
-    extra = frame.filter(pl.col("g") == "b").with_columns(keep=pl.lit(value=False))
-    frame = pl.concat([extra, kept, extra.head(1)])
+    leaked = case.outside[0] if case.outside else max(case.sample) + 1
+    kept = _frame(case, a=case.sample, b=case.sample).with_columns(keep=pl.lit(value=True))
+    dropped = _frame(case, a=(leaked,), b=(leaked, leaked)).with_columns(keep=pl.lit(value=False))
+    frame = pl.concat([dropped, kept, dropped])
     fit = case.fit(pl.col("x").filter("keep")).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
     expected = pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
@@ -309,10 +309,19 @@ def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
         assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
 
 
-@pytest.mark.parametrize("fit", [ChiSquared.fit, Chi.fit], ids=["ChiSquared", "Chi"])
-def test_one_value_determines_the_degrees_of_freedom(fit: Fit) -> None:
-    dof = pl.DataFrame({"x": [3.0]}).select(fit("x", strict=True)).unnest("x").item()
-    assert dof > 0
+@pytest.mark.parametrize(
+    ("fit", "value", "expected"),
+    [
+        (ChiSquared.fit, 3.0, 3.946740703565799),
+        (ChiSquared.fit, 1e-300, 0.0028948007503366302),
+        (Chi.fit, 3.0, 9.981581666870564),
+    ],
+    ids=["ChiSquared", "ChiSquared-tiny", "Chi"],
+)
+def test_one_value_determines_the_degrees_of_freedom(fit: Fit, value: float, expected: float) -> None:
+    """Oracled by a 40-digit `mpmath` solve."""
+    dof = pl.DataFrame({"x": [value]}).select(fit("x", strict=True)).unnest("x").item()
+    assert dof == pytest.approx(expected, rel=1e-13, abs=0.0)
 
 
 @pytest.mark.parametrize("fit", [Gamma.fit, ChiSquared.fit, Beta.fit], ids=["Gamma", "ChiSquared", "Beta"])
@@ -357,15 +366,14 @@ def test_constant_data_whose_mean_rounds_has_no_estimate(fit: Fit, value: float,
     assert got.row(0) == (0, None, None)
 
 
-@either_engine
 @pytest.mark.parametrize("fit", [Gamma.fit, InverseGamma.fit, Beta.fit], ids=["Gamma", "InverseGamma", "Beta"])
-def test_nearly_constant_data_reads_its_deviations_once(fit: Fit, engine: Engine) -> None:
+def test_nearly_constant_data_reads_its_deviations_once(fit: Fit) -> None:
     """Two reads of one streaming mean can differ in the last digit, which a shape of `1e8` turns into `1e-8`. It
     depends on the sample and on the run, hence the many columns.
     """
     samples = 0.3 * np.random.default_rng(0).gamma(1e8, 1e-8, size=(1000, 200))
     query = pl.LazyFrame(samples).select(fit(pl.all()))
-    expected, got = (collect_on(query, name) for name in ("in-memory", engine))
+    expected, got = (collect_on(query, engine) for engine in ("in-memory", "streaming"))
     for name in expected.columns:
         assert got[name].item() == pytest.approx(expected[name].item(), rel=1e-12, abs=0.0)
 
