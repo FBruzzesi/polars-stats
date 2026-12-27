@@ -156,6 +156,31 @@ def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG0
     assert _one(case, with_nulls) == pytest.approx(_one(case, case.sample), rel=1e-15, abs=0.0)
 
 
+@every_fit
+@either_engine
+@pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
+def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
+    spec: DistSpec, case: FitCase, engine: Engine, *, window: bool
+) -> None:
+    """Up to polars 1.30, `count()` includes the nulls of a column filtered this way."""
+    frame = pl.concat(
+        [
+            _frame(case, a=case.sample, b=case.sample).with_columns(run=pl.lit(1)),
+            _frame(case, a=(*case.sample, None), b=(None, *case.sample, None), empty=(None,)).with_columns(
+                run=pl.lit(2)
+            ),
+        ]
+    )
+    fit = case.fit(pl.col("x").filter(pl.col("run") == pl.col("run").max())).alias("fit")
+    query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
+    estimate = pytest.approx(_one(case, case.sample), rel=1e-15, abs=0.0)
+    expected = {"a": estimate, "b": estimate, "empty": (None,) * len(spec.parameters)}
+    got = collect_on(query, engine).unnest("fit")
+    assert set(got["g"]) == set(expected)
+    for name, *params in got.rows():
+        assert tuple(params) == expected[name]
+
+
 @every_float_fit
 @either_strict
 @either_engine
