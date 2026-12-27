@@ -128,6 +128,15 @@ def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> 
 
 
 @every_fit
+@either_engine
+def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, engine: Engine) -> None:
+    frame = pl.LazyFrame({"g": [0, 0], "x": [None, None]})
+    nulls = (None,) * len(spec.parameters)
+    assert collect_on(frame.select(case.fit("x")), engine).unnest("x").rows() == [nulls]
+    assert collect_on(frame.group_by("g").agg(case.fit("x")), engine).unnest("x").rows() == [(0, *nulls)]
+
+
+@every_fit
 def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
     with_nulls = [None, *(value for x in case.sample for value in (x, None))]
     assert _one(case, with_nulls) == pytest.approx(_one(case, case.sample), rel=1e-15, abs=0.0)
@@ -229,7 +238,7 @@ def test_discrete_uniform_answers_int64_and_accepts_one_value() -> None:
     frame = pl.DataFrame({"x": [4]}, schema={"x": pl.Int8()})
     got = frame.select(DiscreteUniform.fit("x", strict=True)).unnest("x")
     assert got.row(0) == (4, 4)
-    assert got.dtypes == [pl.Int8, pl.Int8]
+    assert got.dtypes == [pl.Int64, pl.Int64]
 
 
 @pytest.mark.parametrize(

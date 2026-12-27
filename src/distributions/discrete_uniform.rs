@@ -46,7 +46,7 @@ fn check_params(min: &Int64Chunked, max: &Int64Chunked) -> PolarsResult<()> {
 /// reports values outside the range. A `Null`-dtype column widens to all-null so null-in-null-out
 /// holds; the dtype gate stays column-level, so a float column is refused even when every value in
 /// it is null.
-fn coerce_bound(bound: &Series) -> PolarsResult<Int64Chunked> {
+pub(crate) fn coerce_bound(bound: &Series) -> PolarsResult<Int64Chunked> {
     let dtype = bound.dtype();
     if dtype == &DataType::Null {
         return Ok(bound.cast(&DataType::Int64)?.i64()?.clone());

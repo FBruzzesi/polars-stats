@@ -3,12 +3,19 @@ use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
+use crate::distributions::discrete_uniform::coerce_bound;
 use crate::distributions::{align_inputs, coerce_f64, Rule};
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
 fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
     Ok(coerce_f64(&inputs[0])?.into_series())
+}
+
+/// The integer counterpart of [`checked_f64`].
+#[polars_expr(output_type=Int64)]
+fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
+    Ok(coerce_bound(&inputs[0])?.into_series())
 }
 
 /// Mirrored by `FitKwargs` in `_fit.py`.

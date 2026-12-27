@@ -4,16 +4,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import (
-    ONE_TWELFTH,
-    DiscreteDistribution,
-    as_expr,
-    coerce_int,
-    register_plugin,
-    scalar_int,
-    scalar_kwargs,
-)
-from polars_stats.distributions._fit import fit_struct
+from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
+from polars_stats.distributions._fit import checked_int64, fit_struct
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn, IntoIntExpr
@@ -63,18 +55,15 @@ class DiscreteUniform(DiscreteDistribution):
             strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows
                 ``Int64``) raises ``ComputeError`` instead of giving null fields.
         """
-        sample = as_expr(value)
-        low, high = sample.min(), sample.max()
-        # One value at a time: over `(low, high)` the constructor's gate would raise on the width as well.
-        gated = register_plugin(cls._distribution_name, "range", (sample, sample))
-        # Negative where it overflows, since polars integer arithmetic wraps.
-        span = high.cast(pl.Int64(), strict=False) - low.cast(pl.Int64(), strict=False)
+        x = checked_int64(value)
+        low, high = x.min(), x.max()
         return fit_struct(
             cls.__name__,
-            gated,
+            x,
             {"min": (low, None), "max": (high, None)},
             support="an integer that fits in Int64",
-            usable=span.is_between(0, 2**63 - 2),
+            # Polars integer arithmetic wraps, so a difference that overflows is negative.
+            usable=(high - low).is_between(0, 2**63 - 2),
             strict=strict,
         )
 

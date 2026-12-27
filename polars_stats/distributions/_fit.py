@@ -33,6 +33,13 @@ def checked_float64(value: IntoExprColumn) -> pl.Expr:
     )
 
 
+def checked_int64(value: IntoExprColumn) -> pl.Expr:
+    """`value` as `Int64`, raising `ComputeError` on a non-integer dtype and on a value that does not fit."""
+    return register_plugin_function(
+        plugin_path=_LIB, function_name="checked_i64", args=(as_expr(value),), is_elementwise=True
+    )
+
+
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
     """`x - center` without the nulls. Take a `std` of this: `x.std()` loses digits where the mean dwarfs the spread."""
     # Cast: before polars 1.30 arithmetic with an aggregate has no dtype in an empty `group_by`.
@@ -59,7 +66,7 @@ def fit_struct(  # noqa: PLR0913
 
     Arguments:
         distribution: The class name, for the messages.
-        x: The sample, behind its dtype gate, nulls included.
+        x: The sample, through `checked_float64` or `checked_int64`, nulls included.
         parameters: One value per group for each constructor parameter, and the rule the constructor applies to it.
             Without a rule the value is returned as given, also beside a `NaN`.
         support: Read as "every value must be {support}".
