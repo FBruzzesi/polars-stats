@@ -89,6 +89,31 @@ of a different distribution on every row. A moment that the distribution does no
 integral diverges is **`+inf`**. Both still raise on an invalid parameter; see
 [Parameters and contracts](parameters-and-contracts.md#nulls-nans-and-errors).
 
+## Fit
+
+`fit(value, *, strict=False)` is a classmethod that returns the maximum-likelihood estimate of a sample, as one
+`Struct` `pl.Expr` with a field per constructor parameter. It is an aggregation: one struct per group in
+`group_by().agg()` and `over()`, and one row in `select`. These distributions have it, because their estimate has a
+closed form:
+
+| Distribution | Estimate |
+|---|---|
+| `Exponential` | `rate = 1 / mean` |
+| `Laplace` | `loc` is the median, `scale` the mean absolute deviation from it |
+| `LogNormal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation of `ln(x)` |
+| `Normal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation |
+| `Pareto` | `scale` is the minimum, `shape = 1 / mean(ln(x / scale))` |
+| `Uniform` | `min` and `max` of the sample |
+| `Bernoulli` | `p` is the mean |
+| `Binomial` | `p = mean / n`; `fit(value, n)` takes `n` as one integer and returns it as a field |
+| `DiscreteUniform` | `min` and `max` of the sample, in its integer dtype |
+| `Geometric` | `p = 1 / mean` |
+| `Poisson` | `rate` is the mean |
+
+The struct has the name of its input. If polars cannot tell that name before it runs the query, as for a selector, the
+name is `fit`. What happens to nulls, `NaN` and a group with no estimate is in
+[Parameters and contracts](parameters-and-contracts.md#fit).
+
 ## Type guards
 
 Two module-level guards tell you if a distribution is discrete or continuous. Use them in code that accepts both and

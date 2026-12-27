@@ -104,6 +104,9 @@ Every distribution follows the same contracts:
 * **Polars null and error semantics**: a `null` input gives a `null` result, and an invalid parameter raises a
   `ComputeError` rather than returning `NaN`.
 
+* **Per-group fitting**: `ps.Normal.fit("x")` is an aggregation, so it estimates the parameters of every group in one
+  query. The [reference](https://fbruzzesi.github.io/polars-stats/reference/#fit) lists the distributions that have it.
+
 * **Reproducible sampling**: every draw is keyed on `(seed, row index)`, so a seeded column repeats across runs,
   chunkings, thread counts, and both engines.
 

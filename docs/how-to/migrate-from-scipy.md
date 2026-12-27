@@ -27,7 +27,8 @@ The build of this page runs the `polars-stats` snippets. It does not run the `sc
 | `entropy()` | `entropy()` | same, in nats |
 | `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
-| `fit`, `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
+| `fit(data)` | `fit(x)`, on [part of the catalogue](../reference/index.md#fit) | one struct per group; see [Port a per-group fit](#port-a-per-group-fit) |
+| `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
 
 ## Translate the parameters
 
@@ -112,8 +113,7 @@ print(per_row.with_columns(density=ps.Normal(mu="mu", sigma="sigma").pdf("x")))
 
 ## Port a per-group fit
 
-`scipy` has `fit`; `polars-stats` does not. For the distributions in the catalogue, the estimators are Polars
-expressions, so the fit and the scoring stay in one query:
+`fit` is a classmethod that returns an expression, so the fit and the scoring stay in one query:
 
 ```python
 # scipy: group, fit, score, reassemble
@@ -133,15 +133,18 @@ history = pl.DataFrame(
 )
 
 print(
-    history.with_columns(
-        mu=pl.col("reading").mean().over("sensor"),
-        sigma=pl.col("reading").std(ddof=0).over("sensor"),
-    ).with_columns(tail=ps.Normal(mu="mu", sigma="sigma").sf("reading"))
+    history.with_columns(ps.Normal.fit("reading").over("sensor").alias("fit"))
+    .unnest("fit")
+    .with_columns(tail=ps.Normal(mu="mu", sigma="sigma").sf("reading"))
 )
 ```
 
-`scipy.stats.norm.fit` returns the maximum-likelihood estimate, which divides by `n`. Polars defaults to `ddof=1`, so
-pass `ddof=0` to match `scipy`.
+Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There are three differences:
+
+* `scipy` also estimates `loc`, unless you fix it. For `lognorm`, `expon` and `pareto`, pass `floc=0` to estimate the
+    same parameters as `polars-stats`.
+* `scipy`'s discrete distributions have no `fit`; the classes here do.
+* `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`.
 
 ## Behaviour differences to expect
 
@@ -163,7 +166,8 @@ pass `ddof=0` to match `scipy`.
 
 ## What has no equivalent
 
-* `fit` and other estimators: compute them as Polars expressions, as above.
+* `fit` outside [the supported distributions](../reference/index.md#fit), and other estimators: compute them as Polars
+    expressions.
 * `moment(n)`, `stats(moments=...)`, `expect(...)`: not implemented.
 * `loc` / `scale` shifting of arbitrary distributions: shift the input instead.
 * Distributions outside the [catalogue](../reference/index.md#catalogue), which is short but growing.

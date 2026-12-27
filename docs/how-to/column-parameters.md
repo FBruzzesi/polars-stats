@@ -72,8 +72,8 @@ print(
 
 ## Derive parameters from the data
 
-There is no `fit` method. Estimate the parameters with ordinary Polars expressions, then pass those columns. A per-group
-Normal fit is a mean and a standard deviation:
+`fit` returns the maximum-likelihood estimate of a sample, as a struct with one field per constructor parameter. Unnest
+it, then pass those columns:
 
 ```python exec="yes" source="above" session="column-parameters" result="python"
 history = pl.DataFrame(
@@ -84,19 +84,21 @@ history = pl.DataFrame(
 )
 
 print(
-    history.with_columns(
-        mu=pl.col("reading").mean().over("sensor"),
-        sigma=pl.col("reading").std().over("sensor"),
-    ).with_columns(upper_tail=ps.Normal(mu="mu", sigma="sigma").sf("reading"))
+    history.with_columns(ps.Normal.fit("reading").over("sensor").alias("fit"))
+    .unnest("fit")
+    .with_columns(upper_tail=ps.Normal(mu="mu", sigma="sigma").sf("reading"))
 )
 ```
 
-Use the same pattern for a rolling baseline (`rolling_mean` / `rolling_std` instead of `mean` / `std`), or for
-method-of-moments estimates of other distributions
-(`Exponential(rate=1 / pl.col("reading").mean().over("sensor"))`).
+For one row per group, use `group_by("sensor").agg(...)` instead of `over`. The struct has the name of its input column,
+so give it an alias when the frame already has that column.
 
-An estimate can be missing: a group with one row gives `sigma = null`. That null propagates to the result and does not
-raise. See [Handle nulls and errors](nulls-and-errors.md).
+[Part of the catalogue](../reference/index.md#fit) has `fit`. For another estimator, write ordinary Polars expressions
+and pass those columns in the same way: a rolling baseline (`rolling_mean` / `rolling_std`), or a `sigma` that divides
+by `n - 1` (`pl.col("reading").std()`).
+
+An estimate can be missing: a group with one row has no `sigma`. Its fields are null, and that null propagates to the
+result. See [Handle nulls and errors](nulls-and-errors.md#fit-groups-that-have-no-estimate).
 
 ## Related
 

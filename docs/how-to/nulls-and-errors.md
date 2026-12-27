@@ -26,7 +26,7 @@ print(df.with_columns(density=ps.Normal().pdf("x")))
 ```
 
 A null *parameter* has the same effect: that row's result is null, and no error is raised. You see this when you
-estimate parameters, because a group with too few rows gives a null `sigma`. The rule has no exceptions. A null
+[estimate parameters](#fit-groups-that-have-no-estimate), because a group with too few rows has no estimate. The rule has no exceptions. A null
 parameter makes the row null even where the evaluation point alone would give the answer; see
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 
@@ -71,6 +71,34 @@ frame = pl.DataFrame(
 
 print(frame.filter(pl.col("sigma") <= 0))
 ```
+
+## Fit groups that have no estimate
+
+A group can be too small or too uniform to fit: one reading has no spread, so `Normal` has no `sigma`. `fit` then gives
+null in every field, and the other groups keep their estimates:
+
+```python exec="yes" source="above" session="nulls-and-errors" result="python"
+readings = pl.DataFrame({"sensor": ["a", "a", "a", "b"], "reading": [1.0, 1.2, 0.9, 10.0]})
+
+print(readings.group_by("sensor", maintain_order=True).agg(ps.Normal.fit("reading")).unnest("reading"))
+```
+
+To make such a group fail the query, pass `strict=True`:
+
+```python exec="yes" source="above" session="nulls-and-errors" result="python"
+try:
+    readings.group_by("sensor").agg(ps.Normal.fit("reading", strict=True))
+except pl.exceptions.ComputeError as exc:
+    print(str(exc).splitlines()[0])
+```
+
+Two other cases do not depend on `strict`:
+
+* **A value that the distribution cannot produce** (a negative value in `Exponential.fit`) raises. Filter it out before
+    the fit, or fit another distribution.
+* **A `NaN`** makes every estimate of its group `NaN`. A `NaN` parameter is invalid, so scoring with it fails the whole
+    query. Use `fill_nan(None)` on the sample to ignore the `NaN` values, or on the estimates to give that group null
+    results.
 
 ## Score anyway, quarantining the bad rows
 
