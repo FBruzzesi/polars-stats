@@ -13,7 +13,7 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
+from polars_stats.distributions._fit import checked_float64, fit_struct, log_ratio
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
@@ -63,9 +63,8 @@ class LogNormal(ContinuousDistribution):
                 instead of giving null fields.
         """
         x = checked_float64(value)
-        ln_x = x.log()
-        mu = ln_x.drop_nulls().mean()
-        sigma = deviations(ln_x, mu).std(ddof=0)
+        mu = x.log().drop_nulls().mean()
+        sigma = log_ratio(x, x.min()).drop_nulls().std(ddof=0)
         return fit_struct(
             cls.__name__,
             x,

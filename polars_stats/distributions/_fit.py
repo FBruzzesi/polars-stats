@@ -39,6 +39,12 @@ def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
     return (x - center).cast(pl.Float64()).drop_nulls()
 
 
+def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
+    """`ln(x / base)` for a `base <= x`, without the digits that `x / base` and `ln(x) - ln(base)` lose near `base`."""
+    excess = ((x - base) / base).cast(pl.Float64())  # Cast as in `deviations`.
+    return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - base.log())
+
+
 def fit_struct(  # noqa: PLR0913
     distribution: str,
     x: pl.Expr,

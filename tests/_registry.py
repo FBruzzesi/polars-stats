@@ -783,7 +783,7 @@ _PARETO = DistSpec(
         Pareto.fit,
         sample=(1.5, 1.25, 3.0, 2.0),
         outside=(-1.0, 0.0),
-        no_estimate=((2.0,), (0.1, 0.1, 0.1), (1e-300, 1e300)),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1)),
     ),
 )
 

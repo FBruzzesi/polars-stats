@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import Method, Moment, Regime
+    from tests._registry import Fit, Method, Moment, Regime
 
 DistT = TypeVar("DistT", bound="_UnivariateDistribution")
 
@@ -2926,10 +2926,19 @@ def test_normal_fit_holds_where_the_mean_dwarfs_the_spread(loc: float, scale: fl
     assert frame.group_by("g").agg(Normal.fit("x")).unnest("x").row(0)[1:] == expected
 
 
-def test_pareto_fit_holds_on_nearly_constant_data() -> None:
-    """`ln(x / min)` rounds the ratio near `1`, which leaves `shape` with about seven digits here. Oracled by a
-    50-digit `mpmath` evaluation.
+@pytest.mark.parametrize(
+    ("fit", "x", "expected"),
+    [
+        (Pareto.fit, [0.7, 0.700000000161, 0.700000000497, 0.700000000791], (0.7, 1932367109.1759567)),
+        (LogNormal.fit, [1e6, 1000000.0001, 1000000.0004, 1000000.0009], (13.815510558314275, 3.5000000398996734e-10)),
+        (Pareto.fit, [1e-200, 1e300, 1.0], (1e-200, 0.0018612620652996507)),
+        (LogNormal.fit, [1e-200, 1e300, 1.0], (76.75283643313486, 473.13625967600393)),
+    ],
+    ids=["pareto-near-constant", "lognormal-near-constant", "pareto-ratio-overflows", "lognormal-ratio-overflows"],
+)
+def test_a_fit_on_logarithms_holds_at_both_ends(fit: Fit, x: list[float], expected: tuple[float, float]) -> None:
+    """On nearly constant data, plain logarithms leave the second estimate with about seven digits; on the wide
+    samples `x / min` overflows. Oracled by a 50-digit `mpmath` evaluation.
     """
-    x = [0.7, 0.700000000161, 0.700000000497, 0.700000000791]
-    got = pl.DataFrame({"x": x}).select(Pareto.fit("x")).unnest("x")
-    assert got.row(0) == (0.7, pytest.approx(1932367109.1759567, rel=1e-14, abs=0.0))
+    got = pl.DataFrame({"x": x}).select(fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)

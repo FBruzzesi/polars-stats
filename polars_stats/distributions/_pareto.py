@@ -10,7 +10,7 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, fit_struct
+from polars_stats.distributions._fit import checked_float64, fit_struct, log_ratio
 
 if TYPE_CHECKING:
     import polars as pl
@@ -62,8 +62,7 @@ class Pareto(ContinuousDistribution):
         """
         x = checked_float64(value)
         scale = x.min()
-        # `log1p` of the relative excess: `x / scale` rounds near `1`, where the shape is large.
-        shape = 1 / ((x - scale) / scale).log1p().drop_nulls().mean()
+        shape = 1 / log_ratio(x, scale).drop_nulls().mean()
         return fit_struct(
             cls.__name__,
             x,
