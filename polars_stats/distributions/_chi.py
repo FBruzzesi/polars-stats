@@ -4,11 +4,12 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._fit import checked_float64, fit_struct, solve_chi_squared
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Chi(ContinuousDistribution):
@@ -37,6 +38,46 @@ class Chi(ContinuousDistribution):
     def __init__(self, dof: IntoFloatExpr) -> None:
         self._dof = coerce_float(dof, name="dof")
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        The estimate of ``ChiSquared`` on ``x**2``: ``dof`` solves ``digamma(dof / 2) = mean(log(x**2 / 2))``. One value
+        is enough for an estimate.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
+                ``NaN`` makes the estimate ``NaN``.
+            strict: Whether a group with no estimate (empty or holding a ``0``) raises ``ComputeError``
+                instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [1.0, 2.0, 4.0, 10.0, 20.0, 80.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Chi.fit("reading")).unnest("reading")
+            shape: (2, 2)
+            ┌────────┬────────────┐
+            │ sensor ┆ dof        │
+            │ ---    ┆ ---        │
+            │ str    ┆ f64        │
+            ╞════════╪════════════╡
+            │ a      ┆ 4.959375   │
+            │ b      ┆ 635.960158 │
+            └────────┴────────────┘
+        """
+        x = checked_float64(value)
+        return fit_struct(
+            cls.__name__,
+            x,
+            solve_chi_squared(mean_log=2.0 * x.log().drop_nulls().mean()),
+            support="non-negative and finite",
+            outside_support=x < 0,
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+import polars as pl
+
 from polars_stats.distributions._base import (
     ContinuousDistribution,
     as_float64,
@@ -9,11 +11,15 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct, log_gap, solve_beta
 
 if TYPE_CHECKING:
-    import polars as pl
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+
+_COMPLEMENT_FROM_MEAN = 0.75
+"""From this mean on, `fit` takes its deviations from `1 - x`, which holds the digits of a sample next to `1`. Not from
+`0.5`: `1 - x` rounds below it, which nearly constant data on both sides of `0.5` would lose digits to."""
 
 
 class Beta(ContinuousDistribution):
@@ -43,6 +49,55 @@ class Beta(ContinuousDistribution):
         self._a = coerce_float(a, name="a")
         self._b = coerce_float(b, name="b")
         self._scalar_kwargs = scalar_kwargs(a=scalar_float(a), b=scalar_float(b))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``a`` and ``b`` solve ``digamma(a) - digamma(a + b) = mean(log(x))`` and
+        ``digamma(b) - digamma(a + b) = mean(log(1 - x))``.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a value outside ``[0, 1]`` raises ``ComputeError``. A
+                ``NaN`` makes the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty, constant or holding a ``0`` or a ``1``) raises
+                ``ComputeError`` instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [0.1, 0.2, 0.4, 0.5, 0.75, 0.9]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Beta.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────────┬──────────┐
+            │ sensor ┆ a        ┆ b        │
+            │ ---    ┆ ---      ┆ ---      │
+            │ str    ┆ f64      ┆ f64      │
+            ╞════════╪══════════╪══════════╡
+            │ a      ┆ 2.661057 ┆ 8.73394  │
+            │ b      ┆ 5.066092 ┆ 1.998827 │
+            └────────┴──────────┴──────────┘
+        """
+        x = checked_float64(value)
+        # Not `1.0 - x`: with a scalar on the left, some polars versions ignore the filter of a filtered `x` in `agg`.
+        complement = x * -1.0 + 1.0
+        mean, complement_mean = x.drop_nulls().mean(), complement.drop_nulls().mean()
+        near_one = (complement - complement_mean) * -1.0
+        deviation = pl.when(mean < _COMPLEMENT_FROM_MEAN).then(x - mean).otherwise(near_one)
+        gap = log_gap(deviation / mean, x / mean)
+        # Not `-deviation`, which raises in an empty `group_by`: polars has no dtype to negate there.
+        complement_gap = log_gap(deviation * -1.0 / complement_mean, complement / complement_mean)
+        return fit_struct(
+            cls.__name__,
+            x,
+            solve_beta(mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap),
+            support="in [0, 1]",
+            outside_support=(x < 0) | (x > 1),
+            usable=x.min() < x.max(),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

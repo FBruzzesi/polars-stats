@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, NamedTuple
 
 import polars as pl
 from polars.plugins import register_plugin_function
@@ -10,7 +11,7 @@ from polars_stats.distributions._base import _LIB, as_expr
 if TYPE_CHECKING:
     from typing import TypedDict
 
-    from polars_stats._typing import Estimates, FitFunction, IntoExprColumn, ParameterRule
+    from polars_stats._typing import EquationFamily, Estimates, FitFunction, IntoExprColumn, ParameterRule
 
     class ParameterKwargs(TypedDict):
         name: str
@@ -22,23 +23,22 @@ if TYPE_CHECKING:
         distribution: str
         support: str
         strict: bool
+        equations: EquationFamily | None
         parameters: list[ParameterKwargs]
 
 
-def _row_plugin(function_name: FitFunction, value: IntoExprColumn) -> pl.Expr:
-    return register_plugin_function(
-        plugin_path=_LIB, function_name=function_name, args=(as_expr(value),), is_elementwise=True
-    )
+def _row_plugin(function_name: FitFunction, *args: pl.Expr) -> pl.Expr:
+    return register_plugin_function(plugin_path=_LIB, function_name=function_name, args=args, is_elementwise=True)
 
 
 def checked_float64(value: IntoExprColumn) -> pl.Expr:
     """`value` as `Float64`, raising `ComputeError` on a non-numeric dtype, which a polars cast would reinterpret."""
-    return _row_plugin("checked_f64", value)
+    return _row_plugin("checked_f64", as_expr(value))
 
 
 def checked_int64(value: IntoExprColumn) -> pl.Expr:
     """`value` as `Int64`, raising `ComputeError` on a non-integer dtype and on a value that does not fit."""
-    return _row_plugin("checked_i64", value)
+    return _row_plugin("checked_i64", as_expr(value))
 
 
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
@@ -53,10 +53,41 @@ def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
     return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - base.log())
 
 
+def log_gap(deviation: pl.Expr, ratio: pl.Expr) -> pl.Expr:
+    """`ln(mean(y)) - mean(ln(y))`, from `ratio = y / mean(y)` and `deviation = ratio - 1`.
+
+    `deviation` must not come from the rounded `ratio`, or nearly constant data loses its digits.
+    """
+    return _row_plugin("log_gap_term", deviation, ratio).drop_nulls().mean()
+
+
+class SolvedParameters(NamedTuple):
+    """Positive parameters with no closed form, which `fit_struct` solves for together."""
+
+    names: tuple[str, ...]
+    family: EquationFamily
+    statistics: tuple[pl.Expr, ...]
+
+
+def solve_gamma(shape: str, rate: str, *, mean: pl.Expr, gap: pl.Expr) -> SolvedParameters:
+    """The parameters named `shape` and `rate`, from the mean and the `log_gap` of a gamma sample."""
+    return SolvedParameters((shape, rate), "gamma", (mean, gap))
+
+
+def solve_chi_squared(*, mean_log: pl.Expr) -> SolvedParameters:
+    """`dof`, from the mean logarithm of a chi-squared sample."""
+    return SolvedParameters(("dof",), "chi_squared", (mean_log - math.log(2.0),))
+
+
+def solve_beta(*, mean: pl.Expr, complement_mean: pl.Expr, gap: pl.Expr, complement_gap: pl.Expr) -> SolvedParameters:
+    """`a` and `b`, from the mean and the `log_gap` of `x` and of `1 - x` in a beta sample."""
+    return SolvedParameters(("a", "b"), "beta", (mean, complement_mean, gap, complement_gap))
+
+
 def fit_struct(  # noqa: PLR0913
     distribution: str,
     x: pl.Expr,
-    parameters: Estimates,
+    parameters: Estimates | SolvedParameters,
     *,
     support: str,
     outside_support: pl.Expr | None = None,
@@ -68,7 +99,7 @@ def fit_struct(  # noqa: PLR0913
     Arguments:
         distribution: The class name, for the messages.
         x: The sample, through `checked_float64` or `checked_int64`, nulls included.
-        parameters: The estimate of each constructor parameter.
+        parameters: The estimate of each constructor parameter, or what to solve for them.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
         usable: What a group needs besides estimates that pass their rules.
@@ -77,11 +108,18 @@ def fit_struct(  # noqa: PLR0913
     is_outside = x.is_infinite()
     if outside_support is not None:
         is_outside = (is_outside | outside_support) & x.is_not_nan()
+    if isinstance(parameters, SolvedParameters):
+        equations, inputs = parameters.family, parameters.statistics
+        rules: list[ParameterKwargs] = [{"name": name, "rule": "positive"} for name in parameters.names]
+    else:
+        equations, inputs = None, tuple(estimate for estimate, _ in parameters.values())
+        rules = [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()]
     kwargs: FitKwargs = {
         "distribution": distribution,
         "support": support,
         "strict": strict,
-        "parameters": [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()],
+        "equations": equations,
+        "parameters": rules,
     }
     return register_plugin_function(
         plugin_path=_LIB,
@@ -90,7 +128,7 @@ def fit_struct(  # noqa: PLR0913
             is_outside.any(),
             x.is_nan().any(),
             pl.lit(value=True) if usable is None else usable,
-            *(estimate for estimate, _ in parameters.values()),
+            *inputs,
         ),
         kwargs=dict(kwargs),
         is_elementwise=True,

@@ -75,7 +75,7 @@ if TYPE_CHECKING:
 
     PluginFunction: TypeAlias = ValueFunction | SamplerFunction | ParamFunction
 
-    FitFunction: TypeAlias = Literal["checked_f64", "checked_i64"]
+    FitFunction: TypeAlias = Literal["checked_f64", "checked_i64", "log_gap_term"]
     """Row-level plugins that only `fit` calls, with no distribution prefix."""
 
     ParameterRule: TypeAlias = Literal["finite", "positive", "probability", "positive_probability"]
@@ -86,3 +86,6 @@ if TYPE_CHECKING:
 
     Without a rule the value is returned as given, also beside a `NaN`.
     """
+
+    EquationFamily: TypeAlias = Literal["beta", "chi_squared", "gamma"]
+    """Likelihood equations that `fit_struct` solves, named as the Rust `LikelihoodEquations`."""
