@@ -75,8 +75,8 @@ impl EquationFamily {
                         log_gap,
                         complement_log_gap,
                     };
-                    // Only the gaps together are positive: next to `1` the one of `x` rounds to `0`. A mean can be `1`:
-                    // next to `0` the one of `1 - x` rounds to it.
+                    // Next to `1` the gap of `x` rounds to `0`, so only the weighted sum of the gaps is tested. Next to
+                    // `0` the mean of `1 - x` rounds to `1`. A mean past `1` can hang `digamma_gap`.
                     let is_solvable = Rule::PositiveProbability.accepts(mean)
                         && Rule::PositiveProbability.accepts(complement_mean)
                         && is_positive(statistics.spread());
@@ -91,11 +91,11 @@ fn is_positive(statistic: f64) -> bool {
     Rule::Positive.accepts(statistic)
 }
 
-/// Group count below which the solves run serially: a fork-join dispatch costs more than this few of them.
+/// Below this many groups, handing the solves to the thread pool costs more than it saves.
 const PARALLEL_SOLVE_MIN_GROUPS: usize = 1024;
 
-/// Runs `solve` on each group's statistics. It answers `None` where they have no solution, and `NaN` where its iteration
-/// did not settle, which raises.
+/// One column per parameter, from `solve` on each group's statistics: `None` where they have no solution, which gives
+/// `NaN`, and `NaN` where the iteration did not settle, which raises.
 fn solve_groups<const STATISTICS: usize, const PARAMETERS: usize>(
     distribution: &str,
     statistics: &[Series],

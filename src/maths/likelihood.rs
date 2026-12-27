@@ -18,8 +18,8 @@ const TRIGAMMA_SERIES: [f64; 7] = [
     1.1666666666666667,
 ];
 
-/// `ln z - psi(z)`, which falls from `inf` to `0` between `1 / z` and `1 / (2z)`, and the rate at which it falls in
-/// `ln z`, `z psi'(z) - 1`. The rate is only Newton's slope: its rounding costs steps, not digits.
+/// `ln z - psi(z)`, which falls from `inf` to `0` between `1 / z` and `1 / (2z)`, and `z psi'(z) - 1`, how fast it falls
+/// in `ln z`. The second is only Newton's slope: its rounding costs steps, not digits. For `z > 0`.
 fn digamma_gap(z: f64) -> (f64, f64) {
     let mut shifted = z;
     let (mut reciprocals, mut squared_reciprocals) = (0.0, 0.0);

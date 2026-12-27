@@ -66,7 +66,9 @@ class LikelihoodEquations(NamedTuple):
 
     family: EquationFamily
     parameters: tuple[str, ...]
+    """Constructor parameters, in the order in which the family's Rust solve returns them."""
     statistics: tuple[pl.Expr, ...]
+    """In the order in which the family's Rust solve reads them."""
 
 
 def gamma_equations(shape: str, rate: str, *, mean: pl.Expr, gap: pl.Expr) -> LikelihoodEquations:
