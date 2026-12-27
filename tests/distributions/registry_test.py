@@ -129,7 +129,7 @@ def test_spec_family_fields_match_its_family(spec: DistSpec) -> None:
 
 
 def test_a_spec_has_a_fit_case_exactly_when_its_class_has_fit(spec: DistSpec) -> None:
-    assert hasattr(spec.cls, "fit") is (spec.fit is not None)
+    assert ("fit" in vars(spec.cls)) is (spec.fit is not None)
 
 
 def test_spec_family_matches_the_class(spec: DistSpec) -> None:

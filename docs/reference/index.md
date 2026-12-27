@@ -110,6 +110,8 @@ closed form:
 | `Geometric` | `p = 1 / mean` |
 | `Poisson` | `rate` is the mean |
 
+On any other distribution, `fit` raises `NotImplementedError`.
+
 The struct has the name of its input, and an input of several columns, such as a selector, gives one struct each. What
 happens to nulls, `NaN` and a group with no estimate is in
 [Parameters and contracts](parameters-and-contracts.md#fit).

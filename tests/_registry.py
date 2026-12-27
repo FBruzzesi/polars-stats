@@ -230,7 +230,7 @@ class FitCase:
     """What `fit` answers, for the distributions that have it.
 
     Arguments:
-        fit: The bound classmethod. Held here because the base class has no `fit` to call through `DistSpec.cls`.
+        fit: The bound classmethod. Held here because type checkers see no `fit` on `DistSpec.cls`.
         sample: A sample with an estimate, holding no null.
         outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
         no_estimate: Non-empty samples inside the support with no usable estimate.
@@ -275,7 +275,7 @@ class DistSpec:
         integration_bounds: `(lo, hi)` over which the pdf integrates to ~1 (continuous only);
             the normal is truncated to a wide multiple of `std`. `None` for discrete.
         support: Finite list of mass points summing to ~1 (discrete only). `None` for continuous.
-        fit: The `fit` contract's data, `None` where the class has no `fit`.
+        fit: The `fit` contract's data, `None` where `fit` raises `NotImplementedError`.
     """
 
     name: DistributionName

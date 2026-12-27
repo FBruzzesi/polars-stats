@@ -18,7 +18,7 @@ import pytest
 from polars_stats import Bernoulli, Binomial, DiscreteUniform
 from polars_stats.distributions._fit import checked_float64
 from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
-from tests._registry import FIT_SPECS, DistSpec, FitCase
+from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -210,6 +210,13 @@ def test_the_estimate_builds_its_own_distribution(spec: DistSpec, case: FitCase)
     dist = spec.cls(**{param.name: param.name for param in spec.parameters})
     means = dict(fitted.select("g", mean=dist.mean()).rows())
     assert [name for name, mean in means.items() if mean is not None] == ["good"]
+
+
+@pytest.mark.parametrize("cls", [spec.cls for spec in ALL_SPECS if spec.fit is None], ids=lambda cls: cls.__name__)
+def test_a_distribution_without_fit_says_so(cls: type) -> None:
+    fit = getattr(cls, "fit")  # noqa: B009  # type checkers see no `fit` here
+    with pytest.raises(NotImplementedError, match=f"{cls.__name__}.fit is not implemented"):
+        fit("x", strict=True)
 
 
 # Facts of one distribution.
