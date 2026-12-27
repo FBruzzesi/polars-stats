@@ -1,0 +1,173 @@
+//! The likelihood equations of the gamma and beta families, solved for their shapes from a sample's statistics.
+//!
+//! Each solve is `NaN` only where its iteration does not settle; the caller passes statistics that have a solution.
+
+use std::f64::consts::EULER_GAMMA;
+
+use crate::maths::elementary::{bracketed_newton, polynomial};
+use crate::maths::stirling::{ln_minus_digamma, STIRLING_FROM};
+
+/// `B_2k` for `k = 1..=7`: the asymptotic series of `z psi'(z) - 1`.
+const TRIGAMMA_SERIES: [f64; 7] = [
+    0.16666666666666666,
+    -0.03333333333333333,
+    0.023809523809523808,
+    -0.03333333333333333,
+    0.07575757575757576,
+    -0.2531135531135531,
+    1.1666666666666667,
+];
+
+/// `ln z - psi(z)`, which falls from `inf` to `0` between `1 / z` and `1 / (2z)`, and the rate at which it falls in
+/// `ln z`, `z psi'(z) - 1`. The rate is only Newton's slope: its rounding costs steps, not digits.
+fn digamma_gap(z: f64) -> (f64, f64) {
+    let mut shifted = z;
+    let (mut reciprocals, mut squared_reciprocals) = (0.0, 0.0);
+    while shifted < STIRLING_FROM {
+        let reciprocal = shifted.recip();
+        reciprocals += reciprocal;
+        squared_reciprocals += reciprocal * reciprocal;
+        shifted += 1.0;
+    }
+    let inverse_square = (shifted * shifted).recip();
+    let gap = ln_minus_digamma(shifted);
+    let fall = 0.5 / shifted + inverse_square * polynomial(&TRIGAMMA_SERIES, inverse_square);
+    if shifted == z {
+        return (gap, fall);
+    }
+    (
+        (z / shifted).ln() + reciprocals + gap,
+        z * (squared_reciprocals + (1.0 + fall) / shifted) - 1.0,
+    )
+}
+
+/// The gamma shape `a` with `ln a - psi(a) = log_gap`, for a finite `log_gap > 0`: the log of a sample's mean less the
+/// mean of its logs.
+pub(crate) fn gamma_shape(log_gap: f64) -> f64 {
+    let distance = log_gap - 3.0;
+    let seed = (-distance + (distance * distance + 24.0 * log_gap).sqrt()) / (12.0 * log_gap);
+    let ln_shape = bracketed_newton(
+        seed.ln(),
+        -(2.0 * log_gap).ln(),
+        -log_gap.ln(),
+        |ln_shape| {
+            let (gap, fall) = digamma_gap(ln_shape.exp());
+            ((log_gap / gap).ln(), fall / gap)
+        },
+    );
+    ln_shape.exp()
+}
+
+/// The `a` with `psi(a) = target`, for a finite `target`. `inf` where `a` exceeds `f64`.
+pub(crate) fn inverse_digamma(target: f64) -> f64 {
+    // `ln(a - 1/2) < psi(a) < ln a`, where `target` itself stands in for an `e^target` past `f64`.
+    let exp = target.exp();
+    let upper = if exp.is_finite() {
+        (exp + 0.5).ln()
+    } else {
+        target
+    };
+    // `psi(a)` is close to `ln(a - 1/2)` above, and to `-1 / a - euler` near `0`.
+    let seed = if target < -2.22 {
+        -(-(target + EULER_GAMMA)).ln()
+    } else {
+        upper
+    };
+    let ln_root = bracketed_newton(seed, target, upper, |ln_root| {
+        let (gap, fall) = digamma_gap(ln_root.exp());
+        (ln_root - gap - target, 1.0 + fall)
+    });
+    ln_root.exp()
+}
+
+/// The statistics of a sample in `(0, 1)` that determine its beta shapes. The complements are the sample's own, not
+/// `1 - mean`, which loses its digits next to `1`.
+pub(crate) struct BetaStatistics {
+    pub(crate) mean: f64,
+    pub(crate) complement_mean: f64,
+    /// `ln(mean(x)) - mean(ln x)`.
+    pub(crate) log_gap: f64,
+    /// The same of `1 - x`.
+    pub(crate) complement_log_gap: f64,
+}
+
+const MAX_BETA_STEPS: usize = 50;
+
+/// The step in either unknown past which Newton is shortened.
+const LONGEST_BETA_STEP: f64 = 2.0;
+
+/// Newton leaves about the square of its last step.
+const SETTLED_BETA_STEP: f64 = 1e-9;
+
+impl BetaStatistics {
+    /// The weighted mean of the log gaps: positive exactly where the sample varies.
+    pub(crate) fn spread(&self) -> f64 {
+        self.mean * self.log_gap + self.complement_mean * self.complement_log_gap
+    }
+
+    /// `(share of a, share of b, ln(share of a / mean) - shift)` at a shift.
+    fn shares(&self, shift: f64) -> (f64, f64, f64) {
+        let ln_total = if shift <= 0.0 {
+            (self.mean * shift.exp_m1()).ln_1p()
+        } else {
+            shift + (self.complement_mean * (-shift).exp_m1()).ln_1p()
+        };
+        (
+            self.mean * (shift - ln_total).exp(),
+            self.complement_mean * (-ln_total).exp(),
+            -ln_total,
+        )
+    }
+
+    /// The shapes `[a, b]` that maximise the likelihood, for finite statistics with a positive [`Self::spread`].
+    /// `[inf, inf]` where their sum exceeds `f64`, `[NaN, NaN]` where Newton does not settle.
+    ///
+    /// The equations are `psi(a) - psi(a + b) = mean(ln x)` and its mirror image in `b`. For large shapes they nearly
+    /// coincide, so Newton runs on their difference and on their mean weighted by the shares of `a` and `b` in `a + b`.
+    /// Its unknowns are `ln(a + b)` and `shift = logit(a / (a + b)) - logit(mean)`, which is small there and so keeps the
+    /// digits that tell the equations apart.
+    pub(crate) fn shapes(&self) -> [f64; 2] {
+        let mut shift = 0.0;
+        let mut ln_size = -(2.0 * self.spread()).ln();
+        for _ in 0..MAX_BETA_STEPS {
+            let (share_a, share_b, ln_scale) = self.shares(shift);
+            let size = ln_size.exp();
+            if size.is_infinite() {
+                return [f64::INFINITY; 2];
+            }
+            let (a, b) = (size * share_a, size * share_b);
+            let (gap_a, fall_a) = digamma_gap(a);
+            let (gap_b, fall_b) = digamma_gap(b);
+            let (gap_size, fall_size) = digamma_gap(size);
+
+            let difference = shift + (self.log_gap - self.complement_log_gap) - (gap_a - gap_b);
+            let weighted_mean = share_a * shift
+                + ln_scale
+                + share_a * self.log_gap
+                + share_b * self.complement_log_gap
+                - (share_a * gap_a + share_b * gap_b - gap_size);
+
+            let difference_by_shift = 1.0 + share_b * fall_a + share_a * fall_b;
+            let difference_by_size = fall_a - fall_b;
+            let mean_by_shift = share_a * share_b * (difference + difference_by_size);
+            let mean_by_size = share_a * fall_a + share_b * fall_b - fall_size;
+            let determinant =
+                difference_by_shift * mean_by_size - mean_by_shift * difference_by_size;
+            let shift_step =
+                (weighted_mean * difference_by_size - difference * mean_by_size) / determinant;
+            let size_step =
+                (difference * mean_by_shift - weighted_mean * difference_by_shift) / determinant;
+
+            let longest = shift_step.abs().max(size_step.abs());
+            let fraction = (LONGEST_BETA_STEP / longest).min(1.0);
+            shift += fraction * shift_step;
+            ln_size += fraction * size_step;
+            if longest < SETTLED_BETA_STEP {
+                let (share_a, share_b, _) = self.shares(shift);
+                let size = ln_size.exp();
+                return [size * share_a, size * share_b];
+            }
+        }
+        [f64::NAN; 2]
+    }
+}

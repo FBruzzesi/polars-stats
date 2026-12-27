@@ -1,9 +1,11 @@
-use polars::prelude::arity::unary_elementwise;
+use polars::prelude::arity::{binary_elementwise_values, unary_elementwise};
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
 use crate::distributions::{align_inputs, coerce_f64, coerce_i64, Rule};
+use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
+use crate::maths::stirling::scaled_ln_1p_mx;
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
@@ -17,6 +19,116 @@ fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
     Ok(coerce_i64(&inputs[0])?.into_series())
 }
 
+/// `d - ln(1 + d)` from `d` and `1 + d`, which keeps the digits of `1 + d` near `0`.
+///
+/// One plugin, so that the expression reads `d` once: `d` holds a mean, and on the streaming engine two reads of it can
+/// differ in the last digit, which would not cancel between the two terms.
+#[polars_expr(output_type=Float64)]
+fn log_gap_term(inputs: &[Series]) -> PolarsResult<Series> {
+    let inputs = align_inputs(inputs)?;
+    let (deviations, ratios) = (coerce_f64(&inputs[0])?, coerce_f64(&inputs[1])?);
+    let terms: Float64Chunked =
+        binary_elementwise_values(&deviations, &ratios, |deviation, ratio| {
+            scaled_ln_1p_mx(-1.0, deviation, || ratio.ln())
+        });
+    Ok(terms.into_series())
+}
+
+/// The likelihood equations with no closed-form solution. Mirrored by `EquationFamily` in `_typing.py`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LikelihoodEquations {
+    /// `shape` and `rate` from `mean(x)` and `ln(mean(x)) - mean(ln x)`.
+    Gamma,
+    /// `dof` from `mean(ln(x / 2))`.
+    ChiSquared,
+    /// `a` and `b` from the fields of [`BetaStatistics`], in order.
+    Beta,
+}
+
+impl LikelihoodEquations {
+    /// One column per parameter, `NaN` where the statistics have no solution.
+    fn solve(self, distribution: &str, statistics: &[Series]) -> PolarsResult<Vec<Series>> {
+        match self {
+            Self::Gamma => solve_rows(distribution, statistics, |[mean, log_gap]| {
+                (is_positive(mean) && is_positive(log_gap)).then(|| {
+                    let shape = gamma_shape(log_gap);
+                    [shape, shape / mean]
+                })
+            }),
+            Self::ChiSquared => solve_rows(distribution, statistics, |[mean_ln_half]| {
+                mean_ln_half
+                    .is_finite()
+                    .then(|| [2.0 * inverse_digamma(mean_ln_half)])
+            }),
+            Self::Beta => solve_rows(
+                distribution,
+                statistics,
+                |[mean, complement_mean, log_gap, complement_log_gap]| {
+                    let statistics = BetaStatistics {
+                        mean,
+                        complement_mean,
+                        log_gap,
+                        complement_log_gap,
+                    };
+                    // Only the gaps together are positive: next to `1` the one of `x` rounds to `0`. A mean can be `1`:
+                    // next to `0` the one of `1 - x` rounds to it.
+                    let is_solvable = Rule::PositiveProbability.accepts(mean)
+                        && Rule::PositiveProbability.accepts(complement_mean)
+                        && is_positive(statistics.spread());
+                    is_solvable.then(|| statistics.shapes())
+                },
+            ),
+        }
+    }
+}
+
+fn is_positive(statistic: f64) -> bool {
+    Rule::Positive.accepts(statistic)
+}
+
+/// `solve` answers `None` for statistics with no solution, and `NaN` where its iteration did not settle, which raises.
+fn solve_rows<const STATISTICS: usize, const PARAMETERS: usize>(
+    distribution: &str,
+    statistics: &[Series],
+    solve: impl Fn([f64; STATISTICS]) -> Option<[f64; PARAMETERS]>,
+) -> PolarsResult<Vec<Series>> {
+    let row_count = statistics[0].len();
+    let columns = statistics.iter().map(coerce_f64);
+    let columns = columns.collect::<PolarsResult<Vec<_>>>()?;
+    let mut columns = columns
+        .iter()
+        .map(|column| column.iter())
+        .collect::<Vec<_>>();
+
+    let mut solutions = [(); PARAMETERS].map(|()| Vec::with_capacity(row_count));
+    for _ in 0..row_count {
+        let mut row = [f64::NAN; STATISTICS];
+        for (statistic, column) in row.iter_mut().zip(&mut columns) {
+            *statistic = column.next().flatten().unwrap_or(f64::NAN);
+        }
+        let solution = solve(row);
+        polars_ensure!(
+            !solution.is_some_and(|solution| solution.iter().any(|parameter| parameter.is_nan())),
+            ComputeError:
+            "{}.fit: the likelihood equations did not converge on the statistics {:?}. An unseeded random input can \
+             cause this: give it a seed, or put it in a column first. Otherwise it is a bug in polars-stats: please \
+             report it",
+            distribution, row
+        );
+        for (values, parameter) in solutions
+            .iter_mut()
+            .zip(solution.unwrap_or([f64::NAN; PARAMETERS]))
+        {
+            values.push(parameter);
+        }
+    }
+    let solutions = solutions.into_iter();
+    Ok(solutions
+        .map(|values| Series::new(PlSmallStr::EMPTY, values))
+        .collect())
+}
+
 /// Mirrored by `FitKwargs` in `_fit.py`.
 #[derive(Deserialize)]
 struct FitKwargs {
@@ -24,6 +136,8 @@ struct FitKwargs {
     /// Read as "every value must be {support}".
     support: String,
     strict: bool,
+    /// `None` where the inputs are the estimates themselves.
+    equations: Option<LikelihoodEquations>,
     parameters: Vec<Parameter>,
 }
 
@@ -49,10 +163,11 @@ fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field>
     ))
 }
 
-/// One struct of parameters per group, from the inputs `(has_outside, has_nan, usable, *estimates)`.
+/// One struct of parameters per group, from the inputs `(has_outside, has_nan, usable, *estimates)`, or the
+/// statistics that `equations` reads in place of the estimates.
 ///
-/// In order: a value outside the support raises, a `NaN` makes the estimates `NaN`, and a group that is not usable or
-/// has an estimate its rule refuses is null in every field, or raises under `strict`.
+/// In order: a value outside the support raises, the equations are solved, a `NaN` makes the estimates `NaN`, and a
+/// group that is not usable or has an estimate its rule refuses is null in every field, or raises under `strict`.
 ///
 /// One plugin rather than a `when` per field, because polars can skip a check inside a `when` arm.
 #[polars_expr(output_type_func_with_kwargs=fit_struct_output)]
@@ -65,17 +180,22 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
         ComputeError: "{}.fit: every value must be {}", kwargs.distribution, kwargs.support
     );
 
+    let estimates = match kwargs.equations {
+        Some(equations) => equations.solve(&kwargs.distribution, &inputs[3..])?,
+        None => inputs[3..].to_vec(),
+    };
+
     let nan = Series::new(PlSmallStr::EMPTY, [f64::NAN]);
     let mut has_estimate = inputs[2].bool()?.clone();
     let mut values = Vec::with_capacity(kwargs.parameters.len());
-    for (parameter, input) in kwargs.parameters.iter().zip(&inputs[3..]) {
+    for (parameter, input) in kwargs.parameters.iter().zip(&estimates) {
         values.push(match parameter.rule {
             Some(rule) => {
-                let estimates = coerce_f64(input)?;
+                let estimate = coerce_f64(input)?;
                 let accepted =
-                    unary_elementwise(&estimates, |value| value.map(|value| rule.accepts(value)));
+                    unary_elementwise(&estimate, |value| value.map(|value| rule.accepts(value)));
                 has_estimate = &has_estimate & &accepted;
-                nan.zip_with(has_nan, &estimates.into_series())?
+                nan.zip_with(has_nan, &estimate.into_series())?
             },
             None => input.clone(),
         });
