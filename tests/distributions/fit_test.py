@@ -161,17 +161,20 @@ def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, e
 @every_fit
 @either_engine
 @pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
-def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, window: bool) -> None:  # noqa: ARG001
+def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, window: bool) -> None:
     """Some polars versions ignore the filter in `agg` where a scalar is on the left of the column."""
     leaked = case.outside[0] if case.outside else max(case.sample) + 1
     kept = _frame(case, a=case.sample, b=case.sample).with_columns(keep=pl.lit(value=True))
-    dropped = _frame(case, a=(leaked,), b=(leaked, leaked)).with_columns(keep=pl.lit(value=False))
+    dropped = _frame(case, a=(leaked,), b=(leaked, leaked), emptied=(leaked,)).with_columns(keep=pl.lit(value=False))
     frame = pl.concat([dropped, kept, dropped])
     fit = case.fit(pl.col("x").filter("keep")).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
-    expected = pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
-    for row in collect_on(query, engine).unnest("fit").drop("g").rows():
-        assert row == expected
+    estimate = pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
+    expected = {"a": estimate, "b": estimate, "emptied": (None,) * len(spec.parameters)}
+    got = collect_on(query, engine).unnest("fit")
+    assert set(got["g"]) == set(expected)
+    for name, *params in got.rows():
+        assert tuple(params) == expected[name]
 
 
 @every_fit
