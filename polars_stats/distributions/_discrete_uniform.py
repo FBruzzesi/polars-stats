@@ -56,14 +56,12 @@ class DiscreteUniform(DiscreteDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
-
-        ``min`` and ``max`` are those of the sample, in its own integer dtype.
+        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
 
         Arguments:
-            value: One integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
-            strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows ``Int64``)
-                raises ``ComputeError`` instead of answering null. Off by default, unlike ``cast(strict=...)``.
+            value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
+            strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows
+                ``Int64``) raises ``ComputeError`` instead of giving null fields.
         """
         sample = as_expr(value)
         low, high = sample.min(), sample.max()

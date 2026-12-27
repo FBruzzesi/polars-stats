@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import (
     ContinuousDistribution,
-    as_expr,
     as_float64,
     coerce_float,
     scalar_float,
@@ -51,17 +50,17 @@ class Pareto(ContinuousDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+        """Maximum-likelihood estimate per group, as a struct.
 
-        ``scale`` is the minimum and ``shape`` is ``1 / mean(ln(x / scale))``.
+        ``scale`` is the minimum, ``shape`` is ``1 / mean(ln(x / scale))``.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and a value that is not positive and finite raises
-                ``ComputeError``. A ``NaN`` makes the estimates of its group ``NaN``.
-            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of answering
-                null. Off by default, unlike ``cast(strict=...)``.
+            value: A numeric column. Nulls are dropped, and a value that is not positive and finite raises
+                ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
+                null fields.
         """
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         scale = x.min()
         # `log1p` of the relative excess: `x / scale` rounds near `1`, where the shape is large.
         shape = 1 / ((x - scale) / scale).log1p().drop_nulls().mean()
@@ -70,7 +69,7 @@ class Pareto(ContinuousDistribution):
             x,
             {"scale": (scale, "positive"), "shape": (shape, "positive")},
             support="positive and finite",
-            outside=x <= 0,
+            outside_support=x <= 0,
             strict=strict,
         )
 

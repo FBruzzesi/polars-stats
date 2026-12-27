@@ -8,7 +8,6 @@ import polars as pl
 from polars_stats.distributions._base import (
     STANDARD_NORMAL_ENTROPY,
     ContinuousDistribution,
-    as_expr,
     as_float64,
     coerce_float,
     scalar_float,
@@ -53,17 +52,17 @@ class LogNormal(ContinuousDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+        """Maximum-likelihood estimate per group, as a struct.
 
-        ``mu`` is the mean of ``ln(x)`` and ``sigma`` its standard deviation with ``ddof=0``.
+        ``mu`` and ``sigma`` are the mean and the ``ddof=0`` standard deviation of ``ln(x)``.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
-                ``NaN`` makes the estimates of its group ``NaN``.
+            value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
+                ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
-                instead of answering null. Off by default, unlike ``cast(strict=...)``.
+                instead of giving null fields.
         """
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         ln_x = x.log()
         mu = ln_x.drop_nulls().mean()
         sigma = deviations(ln_x, mu).std(ddof=0)
@@ -72,7 +71,7 @@ class LogNormal(ContinuousDistribution):
             x,
             {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
             support="non-negative and finite",
-            outside=x < 0,
+            outside_support=x < 0,
             strict=strict,
         )
 

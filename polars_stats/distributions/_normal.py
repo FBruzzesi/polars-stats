@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     STANDARD_NORMAL_ENTROPY,
     ContinuousDistribution,
-    as_expr,
     as_float64,
     coerce_float,
     scalar_float,
@@ -50,17 +49,17 @@ class Normal(ContinuousDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
+        """Maximum-likelihood estimate per group, as a struct.
 
-        ``mu`` is the mean and ``sigma`` the standard deviation with ``ddof=0``.
+        ``mu`` is the mean, ``sigma`` the ``ddof=0`` standard deviation.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
-                the estimates of its group ``NaN``.
-            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of answering
-                null. Off by default, unlike ``cast(strict=...)``.
+            value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
+                estimates ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
+                null fields.
         """
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         mu = x.drop_nulls().mean()
         sigma = deviations(x, mu).std(ddof=0)
         return fit_struct(

@@ -3,13 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, ClassVar
 
-from polars_stats.distributions._base import (
-    DiscreteDistribution,
-    as_expr,
-    coerce_float,
-    scalar_float,
-    scalar_kwargs,
-)
+from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
 from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
@@ -45,23 +39,21 @@ class Poisson(DiscreteDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
-
-        ``rate`` is the mean.
+        """Maximum-likelihood estimate per group, as a struct: ``rate`` is the mean.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and a value that is not an integer ``>= 0`` raises
-                ``ComputeError``. A ``NaN`` makes the estimates of its group ``NaN``.
-            strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of answering
-                null. Off by default, unlike ``cast(strict=...)``.
+            value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 0`` raises
+                ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of giving
+                null fields.
         """
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         return fit_struct(
             cls.__name__,
             x,
             {"rate": (x.drop_nulls().mean(), "positive")},
             support="an integer >= 0",
-            outside=(x < 0) | (x != x.floor()),
+            outside_support=(x < 0) | (x != x.floor()),
             strict=strict,
         )
 

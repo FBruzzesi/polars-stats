@@ -4,13 +4,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import polars as pl
 
-from polars_stats.distributions._base import (
-    DiscreteDistribution,
-    as_expr,
-    coerce_float,
-    scalar_float,
-    scalar_kwargs,
-)
+from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
 from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
@@ -40,24 +34,20 @@ class Bernoulli(DiscreteDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
-
-        ``p`` is the mean.
+        """Maximum-likelihood estimate per group, as a struct: ``p`` is the mean.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and a value other than ``0`` and ``1`` raises
-                ``ComputeError``. A ``NaN`` makes the estimates of its group ``NaN``. Cast a ``Boolean`` column to an
-                integer first, as for ``pmf``.
-            strict: Whether a group with no estimate (an empty one) raises ``ComputeError`` instead of answering null.
-                Off by default, unlike ``cast(strict=...)``.
+            value: A numeric column; cast a ``Boolean`` one first. Nulls are dropped, and a value other than ``0``
+                and ``1`` raises ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty) raises ``ComputeError`` instead of giving null fields.
         """
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         return fit_struct(
             cls.__name__,
             x,
             {"p": (x.drop_nulls().mean(), "probability")},
             support="0 or 1",
-            outside=(x != 0) & (x != 1),
+            outside_support=(x != 0) & (x != 1),
             strict=strict,
         )
 

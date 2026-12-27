@@ -11,75 +11,84 @@ fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
     Ok(coerce_f64(&inputs[0])?.into_series())
 }
 
+/// Mirrored by `FitKwargs` in `_fit.py`.
 #[derive(Deserialize)]
 struct FitKwargs {
     distribution: String,
     /// Read as "every value must be {support}".
     support: String,
     strict: bool,
-    /// Each parameter's name and, for an estimate, the rule its constructor applies. One without a rule keeps its
-    /// dtype, and its value beside a `NaN`.
-    parameters: Vec<(String, Option<Rule>)>,
+    parameters: Vec<Parameter>,
 }
 
-fn fit_struct_output(fields: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
-    let parameters = kwargs.parameters.iter().zip(&fields[3..]);
-    let parameters = parameters.map(|((name, rule), field)| {
-        let dtype = rule.map_or_else(|| field.dtype().clone(), |_| DataType::Float64);
-        Field::new(name.into(), dtype)
+#[derive(Deserialize)]
+struct Parameter {
+    name: String,
+    /// `None` leaves the value as given: its dtype, and also beside a `NaN`.
+    rule: Option<Rule>,
+}
+
+fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
+    let fields = kwargs.parameters.iter().zip(&inputs[3..]);
+    let fields = fields.map(|(parameter, input)| {
+        let dtype = match parameter.rule {
+            Some(_) => DataType::Float64,
+            None => input.dtype().clone(),
+        };
+        Field::new(parameter.name.as_str().into(), dtype)
     });
     Ok(Field::new(
-        fields[0].name().clone(),
-        DataType::Struct(parameters.collect()),
+        inputs[0].name().clone(),
+        DataType::Struct(fields.collect()),
     ))
 }
 
-/// One struct of parameters per group, from the inputs `(outside, has_nan, usable, *parameters)`.
+/// One struct of parameters per group, from the inputs `(outside_support, has_nan, usable, *parameters)`.
 ///
-/// In order: a group with a value outside the support raises, one with a `NaN` has `NaN` estimates, and one that is
-/// not usable, or with an estimate its rule refuses, is null in every field or raises under `strict`.
+/// In order: a value outside the support raises, a `NaN` makes the estimates `NaN`, and a group that is not usable or
+/// has an estimate its rule refuses is null in every field, or raises under `strict`.
 ///
-/// One plugin rather than a `when` per field: polars can skip a check inside a `when` arm, and it evaluates an
-/// aggregate again at each mention.
+/// One plugin rather than a `when` per field, because polars can skip a check inside a `when` arm.
 #[polars_expr(output_type_func_with_kwargs=fit_struct_output)]
 fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     let inputs = align_inputs(inputs)?;
-    let (outside, has_nan) = (inputs[0].bool()?, inputs[1].bool()?);
-    let columns = &inputs[3..];
+    let (outside_support, has_nan) = (inputs[0].bool()?, inputs[1].bool()?);
     polars_ensure!(
-        !outside.any(),
+        !outside_support.any(),
         ComputeError: "{}.fit: every value must be {}", kwargs.distribution, kwargs.support
     );
 
-    let mut fitted = inputs[2].bool()?.clone();
-    for ((_, rule), column) in kwargs.parameters.iter().zip(columns) {
-        if let Some(rule) = rule {
-            let accepted = unary_elementwise(&coerce_f64(column)?, |x| x.map(|x| rule.accepts(x)));
-            fitted = &fitted & &accepted;
-        }
+    let nan = Series::new(PlSmallStr::EMPTY, [f64::NAN]);
+    let mut has_estimate = inputs[2].bool()?.clone();
+    let mut values = Vec::with_capacity(kwargs.parameters.len());
+    for (parameter, input) in kwargs.parameters.iter().zip(&inputs[3..]) {
+        values.push(match parameter.rule {
+            Some(rule) => {
+                let estimates = coerce_f64(input)?;
+                let accepted =
+                    unary_elementwise(&estimates, |value| value.map(|value| rule.accepts(value)));
+                has_estimate = &has_estimate & &accepted;
+                nan.zip_with(has_nan, &estimates.into_series())?
+            },
+            None => input.clone(),
+        });
     }
-    let fitted = fitted.fill_null_with_values(false)?;
-    let answered = &fitted | has_nan;
+    let is_filled = &has_estimate.fill_null_with_values(false)? | has_nan;
     polars_ensure!(
-        !kwargs.strict || answered.all(),
+        !kwargs.strict || is_filled.all(),
         ComputeError:
         "{}.fit: a group has no maximum-likelihood estimate, because it is empty or its values do not determine \
          valid parameters; strict=False answers null for it",
         kwargs.distribution
     );
 
-    let fields = kwargs.parameters.iter().zip(columns);
-    let fields = fields.map(|((name, rule), column)| {
-        let column = if rule.is_some() {
-            let nan = Series::new(PlSmallStr::EMPTY, [f64::NAN]);
-            nan.zip_with(has_nan, &coerce_f64(column)?.into_series())?
-        } else {
-            column.clone()
-        };
-        let null = Series::full_null(PlSmallStr::EMPTY, 1, column.dtype());
-        Ok(column.zip_with(&answered, &null)?.with_name(name.into()))
+    let fields = kwargs.parameters.iter().zip(&values);
+    let fields = fields.map(|(parameter, value)| {
+        let null = Series::full_null(PlSmallStr::EMPTY, 1, value.dtype());
+        let field = value.zip_with(&is_filled, &null)?;
+        Ok(field.with_name(parameter.name.as_str().into()))
     });
     let fields = fields.collect::<PolarsResult<Vec<_>>>()?;
-    Ok(StructChunked::from_series(name, answered.len(), fields.iter())?.into_series())
+    Ok(StructChunked::from_series(name, is_filled.len(), fields.iter())?.into_series())
 }

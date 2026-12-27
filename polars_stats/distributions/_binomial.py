@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, ClassVar
 from polars_stats.distributions._base import (
     DiscreteDistribution,
     _checked_int,
-    as_expr,
     as_float64,
     coerce_count,
     coerce_float,
@@ -54,19 +53,17 @@ class Binomial(DiscreteDistribution):
 
     @classmethod
     def fit(cls, value: IntoExprColumn, n: int | NumpyInteger, *, strict: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group: a ``Struct`` of the constructor parameters.
-
-        ``p`` is ``mean / n``, and ``n`` is returned as given.
+        """Maximum-likelihood estimate per group, as a struct: ``p`` is ``mean / n``, and ``n`` is returned as given.
 
         Arguments:
-            value: One numeric column. Nulls are dropped, and a value that is not an integer in ``[0, n]`` raises
-                ``ComputeError``. A ``NaN`` makes the ``p`` of its group ``NaN``.
+            value: A numeric column. Nulls are dropped, and a value that is not an integer in ``[0, n]`` raises
+                ``ComputeError``. A ``NaN`` makes ``p`` ``NaN``.
             n: Number of trials, one Python or numpy integer in ``[0, 2**63 - 1]``.
-            strict: Whether a group with no estimate (an empty one, and every one at ``n = 0``) raises ``ComputeError``
-                instead of answering null. Off by default, unlike ``cast(strict=...)``.
+            strict: Whether a group with no estimate (empty, or any at ``n = 0``) raises ``ComputeError`` instead of
+                giving null fields.
         """
         trials = _checked_int(n, name="n")
-        x = checked_float64(as_expr(value))
+        x = checked_float64(value)
         # Clipped: the mean of large counts can round one ulp above `n`.
         p = (x.drop_nulls().mean() / float(trials)).clip(upper_bound=1.0)
         return fit_struct(
@@ -74,7 +71,7 @@ class Binomial(DiscreteDistribution):
             x,
             {"n": (coerce_count(trials, name="n"), None), "p": (p, "probability")},
             support=f"an integer in [0, {trials}]",
-            outside=(x < 0) | (x > float(trials)) | (x != x.floor()),
+            outside_support=(x < 0) | (x > float(trials)) | (x != x.floor()),
             strict=strict,
         )
 
