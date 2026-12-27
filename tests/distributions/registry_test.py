@@ -128,6 +128,10 @@ def test_spec_family_fields_match_its_family(spec: DistSpec) -> None:
         assert spec.integration_bounds is None, f"{spec.name}: discrete row carries continuous integration_bounds"
 
 
+def test_a_spec_has_a_fit_case_exactly_when_its_class_has_fit(spec: DistSpec) -> None:
+    assert hasattr(spec.cls, "fit") is (spec.fit is not None)
+
+
 def test_spec_family_matches_the_class(spec: DistSpec) -> None:
     """A wrongly tagged row sends the density assertions at `pdf` on a distribution that has only
     `pmf`; nothing else checks the tag against the class it claims."""

@@ -11,6 +11,7 @@ lives here; a table only its own test file reads stays in that file.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from math import ceil, exp, inf, lgamma, log, log1p, nextafter, sqrt
 from typing import TYPE_CHECKING, Literal, get_args
 
@@ -219,6 +220,26 @@ class InvalidCase:
 
 
 @dataclass(frozen=True)
+class FitCase:
+    """What `fit` answers, for the distributions that have it.
+
+    Arguments:
+        fit: The bound classmethod, any argument past `value` and `strict` already applied. Held here because the base
+            class has no `fit` to call through `DistSpec.cls`.
+        sample: A sample with an estimate, holding no null.
+        outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
+        no_estimate: Non-empty samples inside the support with no usable estimate.
+        dtype: The dtype `sample` is carried in.
+    """
+
+    fit: Callable[..., pl.Expr]
+    sample: tuple[float, ...]
+    outside: tuple[float, ...] = ()
+    no_estimate: tuple[tuple[float, ...], ...] = ()
+    dtype: PolarsDataType = pl.Float64()  # noqa: RUF009  # a dtype instance is immutable
+
+
+@dataclass(frozen=True)
 class DistSpec:
     """One distribution.
 
@@ -249,6 +270,7 @@ class DistSpec:
         integration_bounds: `(lo, hi)` over which the pdf integrates to ~1 (continuous only);
             the normal is truncated to a wide multiple of `std`. `None` for discrete.
         support: Finite list of mass points summing to ~1 (discrete only). `None` for continuous.
+        fit: The `fit` contract's data, `None` where the class has no `fit`.
     """
 
     name: DistributionName
@@ -264,6 +286,7 @@ class DistSpec:
     invalid: tuple[InvalidCase, ...]
     integration_bounds: Callable[[tuple[float, ...]], tuple[float, float]] | None = None
     support: Callable[[tuple[float, ...]], list[float]] | None = None
+    fit: FitCase | None = None
 
     def build(
         self,
@@ -365,6 +388,7 @@ _BERNOULLI = DistSpec(
         InvalidCase("p=-0.1", (-0.1,), "p must be in"),
     ),
     support=lambda _: [0.0, 1.0],
+    fit=FitCase(Bernoulli.fit, sample=(0, 1, 1, 0, 1), outside=(-1.0, 0.5, 2.0)),
 )
 
 _BINOMIAL = DistSpec(
@@ -388,6 +412,7 @@ _BINOMIAL = DistSpec(
         InvalidCase("p=-1", (5, -1.0), "p must be in"),
     ),
     support=lambda p: [float(k) for k in range(int(p[0]) + 1)],
+    fit=FitCase(partial(Binomial.fit, n=10), sample=(3, 0, 10, 4), outside=(-1.0, 2.5, 11.0)),
 )
 
 
@@ -420,6 +445,7 @@ _GEOMETRIC = DistSpec(
         InvalidCase("p=1.5", (1.5,), "p must be in"),
     ),
     support=lambda p: [float(k) for k in range(1, _geometric_support_limit(p[0]) + 1)],
+    fit=FitCase(Geometric.fit, sample=(1, 4, 2, 2), outside=(-1.0, 0.0, 1.5)),
 )
 
 
@@ -449,6 +475,7 @@ _POISSON = DistSpec(
         InvalidCase("rate=-1", (-1.0,), "rate must be"),
     ),
     support=lambda p: [float(k) for k in range(poisson_support_limit(p[0]) + 1)],
+    fit=FitCase(Poisson.fit, sample=(3, 0, 5, 4), outside=(-1.0, 1.5), no_estimate=((0.0,), (0.0, 0.0))),
 )
 
 
@@ -496,6 +523,7 @@ _DISCRETE_UNIFORM = DistSpec(
     sample_dtype=pl.Int64(),
     invalid=(InvalidCase("min>max", (6, 1), "max must be"),),
     support=lambda p: [float(k) for k in range(int(p[0]), int(p[1]) + 1)],
+    fit=FitCase(DiscreteUniform.fit, sample=(3, -2, 7, 7), no_estimate=((-(2**63), 2**63 - 1),), dtype=pl.Int64()),
 )
 
 _NORMAL = DistSpec(
@@ -515,6 +543,7 @@ _NORMAL = DistSpec(
         InvalidCase("sigma=-1", (0.0, -1.0), "sigma must be"),
     ),
     integration_bounds=lambda p: (p[0] - 12.0 * p[1], p[0] + 12.0 * p[1]),
+    fit=FitCase(Normal.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1e-200))),
 )
 
 _CAUCHY = DistSpec(
@@ -557,6 +586,7 @@ _LAPLACE = DistSpec(
     ),
     # The truncated tail mass is `exp(-40)`, far below the `1e-3` tolerance.
     integration_bounds=lambda p: (p[0] - 40.0 * p[1], p[0] + 40.0 * p[1]),
+    fit=FitCase(Laplace.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1))),
 )
 
 
@@ -637,6 +667,7 @@ _UNIFORM = DistSpec(
         InvalidCase("width overflows", (-1e308, 1e308), "max must be"),
     ),
     integration_bounds=lambda p: (p[0], p[1]),
+    fit=FitCase(Uniform.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1), (-1.7e308, 1.7e308))),
 )
 
 _TRIANGULAR = DistSpec(
@@ -688,6 +719,12 @@ _LOGNORMAL = DistSpec(
     sample_dtype=pl.Float64(),
     invalid=(InvalidCase("sigma=-1", (0.0, -1.0), "sigma must be"),),
     integration_bounds=lambda p: (0.0, exp(p[0] + 6.0 * p[1])),
+    fit=FitCase(
+        LogNormal.fit,
+        sample=(1.5, 0.25, 3.0, 2.0),
+        outside=(-1.0,),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
+    ),
 )
 
 _EXPONENTIAL = DistSpec(
@@ -710,6 +747,7 @@ _EXPONENTIAL = DistSpec(
     ),
     # `1 - exp(-30)` of the mass lies below `30 / rate`; the rest is below the 1e-3 tolerance.
     integration_bounds=lambda p: (0.0, 30.0 / p[0]),
+    fit=FitCase(Exponential.fit, sample=(1.5, 0.0, 3.0, 2.0), outside=(-1.0,), no_estimate=((0.0,), (0.0, 0.0))),
 )
 
 _PARETO = DistSpec(
@@ -736,6 +774,12 @@ _PARETO = DistSpec(
     ),
     # Out to `sf = 1 / 2000`, half the mass tolerance; the trapezoid is good to `3e-5` at `shape = 1.5`.
     integration_bounds=lambda p: (p[0], p[0] * 2000.0 ** (1.0 / p[1])),
+    fit=FitCase(
+        Pareto.fit,
+        sample=(1.5, 1.25, 3.0, 2.0),
+        outside=(-1.0, 0.0),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (1e-300, 1e300)),
+    ),
 )
 
 _WEIBULL = DistSpec(
@@ -971,6 +1015,8 @@ ALL_SPECS = [
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}
+FIT_SPECS = [(spec, spec.fit) for spec in ALL_SPECS if spec.fit is not None]
+"""Every row with a `fit`, beside its case so a test need not narrow it."""
 CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 
