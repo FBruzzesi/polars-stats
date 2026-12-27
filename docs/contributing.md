@@ -56,7 +56,7 @@ polars-stats/
 ├── rust-toolchain.toml
 ├── src/
 │   ├── lib.rs                # pymodule entry + global allocator
-│   ├── fit.rs                # `checked_f64`, `checked_i64` and `fit_struct`, the first and last step of every `fit`
+│   ├── fit.rs                # the plugins that only `fit` calls
 │   ├── interval.rs           # `interval_tail`, the `confidence` column check
 │   ├── rng.rs                # per-row RNG + the sampler drivers every plugin shells over
 │   ├── maths/                # special functions and numeric helpers, no polars
@@ -310,8 +310,8 @@ out-of-regime convention). Write the scipy-parity test first, and keep a pull re
       `continuous`, `parameters` (each with its constructor keyword, its column in the shared contract frame, and its
       type), a `param_strategy`, an `example`, `eval_range`, `bounds`, `on_support_point`, `sample_dtype`, the finite
       out-of-domain `invalid` table, and `integration_bounds` (continuous) or `support` (discrete). Every shared
-      contract reads the row. If the maximum-likelihood estimate has a closed form, add a `fit` classmethod and a
-      `fit` entry (a `FitCase`); `registry_test.py` fails when a class has one without the other.
+      contract reads the row. If the class has a `fit` classmethod, the row has a `fit` entry (a
+      `FitCase`); `registry_test.py` fails when there is one without the other.
 
         Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters of one distribution may
         share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which types the row and the seven

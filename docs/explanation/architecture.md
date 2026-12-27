@@ -21,8 +21,9 @@ questions, see [Design notes](design.md).
 
 * Math layer, in two parts:
     * `src/maths/`: what this repository computes itself. It has the regularized incomplete gamma and beta with their
-      inverses, Stirling's formula, the discrete inverses' search, and the elementary helpers. It has no dependency on
-      polars or plugins. A closed form that only one distribution needs stays in that distribution's file.
+      inverses, the likelihood equations that `fit` solves, Stirling's formula, the discrete inverses' search, and the
+      elementary helpers. It has no dependency on polars or plugins.
+      A closed form that only one distribution needs stays in that distribution's file.
     * `statrs`: the special functions `erfc`, `erfc_inv`, `ln_gamma` and `digamma`, and most samplers.
 
 ## Public method surface
@@ -103,15 +104,18 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
-Five plugins belong to no distribution:
+Six plugins belong to no distribution:
 
 * `interval_tail` takes a `confidence` column. It raises outside `[0, 1]` and returns the tail mass that `interval`
   passes to `_ppf` and `_isf`.
 * `bounds_struct` joins two bounds into the struct that `interval` and `support` return with `as_struct=True`.
 * `checked_f64` and `checked_i64` cast the sample that `fit` reads, and raise on a dtype that is not numeric or not
   integer.
-* `fit_struct` turns the estimates of each group into the struct that `fit` returns. Polars aggregations compute the
-  estimates, but they cannot raise, so this plugin applies the rules for bad data and for groups with no estimate.
+* `log_gap_term` is the row-level term of a statistic that `Beta`, `Gamma` and `InverseGamma` fit from. It keeps its
+  digits on nearly constant data.
+* `fit_struct` turns one row per group into the struct that `fit` returns. Polars aggregations compute the estimates, or
+  the few statistics that a likelihood equation with no closed form needs, which the plugin then solves. An aggregation
+  cannot raise, so the plugin also applies the rules for bad data and for groups with no estimate.
 
 ## Sampling
 

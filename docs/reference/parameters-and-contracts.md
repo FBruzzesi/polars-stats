@@ -232,15 +232,17 @@ result:
 These groups have no estimate:
 
 * a group that is empty or all null;
-* a constant group, for `Laplace`, `LogNormal`, `Normal`, `Pareto` and `Uniform`;
+* a constant group, for `Beta`, `Gamma`, `InverseGamma`, `Laplace`, `LogNormal`, `Normal`, `Pareto` and `Uniform`;
 * a group of zeros, for `Exponential` and `Poisson`;
-* a group that holds a `0`, for `LogNormal`: `0` is in the support, but `ln(0)` is not finite;
+* a group that holds a `0`, for `Beta`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `LogNormal`, or a `1`, for
+    `Beta`: the value is in the support, but its logarithm, or that of `1 - x`, is not finite;
 * every group, for `Binomial` with `n = 0`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
 `fit` reads its input more than once. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
-again at each read, and the fields then describe different samples. Give it a seed, or put it in a column first.
+again at each read. The fields then describe different samples, or `Beta.fit` finds no solution and raises. Give the
+expression a seed, or put it in a column first.
 
 `Binomial.fit` checks `n` when you call it: `TypeError` for anything but one integer, and `ValueError` outside
 `[0, 2**63 - 1]`.
