@@ -64,8 +64,9 @@ class Binomial(DiscreteDistribution):
         """
         trials = _checked_int(n, name="n")
         x = checked_float64(value)
-        # Clipped: the mean of large counts can round one ulp above `n`.
-        p = (x.drop_nulls().mean() / float(trials)).clip(upper_bound=1.0)
+        # Not `mean / n`, which polars computes as `mean * (1 / n)`: that gives `p < 1` where every count is 49 of 49.
+        # Clipped, because the sum of large counts can round above `count * n`.
+        p = (x.drop_nulls().sum() / (x.count() * float(trials))).clip(upper_bound=1.0)
         return fit_struct(
             cls.__name__,
             x,

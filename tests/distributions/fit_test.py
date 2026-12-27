@@ -211,12 +211,21 @@ def test_binomial_n() -> None:
 
 
 def test_binomial_p_never_rounds_above_one() -> None:
-    """The mean of these seven equal counts rounds to one ulp above them."""
-    n = 1_349_095_712_574_057
-    assert pl.DataFrame({"x": [n] * 7}).select(Binomial.fit("x", n)).unnest("x").row(0) == (n, 1.0)
+    """The sum of these equal counts rounds to one ulp above their number times `n`."""
+    n = 3_148_202_240_006_066_053
+    assert pl.DataFrame({"x": [n] * 3735}).select(Binomial.fit("x", n)).unnest("x").row(0) == (n, 1.0)
 
 
-def test_discrete_uniform_keeps_the_integer_dtype_and_accepts_one_value() -> None:
+@either_engine
+def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
+    """`mean / 49` under `agg` is `49 * (1 / 49)`, one ulp below 1. Two groups, since one group divides exactly."""
+    frame = pl.LazyFrame({"g": [0, 0, 1, 1], "x": [49] * 4})
+    expr = Binomial.fit("x", 49).alias("fit")
+    for query in (frame.group_by("g").agg(expr), frame.select("g", expr.over("g"))):
+        assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
+
+
+def test_discrete_uniform_answers_int64_and_accepts_one_value() -> None:
     frame = pl.DataFrame({"x": [4]}, schema={"x": pl.Int8()})
     got = frame.select(DiscreteUniform.fit("x", strict=True)).unnest("x")
     assert got.row(0) == (4, 4)
