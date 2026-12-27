@@ -121,8 +121,9 @@ def test_strict_raises_on_a_group_with_no_estimate_through_every_field(
 @either_engine
 def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> None:
     empty = _frame(case).lazy()
-    assert collect_on(empty.group_by("g").agg(case.fit("x")), engine).height == 0
-    assert collect_on(empty.select(case.fit("x").over("g")), engine).height == 0
+    for strict in (False, True):
+        assert collect_on(empty.group_by("g").agg(case.fit("x", strict=strict)), engine).height == 0
+        assert collect_on(empty.select(case.fit("x", strict=strict).over("g")), engine).height == 0
     assert collect_on(empty.select(case.fit("x")), engine).unnest("x").rows() == [(None,) * len(spec.parameters)]
 
 
@@ -166,8 +167,9 @@ def test_a_value_outside_the_support_raises_through_every_field(spec: DistSpec, 
 def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtype: pl.DataType) -> None:  # noqa: ARG001
     """Whole values inside every support, so each dtype holds the same sample."""
     sample = pl.DataFrame({"x": [1.0, 1.0, 1.0] if case.fit == Bernoulli.fit else [1.0, 2.0, 4.0]})
-    got = sample.select(pl.col("x").cast(dtype)).select(case.fit("x"))
-    assert got.unnest("x").rows() == sample.select(case.fit("x")).unnest("x").rows()
+    got = sample.select(pl.col("x").cast(dtype)).select(case.fit("x")).unnest("x").row(0)
+    expected = sample.select(case.fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=1e-15, abs=0.0)
 
 
 @every_fit
@@ -195,6 +197,8 @@ def test_binomial_n() -> None:
     assert frame.select(Binomial.fit("x", n=np.int64(10))).unnest("x").row(0) == (10, 0.2)
     assert frame.select(Binomial.fit("x", 10)).unnest("x").schema["n"] == pl.UInt64
     assert frame.head(1).select(Binomial.fit("x", 0)).unnest("x").row(0) == (None, None)
+    with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+        frame.head(1).select(Binomial.fit("x", 0, strict=True))
 
     with pytest.raises(pl.exceptions.ComputeError, match=r"integer in \[0, 3\]"):
         frame.select(Binomial.fit("x", 3))

@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 from math import ceil, exp, inf, lgamma, log, log1p, nextafter, sqrt
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Literal, Protocol, get_args
 
 import polars as pl
 from hypothesis import strategies as st
@@ -219,20 +219,25 @@ class InvalidCase:
     match: str
 
 
+class Fit(Protocol):
+    """A `fit` classmethod with every argument past `value` and `strict` applied."""
+
+    def __call__(self, value: IntoExprColumn, *, strict: bool = ...) -> pl.Expr: ...
+
+
 @dataclass(frozen=True)
 class FitCase:
     """What `fit` answers, for the distributions that have it.
 
     Arguments:
-        fit: The bound classmethod, any argument past `value` and `strict` already applied. Held here because the base
-            class has no `fit` to call through `DistSpec.cls`.
+        fit: The bound classmethod. Held here because the base class has no `fit` to call through `DistSpec.cls`.
         sample: A sample with an estimate, holding no null.
         outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
         no_estimate: Non-empty samples inside the support with no usable estimate.
         dtype: The dtype `sample` is carried in.
     """
 
-    fit: Callable[..., pl.Expr]
+    fit: Fit
     sample: tuple[float, ...]
     outside: tuple[float, ...] = ()
     no_estimate: tuple[tuple[float, ...], ...] = ()
