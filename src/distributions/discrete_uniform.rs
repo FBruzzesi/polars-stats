@@ -41,10 +41,11 @@ fn check_params(min: &Int64Chunked, max: &Int64Chunked) -> PolarsResult<()> {
     Bounds::check_columns(min, max)
 }
 
-/// A bound column as `Int64`: the signed counterpart of binomial's `coerce_n`. A float dtype is
-/// refused rather than cast (a cast would truncate `2.7` to `2`); the strict cast reports values
-/// outside the range. A `Null`-dtype column widens to all-null so null-in-null-out holds; the dtype
-/// gate stays column-level, so a float column is refused even when every value in it is null.
+/// A bound column, or a sample to fit, as `Int64`: the signed counterpart of binomial's `coerce_n`.
+/// A float dtype is refused rather than cast (a cast would truncate `2.7` to `2`); the strict cast
+/// reports values outside the range. A `Null`-dtype column widens to all-null so null-in-null-out
+/// holds; the dtype gate stays column-level, so a float column is refused even when every value in
+/// it is null.
 fn coerce_bound(bound: &Series) -> PolarsResult<Int64Chunked> {
     let dtype = bound.dtype();
     if dtype == &DataType::Null {
@@ -52,15 +53,15 @@ fn coerce_bound(bound: &Series) -> PolarsResult<Int64Chunked> {
     }
     if !dtype.is_integer() {
         let msg = format!(
-            "bounds must be integer columns, got {dtype}: cast it explicitly, e.g. \
-             `pl.col(\"max\").cast(pl.Int64)`. The bounds are inclusive integers, so casting it \
-             here would silently truncate a fractional value"
+            "'{}' must be an integer column (Int*, UInt*), got {dtype}: cast it explicitly with \
+             `.cast(pl.Int64)`. Casting it here would silently truncate a fractional value",
+            bound.name()
         );
         return Err(PolarsError::InvalidOperation(msg.into()));
     }
     let cast = bound.strict_cast(&DataType::Int64).map_err(|e| {
         PolarsError::InvalidOperation(
-            format!("bounds must be integers that fit in i64: {e}").into(),
+            format!("'{}' must hold integers that fit in i64: {e}", bound.name()).into(),
         )
     })?;
     Ok(cast.i64()?.clone())

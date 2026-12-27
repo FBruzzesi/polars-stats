@@ -611,7 +611,7 @@ def test_the_first_of_two_broken_rules_is_reported(
 # against `Int64`), so a shared assertion would have to be written twice inside one function anyway.
 # --------------------------------------------------------------------------------------------------
 
-_NOT_INTEGER = "must be an integer column|bounds must be integer columns"
+_NOT_INTEGER = "must be an integer column"
 _INT_DTYPES = [pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64]
 
 
@@ -731,7 +731,7 @@ def test_an_all_null_float_trial_count_column_still_raises_on_dtype() -> None:
 def test_a_float_discrete_uniform_bound_column_is_refused() -> None:
     """Column-level and judged before values: refused even where casting would be lossless here."""
     frame = pl.DataFrame({"lo": [0.0, 1.0], "hi": [5.0, 6.0]})
-    with pytest.raises(pl.exceptions.ComputeError, match="bounds must be integer columns"):
+    with pytest.raises(pl.exceptions.ComputeError, match="'lo' must be an integer column"):
         frame.select(r=DiscreteUniform(min=pl.col("lo"), max=pl.col("hi")).mean())
 
 
@@ -766,7 +766,7 @@ def test_a_support_wider_than_the_bound_dtype_does_not_wrap(dtype: type[pl.DataT
 def test_an_unsigned_discrete_uniform_bound_above_int64_max_raises() -> None:
     """A `UInt64` column holds values `Int64` cannot; the strict cast reports them rather than wrapping."""
     frame = pl.DataFrame({"lo": [0, 1], "hi": [2**63 + 5, 20]}, schema={"lo": pl.UInt64, "hi": pl.UInt64})
-    with pytest.raises(pl.exceptions.ComputeError, match="bounds must be integers that fit in i64"):
+    with pytest.raises(pl.exceptions.ComputeError, match="'hi' must hold integers that fit in i64"):
         frame.select(r=DiscreteUniform(min=pl.col("lo"), max=pl.col("hi")).mean())
 
 
