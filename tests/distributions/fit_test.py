@@ -15,7 +15,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from polars_stats import Bernoulli, Binomial, DiscreteUniform, Normal
+from polars_stats import Bernoulli, Binomial, DiscreteUniform
 from polars_stats.distributions._fit import checked_float64
 from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
 from tests._registry import FIT_SPECS, DistSpec, FitCase
@@ -64,9 +64,23 @@ def test_the_result_is_a_struct_of_the_constructor_parameters(spec: DistSpec, ca
         assert got.unnest("x").columns == [param.name for param in spec.parameters]
 
 
-def test_an_input_polars_cannot_name_gives_a_struct_named_fit() -> None:
-    frame = pl.DataFrame({"x": [1.0, 3.0]})
-    assert frame.select(Normal.fit(pl.nth(0))).columns == ["fit"]
+@every_fit
+def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    frame = _frame(case, a=case.sample).with_columns(y=pl.col("x").reverse())
+    got = frame.select(case.fit(pl.col("x", "y")))
+    assert got.columns == ["x", "y"]
+    assert got.row(0) == frame.select(case.fit("x"), case.fit("y")).row(0)
+    assert frame.select(case.fit(pl.nth(1))).columns == ["x"]
+
+
+@every_fit
+@either_engine
+def test_an_ungrouped_fit_broadcasts_beside_a_column(spec: DistSpec, case: FitCase, engine: Engine) -> None:  # noqa: ARG001
+    frame = _frame(case, a=case.sample)
+    expected = [pytest.approx(_one(case, case.sample), rel=1e-15, abs=0.0)] * frame.height
+    expr = case.fit("x").alias("fit")
+    assert frame.with_columns(expr).select("fit").unnest("fit").rows() == expected
+    assert collect_on(frame.lazy().select("x", expr), engine).select("fit").unnest("fit").rows() == expected
 
 
 @every_fit

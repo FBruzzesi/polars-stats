@@ -62,7 +62,7 @@ def fit_struct(  # noqa: PLR0913
     usable: pl.Expr | None = None,
     strict: bool,
 ) -> pl.Expr:
-    """The result of a `fit`: one struct of `parameters` per group, named after `x`, or `fit` where it has no name yet.
+    """The result of a `fit`: one struct of `parameters` per group, named after `x`.
 
     Arguments:
         distribution: The class name, for the messages.
@@ -83,7 +83,7 @@ def fit_struct(  # noqa: PLR0913
         "strict": strict,
         "parameters": [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()],
     }
-    result = register_plugin_function(
+    return register_plugin_function(
         plugin_path=_LIB,
         function_name="fit_struct",
         args=(
@@ -94,6 +94,6 @@ def fit_struct(  # noqa: PLR0913
         ),
         kwargs=dict(kwargs),
         is_elementwise=True,
+        # Before polars 1.18, `with_columns` broadcasts the struct of an ungrouped `fit` only with this flag.
+        returns_scalar=True,
     )
-    name = x.meta.output_name(raise_if_undetermined=False)
-    return result.alias("fit" if name is None else name)
