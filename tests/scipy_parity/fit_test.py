@@ -13,10 +13,15 @@ from scipy import stats
 
 from polars_stats import (
     Bernoulli,
+    Beta,
     Binomial,
+    Chi,
+    ChiSquared,
     DiscreteUniform,
     Exponential,
+    Gamma,
     Geometric,
+    InverseGamma,
     Laplace,
     LogNormal,
     Normal,
@@ -71,6 +76,42 @@ def test_a_continuous_fit_matches_scipy(name: str, size: int) -> None:
     fit, source, oracle = _CONTINUOUS[name]
     x = source.rvs(size=size, random_state=size)
     assert _fit(fit("x"), x) == pytest.approx(oracle(x), rel=1e-12, abs=0.0)
+
+
+def _gamma(x: NDArray[Any]) -> tuple[float, float]:
+    a, _, scale = stats.gamma.fit(x, floc=0)
+    return a, 1 / scale
+
+
+class _Solved(NamedTuple):
+    fit: Fit
+    source: Any
+    oracle: Callable[[NDArray[Any]], tuple[float, ...]]
+    rel: float
+    """What scipy's own stopping rule leaves."""
+
+
+_SOLVED = {
+    "gamma": _Solved(Gamma.fit, stats.gamma(2.5, scale=0.5), _gamma, 1e-12),
+    # Not `invgamma.fit`, which stops about `1e-5` from the solution.
+    "inversegamma": _Solved(InverseGamma.fit, stats.invgamma(2.5, scale=4.0), lambda x: _gamma(1 / x), 1e-12),
+    "beta": _Solved(Beta.fit, stats.beta(2.0, 3.0), lambda x: stats.beta.fit(x, floc=0, fscale=1)[:2], 1e-9),
+    "chisquared": _Solved(ChiSquared.fit, stats.chi2(4.0), lambda x: stats.chi2.fit(x, floc=0, fscale=1)[:1], 1e-4),
+    "chi": _Solved(Chi.fit, stats.chi(4.0), lambda x: stats.chi.fit(x, floc=0, fscale=1)[:1], 1e-4),
+}
+
+
+@pytest.mark.parametrize("size", _SIZES)
+@pytest.mark.parametrize("name", _SOLVED)
+def test_a_solved_fit_matches_scipy(name: str, size: int) -> None:
+    case = _SOLVED[name]
+    x = case.source.rvs(size=size, random_state=size)
+    assert _fit(case.fit("x"), x) == pytest.approx(case.oracle(x), rel=case.rel, abs=0.0)
+
+
+def test_chi_is_chi_squared_on_the_squares() -> None:
+    x = stats.chi(4.0).rvs(size=50, random_state=0)
+    assert _fit(Chi.fit("x"), x) == pytest.approx(_fit(ChiSquared.fit("x"), x**2), rel=1e-13, abs=0.0)
 
 
 class _Discrete(NamedTuple):
