@@ -57,6 +57,21 @@ class Uniform(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"line": ["a", "a", "a", "b", "b", "b"], "delay": [0.5, 2.5, 1.0, 3.0, 4.5, 3.5]})
+            >>> df.group_by("line", maintain_order=True).agg(ps.Uniform.fit("delay")).unnest("delay")
+            shape: (2, 3)
+            ┌──────┬─────┬─────┐
+            │ line ┆ min ┆ max │
+            │ ---  ┆ --- ┆ --- │
+            │ str  ┆ f64 ┆ f64 │
+            ╞══════╪═════╪═════╡
+            │ a    ┆ 0.5 ┆ 2.5 │
+            │ b    ┆ 3.0 ┆ 4.5 │
+            └──────┴─────┴─────┘
         """
         x = checked_float64(value)
         low, high = x.min(), x.max()

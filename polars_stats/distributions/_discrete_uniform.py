@@ -54,6 +54,21 @@ class DiscreteUniform(DiscreteDistribution):
             value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
             strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows
                 ``Int64``) raises ``ComputeError`` instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"die": ["a", "a", "a", "b", "b", "b"], "roll": [1, 6, 3, 2, 12, 7]})
+            >>> df.group_by("die", maintain_order=True).agg(ps.DiscreteUniform.fit("roll")).unnest("roll")
+            shape: (2, 3)
+            ┌─────┬─────┬─────┐
+            │ die ┆ min ┆ max │
+            │ --- ┆ --- ┆ --- │
+            │ str ┆ i64 ┆ i64 │
+            ╞═════╪═════╪═════╡
+            │ a   ┆ 1   ┆ 6   │
+            │ b   ┆ 2   ┆ 12  │
+            └─────┴─────┴─────┘
         """
         x = checked_int64(value)
         low, high = x.min(), x.max()

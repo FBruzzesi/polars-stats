@@ -61,6 +61,23 @@ class LogNormal(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
                 instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [1.0, 2.0, 4.0, 10.0, 20.0, 80.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.LogNormal.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────────┬──────────┐
+            │ sensor ┆ mu       ┆ sigma    │
+            │ ---    ┆ ---      ┆ ---      │
+            │ str    ┆ f64      ┆ f64      │
+            ╞════════╪══════════╪══════════╡
+            │ a      ┆ 0.693147 ┆ 0.565952 │
+            │ b      ┆ 3.226781 ┆ 0.864506 │
+            └────────┴──────────┴──────────┘
         """
         x = checked_float64(value)
         mu = x.log().drop_nulls().mean()

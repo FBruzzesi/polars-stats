@@ -58,6 +58,23 @@ class Normal(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [19.0, 21.0, 20.0, 4.0, 8.0, 6.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Normal.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────┬──────────┐
+            │ sensor ┆ mu   ┆ sigma    │
+            │ ---    ┆ ---  ┆ ---      │
+            │ str    ┆ f64  ┆ f64      │
+            ╞════════╪══════╪══════════╡
+            │ a      ┆ 20.0 ┆ 0.816497 │
+            │ b      ┆ 6.0  ┆ 1.632993 │
+            └────────┴──────┴──────────┘
         """
         x = checked_float64(value)
         mu = x.drop_nulls().mean()

@@ -45,6 +45,21 @@ class Exponential(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"server": ["a", "a", "a", "b", "b", "b"], "wait": [0.5, 1.5, 1.0, 3.0, 5.0, 4.0]})
+            >>> df.group_by("server", maintain_order=True).agg(ps.Exponential.fit("wait")).unnest("wait")
+            shape: (2, 2)
+            ┌────────┬──────┐
+            │ server ┆ rate │
+            │ ---    ┆ ---  │
+            │ str    ┆ f64  │
+            ╞════════╪══════╡
+            │ a      ┆ 1.0  │
+            │ b      ┆ 0.25 │
+            └────────┴──────┘
         """
         x = checked_float64(value)
         return fit_struct(

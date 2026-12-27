@@ -46,6 +46,21 @@ class Poisson(DiscreteDistribution):
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a", "a", "a", "b", "b", "b"], "alarms": [0, 2, 1, 3, 5, 4]})
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Poisson.fit("alarms")).unnest("alarms")
+            shape: (2, 2)
+            ┌────────┬──────┐
+            │ sensor ┆ rate │
+            │ ---    ┆ ---  │
+            │ str    ┆ f64  │
+            ╞════════╪══════╡
+            │ a      ┆ 1.0  │
+            │ b      ┆ 4.0  │
+            └────────┴──────┘
         """
         x = checked_float64(value)
         return fit_struct(

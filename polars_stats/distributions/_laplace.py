@@ -56,6 +56,21 @@ class Laplace(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a", "a", "a", "b", "b", "b"], "error": [-1.0, 0.5, 1.0, 2.0, 3.0, 7.0]})
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Laplace.fit("error")).unnest("error")
+            shape: (2, 3)
+            ┌────────┬─────┬──────────┐
+            │ sensor ┆ loc ┆ scale    │
+            │ ---    ┆ --- ┆ ---      │
+            │ str    ┆ f64 ┆ f64      │
+            ╞════════╪═════╪══════════╡
+            │ a      ┆ 0.5 ┆ 0.666667 │
+            │ b      ┆ 3.0 ┆ 1.666667 │
+            └────────┴─────┴──────────┘
         """
         x = checked_float64(value)
         loc = x.median()

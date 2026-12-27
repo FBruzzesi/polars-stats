@@ -40,6 +40,23 @@ class Bernoulli(DiscreteDistribution):
             value: A numeric column; cast a ``Boolean`` one first. Nulls are dropped, and a value other than ``0``
                 and ``1`` raises ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty) raises ``ComputeError`` instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "a", "b", "b", "b", "b"], "failed": [0, 1, 0, 0, 1, 1, 0, 1]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Bernoulli.fit("failed")).unnest("failed")
+            shape: (2, 2)
+            ┌────────┬──────┐
+            │ sensor ┆ p    │
+            │ ---    ┆ ---  │
+            │ str    ┆ f64  │
+            ╞════════╪══════╡
+            │ a      ┆ 0.25 │
+            │ b      ┆ 0.75 │
+            └────────┴──────┘
         """
         x = checked_float64(value)
         return fit_struct(

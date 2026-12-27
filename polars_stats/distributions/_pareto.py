@@ -59,6 +59,21 @@ class Pareto(ContinuousDistribution):
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
                 null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"city": ["a", "a", "a", "b", "b", "b"], "income": [1.0, 2.0, 4.0, 3.0, 3.5, 5.0]})
+            >>> df.group_by("city", maintain_order=True).agg(ps.Pareto.fit("income")).unnest("income")
+            shape: (2, 3)
+            ┌──────┬───────┬──────────┐
+            │ city ┆ scale ┆ shape    │
+            │ ---  ┆ ---   ┆ ---      │
+            │ str  ┆ f64   ┆ f64      │
+            ╞══════╪═══════╪══════════╡
+            │ a    ┆ 1.0   ┆ 1.442695 │
+            │ b    ┆ 3.0   ┆ 4.511439 │
+            └──────┴───────┴──────────┘
         """
         x = checked_float64(value)
         scale = x.min()

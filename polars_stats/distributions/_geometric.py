@@ -46,6 +46,21 @@ class Geometric(DiscreteDistribution):
             value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 1`` raises
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty) raises ``ComputeError`` instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"link": ["a", "a", "a", "b", "b", "b"], "attempts": [1, 2, 1, 4, 2, 6]})
+            >>> df.group_by("link", maintain_order=True).agg(ps.Geometric.fit("attempts")).unnest("attempts")
+            shape: (2, 2)
+            ┌──────┬──────┐
+            │ link ┆ p    │
+            │ ---  ┆ ---  │
+            │ str  ┆ f64  │
+            ╞══════╪══════╡
+            │ a    ┆ 0.75 │
+            │ b    ┆ 0.25 │
+            └──────┴──────┘
         """
         x = checked_float64(value)
         return fit_struct(

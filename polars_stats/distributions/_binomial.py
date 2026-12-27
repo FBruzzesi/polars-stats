@@ -61,6 +61,21 @@ class Binomial(DiscreteDistribution):
             n: Number of trials, one Python or numpy integer in ``[0, 2**63 - 1]``.
             strict: Whether a group with no estimate (empty, or any at ``n = 0``) raises ``ComputeError`` instead of
                 giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"batch": ["a", "a", "a", "b", "b", "b"], "passed": [7, 9, 8, 4, 6, 5]})
+            >>> df.group_by("batch", maintain_order=True).agg(ps.Binomial.fit("passed", n=10)).unnest("passed")
+            shape: (2, 3)
+            ┌───────┬─────┬─────┐
+            │ batch ┆ n   ┆ p   │
+            │ ---   ┆ --- ┆ --- │
+            │ str   ┆ u64 ┆ f64 │
+            ╞═══════╪═════╪═════╡
+            │ a     ┆ 10  ┆ 0.8 │
+            │ b     ┆ 10  ┆ 0.5 │
+            └───────┴─────┴─────┘
         """
         trials = _checked_int(n, name="n")
         x = checked_float64(value)
