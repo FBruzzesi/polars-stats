@@ -16,7 +16,7 @@ import pytest
 
 from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma
 from polars_stats.distributions._fit import beta_equations, fit_struct
-from tests._polars_compat import ENGINES, Engine, collect_on
+from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
 from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
@@ -313,6 +313,19 @@ def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
 def test_one_value_determines_the_degrees_of_freedom(fit: Fit) -> None:
     dof = pl.DataFrame({"x": [3.0]}).select(fit("x", strict=True)).unnest("x").item()
     assert dof > 0
+
+
+@pytest.mark.parametrize("fit", [Gamma.fit, ChiSquared.fit, Beta.fit], ids=["Gamma", "ChiSquared", "Beta"])
+def test_many_groups_give_the_estimates_of_few(fit: Fit) -> None:
+    """Past 1024 groups the equations are solved in parallel."""
+    x = np.random.default_rng(0).uniform(size=9000)
+    x[0] = 0.0
+    frame = pl.DataFrame({"g": np.arange(9000) // 3, "x": x})
+    expr = fit("x").alias("fit")
+    many = frame.group_by("g", maintain_order=True).agg(expr)
+    few = [part.group_by("g", maintain_order=True).agg(expr) for part in frame.iter_slices(1500)]
+    assert_series_equal(many["fit"], pl.concat(few)["fit"], check_exact=True)
+    assert set(many["fit"][0].values()) == {None}
 
 
 @either_strict

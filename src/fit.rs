@@ -1,5 +1,9 @@
+use std::array;
+
 use polars::prelude::arity::{binary_elementwise_values, unary_elementwise};
 use polars::prelude::*;
+use polars_core::runtime::RAYON;
+use polars_core::utils::rayon::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
@@ -50,18 +54,18 @@ impl EquationFamily {
     /// One column per parameter, `NaN` where the statistics have no solution.
     fn solve(self, distribution: &str, statistics: &[Series]) -> PolarsResult<Vec<Series>> {
         match self {
-            Self::Gamma => solve_rows(distribution, statistics, |[mean, log_gap]| {
+            Self::Gamma => solve_groups(distribution, statistics, |[mean, log_gap]| {
                 (is_positive(mean) && is_positive(log_gap)).then(|| {
                     let shape = gamma_shape(log_gap);
                     [shape, shape / mean]
                 })
             }),
-            Self::ChiSquared => solve_rows(distribution, statistics, |[mean_ln_half]| {
+            Self::ChiSquared => solve_groups(distribution, statistics, |[mean_ln_half]| {
                 mean_ln_half
                     .is_finite()
                     .then(|| [2.0 * inverse_digamma(mean_ln_half)])
             }),
-            Self::Beta => solve_rows(
+            Self::Beta => solve_groups(
                 distribution,
                 statistics,
                 |[mean, complement_mean, log_gap, complement_log_gap]| {
@@ -87,46 +91,55 @@ fn is_positive(statistic: f64) -> bool {
     Rule::Positive.accepts(statistic)
 }
 
-/// `solve` answers `None` for statistics with no solution, and `NaN` where its iteration did not settle, which raises.
-fn solve_rows<const STATISTICS: usize, const PARAMETERS: usize>(
+/// Group count below which the solves run serially: a fork-join dispatch costs more than this few of them.
+const PARALLEL_SOLVE_MIN_GROUPS: usize = 1024;
+
+/// Runs `solve` on each group's statistics. It answers `None` where they have no solution, and `NaN` where its iteration
+/// did not settle, which raises.
+fn solve_groups<const STATISTICS: usize, const PARAMETERS: usize>(
     distribution: &str,
     statistics: &[Series],
-    solve: impl Fn([f64; STATISTICS]) -> Option<[f64; PARAMETERS]>,
+    solve: impl Fn([f64; STATISTICS]) -> Option<[f64; PARAMETERS]> + Sync,
 ) -> PolarsResult<Vec<Series>> {
-    let row_count = statistics[0].len();
-    let columns = statistics.iter().map(coerce_f64);
-    let columns = columns.collect::<PolarsResult<Vec<_>>>()?;
-    let mut columns = columns
+    let columns = statistics
         .iter()
-        .map(|column| column.iter())
-        .collect::<Vec<_>>();
+        .map(|column| {
+            let column = coerce_f64(column)?;
+            Ok(column.iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+        })
+        .collect::<PolarsResult<Vec<Vec<f64>>>>()?;
 
-    let mut solutions = [(); PARAMETERS].map(|()| Vec::with_capacity(row_count));
-    for _ in 0..row_count {
-        let mut row = [f64::NAN; STATISTICS];
-        for (statistic, column) in row.iter_mut().zip(&mut columns) {
-            *statistic = column.next().flatten().unwrap_or(f64::NAN);
-        }
-        let solution = solve(row);
+    let solve_group = |group: usize| {
+        let statistics = array::from_fn(|i| columns[i][group]);
+        let Some(parameters) = solve(statistics) else {
+            return Ok([f64::NAN; PARAMETERS]);
+        };
         polars_ensure!(
-            !solution.is_some_and(|solution| solution.iter().any(|parameter| parameter.is_nan())),
+            !parameters.iter().any(|parameter| parameter.is_nan()),
             ComputeError:
             "{}.fit: the likelihood equations did not converge on the statistics {:?}. An unseeded random input can \
              cause this: give it a seed, or put it in a column first. Otherwise it is a bug in polars-stats: please \
              report it",
-            distribution, row
+            distribution, statistics
         );
-        for (values, parameter) in solutions
-            .iter_mut()
-            .zip(solution.unwrap_or([f64::NAN; PARAMETERS]))
-        {
-            values.push(parameter);
-        }
-    }
-    let solutions = solutions.into_iter();
-    Ok(solutions
-        .map(|values| Series::new(PlSmallStr::EMPTY, values))
-        .collect())
+        Ok(parameters)
+    };
+    let groups = 0..statistics[0].len();
+    let solutions: Vec<[f64; PARAMETERS]> = if groups.len() < PARALLEL_SOLVE_MIN_GROUPS {
+        groups.map(solve_group).collect::<PolarsResult<_>>()?
+    } else {
+        RAYON.install(|| {
+            groups
+                .into_par_iter()
+                .map(solve_group)
+                .collect::<PolarsResult<_>>()
+        })?
+    };
+    let parameters = (0..PARAMETERS).map(|i| {
+        let values: Vec<f64> = solutions.iter().map(|solution| solution[i]).collect();
+        Series::new(PlSmallStr::EMPTY, values)
+    });
+    Ok(parameters.collect())
 }
 
 /// Mirrored by `FitKwargs` in `_fit.py`.
