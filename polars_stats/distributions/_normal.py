@@ -11,11 +11,12 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Normal(ContinuousDistribution):
@@ -45,6 +46,48 @@ class Normal(ContinuousDistribution):
         self._mu = coerce_float(mu, name="mu")
         self._sigma = coerce_float(sigma, name="sigma")
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``mu`` is the mean, ``sigma`` the ``ddof=0`` standard deviation.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
+                estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
+                instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [19.0, 21.0, 20.0, 4.0, 8.0, 6.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Normal.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────┬──────────┐
+            │ sensor ┆ mu   ┆ sigma    │
+            │ ---    ┆ ---  ┆ ---      │
+            │ str    ┆ f64  ┆ f64      │
+            ╞════════╪══════╪══════════╡
+            │ a      ┆ 20.0 ┆ 0.816497 │
+            │ b      ┆ 6.0  ┆ 1.632993 │
+            └────────┴──────┴──────────┘
+        """
+        x = checked_float64(value)
+        mu = x.drop_nulls().mean()
+        sigma = deviations(x, mu).std(ddof=0)
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
+            support="finite",
+            # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
+            usable=sigma >= 2.0**-511,
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
+from polars_stats.distributions._fit import checked_int64, fit_struct
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoIntExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoIntExpr
 
 
 class DiscreteUniform(DiscreteDistribution):
@@ -44,6 +45,42 @@ class DiscreteUniform(DiscreteDistribution):
         self._min = coerce_int(min, name="min")
         self._max = coerce_int(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_int(min), max=scalar_int(max))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
+
+        Arguments:
+            value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or with a width
+                ``max - min + 1`` that overflows ``Int64``) instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"die": ["a", "a", "a", "b", "b", "b"], "roll": [1, 6, 3, 2, 12, 7]})
+            >>> df.group_by("die", maintain_order=True).agg(ps.DiscreteUniform.fit("roll")).unnest("roll")
+            shape: (2, 3)
+            ┌─────┬─────┬─────┐
+            │ die ┆ min ┆ max │
+            │ --- ┆ --- ┆ --- │
+            │ str ┆ i64 ┆ i64 │
+            ╞═════╪═════╪═════╡
+            │ a   ┆ 1   ┆ 6   │
+            │ b   ┆ 2   ┆ 12  │
+            └─────┴─────┴─────┘
+        """
+        x = checked_int64(value)
+        low, high = x.min(), x.max()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"min": (low, None), "max": (high, None)},
+            support="an integer that fits in Int64",
+            # Polars integer arithmetic wraps, so a difference that overflows is negative.
+            usable=(high - low).is_between(0, 2**63 - 2),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

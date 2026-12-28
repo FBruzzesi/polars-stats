@@ -851,9 +851,34 @@ def _(pl, ps, readings):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **polars-stats does not fit distributions.** Polars aggregations compute the parameters. Usually, that is all that
-    fitting needs.
+    ### Fit a distribution to each sensor
+
+    Here, Polars aggregations computed the parameters of `ps.Beta`.
+    [`fit`](https://fbruzzesi.github.io/polars-stats/reference/#fit) computes them for you: it returns the
+    maximum-likelihood estimate as a struct with one field per parameter. It is an aggregation too, so one `group_by`
+    fits every sensor.
+
+    Compare `mu` and `sigma` with `baseline` and `noise`, and `rate` with `alarm_rate`. For a healthy sensor they are
+    close. The drift and the spike that you planted move `mu` and increase `sigma`. The table is sorted by
+    `sigma / noise`, so the sensors whose readings scatter more than they should come first.
     """)
+
+
+@app.cell
+def _(pl, ps, readings):
+    (
+        readings.lazy()
+        .group_by("sensor")
+        .agg(
+            pl.col("baseline", "noise", "alarm_rate").first(),
+            ps.Normal.fit("reading"),
+            ps.Poisson.fit("alarms"),
+        )
+        .unnest("reading", "alarms")
+        .select("sensor", "baseline", "mu", "noise", "sigma", "alarm_rate", "rate")
+        .sort(pl.col("sigma") / pl.col("noise"), descending=True)
+        .collect()
+    )
 
 
 @app.cell(hide_code=True)
@@ -1135,7 +1160,8 @@ def _(mo, pl, ps):
     mo.md(f"""
     ## 11. Where it stops
 
-    * **No fitting (MLE).** Aggregate with Polars and pass the result in, as in section 6.
+    * **Not every distribution has `fit`.** For the others, aggregate with Polars and pass the result in, as in
+      section 6.
     * **No categorical or multivariate distributions.**
     * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_rows_without_frame} rows.
       For more draws, start from a frame with one row per draw, as section 8 does. See

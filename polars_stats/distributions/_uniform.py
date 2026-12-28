@@ -10,11 +10,12 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _ROOT_ONE_TWELFTH = math.sqrt(ONE_TWELFTH)
 """`1 / sqrt(12)`, multiplied by for the reason `ONE_TWELFTH` is."""
@@ -46,6 +47,42 @@ class Uniform(ContinuousDistribution):
         self._min = coerce_float(min, name="min")
         self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
+                estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
+                instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"line": ["a", "a", "a", "b", "b", "b"], "delay": [0.5, 2.5, 1.0, 3.0, 4.5, 3.5]})
+            >>> df.group_by("line", maintain_order=True).agg(ps.Uniform.fit("delay")).unnest("delay")
+            shape: (2, 3)
+            ┌──────┬─────┬─────┐
+            │ line ┆ min ┆ max │
+            │ ---  ┆ --- ┆ --- │
+            │ str  ┆ f64 ┆ f64 │
+            ╞══════╪═════╪═════╡
+            │ a    ┆ 0.5 ┆ 2.5 │
+            │ b    ┆ 3.0 ┆ 4.5 │
+            └──────┴─────┴─────┘
+        """
+        x = checked_float64(value)
+        low, high = x.min(), x.max()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"min": (low, "finite"), "max": (high, "finite")},
+            support="finite",
+            usable=(high - low).is_between(0, math.inf, closed="none"),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

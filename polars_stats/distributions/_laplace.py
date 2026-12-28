@@ -10,11 +10,12 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _LOG_TWO_E = 1.0 + math.log(2.0)
 """`ln(2 e)`, summed with `log(scale)`: the product `2 e scale` overflows above `scale ~ 3.3e307`, where the entropy is
@@ -43,6 +44,44 @@ class Laplace(ContinuousDistribution):
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``loc`` is the median, ``scale`` the mean absolute deviation from it.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
+                estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
+                instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a", "a", "a", "b", "b", "b"], "error": [-1.0, 0.5, 1.0, 2.0, 3.0, 7.0]})
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Laplace.fit("error")).unnest("error")
+            shape: (2, 3)
+            ┌────────┬─────┬──────────┐
+            │ sensor ┆ loc ┆ scale    │
+            │ ---    ┆ --- ┆ ---      │
+            │ str    ┆ f64 ┆ f64      │
+            ╞════════╪═════╪══════════╡
+            │ a      ┆ 0.5 ┆ 0.666667 │
+            │ b      ┆ 3.0 ┆ 1.666667 │
+            └────────┴─────┴──────────┘
+        """
+        x = checked_float64(value)
+        loc = x.median()
+        scale = deviations(x, loc).abs().mean()
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"loc": (loc, "finite"), "scale": (scale, "positive")},
+            support="finite",
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

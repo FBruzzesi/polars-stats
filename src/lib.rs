@@ -1,5 +1,6 @@
 mod bounds;
 mod distributions;
+mod fit;
 mod interval;
 mod maths;
 mod rng;

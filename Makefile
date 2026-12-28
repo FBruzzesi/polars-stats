@@ -48,5 +48,6 @@ docs-serve: talks
 	uv run --group docs zensical serve
 
 # molab's GitHub preview renders the saved outputs in docs/notebooks/__marimo__/session/; CI fails when they are stale.
+# PYTHONPATH puts this checkout before the released polars-stats that the notebook's own requirements install.
 notebook-snapshot:
-	uv run --with-requirements docs/notebooks/explore.py marimo export session --no-sandbox --force-overwrite docs/notebooks/explore.py
+	PYTHONPATH=$(CURDIR) uv run --with-requirements docs/notebooks/explore.py marimo export session --no-sandbox --force-overwrite docs/notebooks/explore.py

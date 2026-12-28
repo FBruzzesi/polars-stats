@@ -13,9 +13,10 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct, log_ratio
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 _ROOT_IS_SIGMA_BELOW = 1e-8
@@ -48,6 +49,47 @@ class LogNormal(ContinuousDistribution):
         self._mu = coerce_float(mu, name="mu")
         self._sigma = coerce_float(sigma, name="sigma")
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``mu`` and ``sigma`` are the mean and the ``ddof=0`` standard deviation of ``ln(x)``.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
+                ``NaN`` makes the estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one or
+                one that holds a ``0``, instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [1.0, 2.0, 4.0, 10.0, 20.0, 80.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.LogNormal.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────────┬──────────┐
+            │ sensor ┆ mu       ┆ sigma    │
+            │ ---    ┆ ---      ┆ ---      │
+            │ str    ┆ f64      ┆ f64      │
+            ╞════════╪══════════╪══════════╡
+            │ a      ┆ 0.693147 ┆ 0.565952 │
+            │ b      ┆ 3.226781 ┆ 0.864506 │
+            └────────┴──────────┴──────────┘
+        """
+        x = checked_float64(value)
+        mu = x.log().drop_nulls().mean()
+        sigma = log_ratio(x, x.min()).std(ddof=0)
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
+            support="non-negative and finite",
+            outside_support=x < 0,
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

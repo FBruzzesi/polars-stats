@@ -223,14 +223,17 @@ def _checked_int(value: object, *, name: str, expected: str = "an int") -> int:
     raise TypeError(msg)
 
 
-def _checked_seed(seed: object) -> int | None:
-    """A sampler `seed` the kwargs wire can carry, or `None` for OS entropy."""
-    if seed is None:
-        return None
-    if not 0 <= (seed := _checked_int(seed, name="seed", expected="an int or None")) <= _MAX_WIRE_INT:
-        msg = f"seed must be in [0, 2**63), got {seed}"
+def checked_wire_int(value: object, *, name: str, expected: str = "an int") -> int:
+    """A non-negative integer the kwargs wire can carry."""
+    if not 0 <= (number := _checked_int(value, name=name, expected=expected)) <= _MAX_WIRE_INT:
+        msg = f"{name} must be in [0, 2**63), got {number}"
         raise ValueError(msg)
-    return seed
+    return number
+
+
+def _checked_seed(seed: object) -> int | None:
+    """A sampler `seed`, or `None` for OS entropy."""
+    return None if seed is None else checked_wire_int(seed, name="seed", expected="an int or None")
 
 
 def _checked_size(size: object) -> int:
@@ -684,6 +687,19 @@ class _UnivariateDistribution(ABC):
     @abstractmethod
     def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
         """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
+
+    # Hidden from type checkers: they report `fit` where it is not implemented, and let `Binomial.fit` require its `n`.
+    if not TYPE_CHECKING:
+
+        @classmethod
+        def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+            """Maximum-likelihood estimate per group, on the distributions that override this.
+
+            Raises:
+                NotImplementedError: On every other distribution.
+            """
+            msg = f"{cls.__name__}.fit is not implemented"
+            raise NotImplementedError(msg)
 
 
 class DiscreteDistribution(_UnivariateDistribution, ABC):

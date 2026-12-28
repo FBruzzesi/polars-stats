@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Geometric(DiscreteDistribution):
@@ -36,6 +37,41 @@ class Geometric(DiscreteDistribution):
     def __init__(self, p: IntoFloatExpr) -> None:
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct: ``p`` is ``1 / mean``.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 1`` raises
+                ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one, instead of
+                giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"link": ["a", "a", "a", "b", "b", "b"], "attempts": [1, 2, 1, 4, 2, 6]})
+            >>> df.group_by("link", maintain_order=True).agg(ps.Geometric.fit("attempts")).unnest("attempts")
+            shape: (2, 2)
+            ┌──────┬──────┐
+            │ link ┆ p    │
+            │ ---  ┆ ---  │
+            │ str  ┆ f64  │
+            ╞══════╪══════╡
+            │ a    ┆ 0.75 │
+            │ b    ┆ 0.25 │
+            └──────┴──────┘
+        """
+        x = checked_float64(value)
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"p": (1 / x.drop_nulls().mean(), "positive_probability")},
+            support="an integer >= 1",
+            outside_support=(x < 1) | (x != x.floor()),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

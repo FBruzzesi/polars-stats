@@ -115,9 +115,33 @@ pub(crate) fn coerce_f64(input: &Series) -> PolarsResult<Float64Chunked> {
     Ok(input.cast(&DataType::Float64)?.f64()?.clone())
 }
 
+/// The integer counterpart of [`coerce_f64`]. A float dtype is refused even when every value is null,
+/// because a cast would truncate `2.7` to `2`. The strict cast reports values outside the range.
+pub(crate) fn coerce_i64(input: &Series) -> PolarsResult<Int64Chunked> {
+    let dtype = input.dtype();
+    if dtype == &DataType::Null {
+        return Ok(input.cast(&DataType::Int64)?.i64()?.clone());
+    }
+    if !dtype.is_integer() {
+        let msg = format!(
+            "'{}' must be an integer column (Int*, UInt*), got {dtype}: cast it explicitly with \
+             `.cast(pl.Int64)`. Casting it here would silently truncate a fractional value",
+            input.name()
+        );
+        return Err(PolarsError::InvalidOperation(msg.into()));
+    }
+    let cast = input.strict_cast(&DataType::Int64).map_err(|e| {
+        PolarsError::InvalidOperation(
+            format!("'{}' must hold integers that fit in i64: {e}", input.name()).into(),
+        )
+    })?;
+    Ok(cast.i64()?.clone())
+}
+
 /// What one float parameter must satisfy on its own. Every rule spells finiteness because the
 /// `statrs` constructors do not (`Normal::new(0.0, f64::INFINITY)` is `Ok`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Rule {
     Finite,
     Positive,
@@ -127,7 +151,7 @@ pub(crate) enum Rule {
 
 impl Rule {
     #[inline(always)]
-    fn accepts(self, x: f64) -> bool {
+    pub(crate) fn accepts(self, x: f64) -> bool {
         match self {
             Self::Finite => x.is_finite(),
             Self::Positive => x.is_finite() && x > 0.0,

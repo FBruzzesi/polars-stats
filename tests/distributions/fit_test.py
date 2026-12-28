@@ -1,0 +1,350 @@
+"""`fit`: which groups get an estimate, which are null, and which raise.
+
+`tests/scipy_parity/fit_test.py` pins the estimates themselves. Structs are read with `unnest`: before polars 1.20, a
+lazy `agg` followed by a field read fails for any struct.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import polars as pl
+import pytest
+
+from polars_stats import Bernoulli, Binomial, DiscreteUniform, Normal
+from tests._polars_compat import ENGINES, Engine, collect_on
+from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+_NAN = float("nan")
+_BINOMIAL_N = 10
+"""The `n` that the `binomial` row of the registry fits with."""
+
+every_fit = pytest.mark.parametrize(("spec", "case"), FIT_SPECS, ids=[spec.name for spec, _ in FIT_SPECS])
+every_float_fit = pytest.mark.parametrize(
+    ("spec", "case"),
+    [(spec, case) for spec, case in FIT_SPECS if case.dtype == pl.Float64()],
+    ids=[spec.name for spec, case in FIT_SPECS if case.dtype == pl.Float64()],
+)
+either_strict = pytest.mark.parametrize("strict", [False, True], ids=["null", "strict"])
+either_engine = pytest.mark.parametrize("engine", ENGINES)
+
+
+def _frame(case: FitCase, **groups: Sequence[float | None]) -> pl.DataFrame:
+    """One row per value, the groups interleaved so that no context can rely on them being contiguous."""
+    rows = [(i, name, value) for name, values in groups.items() for i, value in enumerate(values)]
+    rows.sort(key=lambda row: row[0])
+    data = {"g": [name for _, name, _ in rows], "x": [value for _, _, value in rows]}
+    return pl.DataFrame(data, schema={"g": pl.String(), "x": case.dtype})
+
+
+def _estimates_by_group(frame: pl.DataFrame, expr: pl.Expr, engine: Engine = "in-memory") -> dict[str, tuple[Any, ...]]:
+    fitted = collect_on(frame.lazy().group_by("g").agg(expr.alias("fit")), engine).unnest("fit")
+    return {name: tuple(params) for name, *params in fitted.rows()}
+
+
+def _estimate(case: FitCase, values: Sequence[float | None], *, strict: bool = False) -> tuple[Any, ...]:
+    return _frame(case, a=values).select(case.fit("x", strict=strict).alias("fit")).unnest("fit").row(0)
+
+
+@every_fit
+def test_the_result_is_a_struct_of_the_constructor_parameters(spec: DistSpec, case: FitCase) -> None:
+    frame = _frame(case, a=case.sample)
+    for expr in (case.fit("x"), case.fit(pl.col("x")), case.fit(pl.col("x") * 1), case.fit(frame["x"])):
+        got = frame.select(expr)
+        assert got.columns == ["x"]
+        assert got.height == 1
+        assert got.schema == frame.lazy().select(expr).collect_schema()
+        assert got.unnest("x").columns == [param.name for param in spec.parameters]
+
+
+@every_fit
+def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    frame = _frame(case, a=case.sample).with_columns(y=pl.when(pl.col("x") < max(case.sample)).then("x"))
+    got = frame.select(case.fit(pl.col("x", "y")))
+    assert got.columns == ["x", "y"]
+    expected = frame.select(case.fit("x"), case.fit("y"))
+    assert expected["x"].item() != expected["y"].item()
+    for name in got.columns:
+        assert got[name].item() == pytest.approx(expected[name].item(), rel=1e-15, abs=0.0)
+    assert frame.select(case.fit(pl.nth(1))).columns == ["x"]
+
+
+@every_fit
+@either_engine
+def test_an_ungrouped_fit_broadcasts_beside_a_column(spec: DistSpec, case: FitCase, engine: Engine) -> None:  # noqa: ARG001
+    frame = _frame(case, a=case.sample)
+    expected = [pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)] * frame.height
+    expr = case.fit("x").alias("fit")
+    assert frame.with_columns(expr).select("fit").unnest("fit").rows() == expected
+    assert collect_on(frame.lazy().select("x", expr), engine).select("fit").unnest("fit").rows() == expected
+
+
+@every_fit
+@either_engine
+@either_strict
+def test_every_context_gives_the_same_estimate(spec: DistSpec, case: FitCase, engine: Engine, *, strict: bool) -> None:  # noqa: ARG001
+    below_max = tuple(value for value in case.sample if value < max(case.sample))
+    groups = {"a": case.sample, "b": below_max, "c": (*case.sample, *case.sample)}
+    frame = _frame(case, **groups)
+    expr = case.fit("x", strict=strict)
+    expected = {name: pytest.approx(_estimate(case, values), rel=1e-15, abs=0.0) for name, values in groups.items()}
+
+    assert _estimates_by_group(frame, expr, engine) == expected
+    over = collect_on(frame.lazy().select("g", expr.over("g").alias("fit")), engine).unnest("fit")
+    assert over["g"].to_list() == frame["g"].to_list()
+    for name, *params in over.rows():
+        assert tuple(params) == expected[name]
+
+
+@every_fit
+@either_engine
+def test_a_group_with_no_estimate_is_null_and_leaves_the_others_alone(
+    spec: DistSpec, case: FitCase, engine: Engine
+) -> None:
+    nulls = (None,) * len(spec.parameters)
+    good = _estimate(case, case.sample)
+    for unusable in (*case.no_estimate, (None, None)):
+        assert _estimate(case, unusable) == nulls
+        frame = _frame(case, good=case.sample, bad=unusable)
+        assert _estimates_by_group(frame, case.fit("x"), engine) == {
+            "good": pytest.approx(good, rel=1e-15, abs=0.0),
+            "bad": nulls,
+        }
+        assert frame.group_by("g").agg(case.fit("x").alias("fit"))["fit"].null_count() == 0
+
+
+@every_fit
+@either_engine
+def test_strict_raises_on_a_group_with_no_estimate_through_every_field(
+    spec: DistSpec, case: FitCase, engine: Engine
+) -> None:
+    fields = [case.fit("x", strict=True).struct.field(param.name) for param in spec.parameters]
+    for unusable in (*case.no_estimate, (None, None)):
+        query = _frame(case, good=case.sample, bad=unusable).lazy()
+        for expr in (case.fit("x", strict=True), *fields):
+            with pytest.raises(pl.exceptions.ComputeError, match=f"{spec.cls.__name__}.fit: .*no .*estimate"):
+                collect_on(query.group_by("g").agg(expr.alias("fit")), engine)
+            with pytest.raises(pl.exceptions.ComputeError, match=f"{spec.cls.__name__}.fit: .*no .*estimate"):
+                collect_on(query.select(expr.over("g").alias("fit")), engine)
+
+
+@every_fit
+@either_engine
+def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> None:
+    empty = _frame(case).lazy()
+    for strict in (False, True):
+        assert collect_on(empty.group_by("g").agg(case.fit("x", strict=strict)), engine).height == 0
+        assert collect_on(empty.select(case.fit("x", strict=strict).over("g")), engine).height == 0
+    assert collect_on(empty.select(case.fit("x")), engine).unnest("x").rows() == [(None,) * len(spec.parameters)]
+    with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+        collect_on(empty.select(case.fit("x", strict=True)), engine)
+
+
+@every_fit
+@either_engine
+def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, engine: Engine) -> None:
+    frame = pl.LazyFrame({"g": [0, 0], "x": [None, None]})
+    nulls = (None,) * len(spec.parameters)
+    assert collect_on(frame.select(case.fit("x")), engine).unnest("x").rows() == [nulls]
+    assert collect_on(frame.group_by("g").agg(case.fit("x")), engine).unnest("x").rows() == [(0, *nulls)]
+
+
+@every_fit
+def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    with_nulls = [None, *(value for x in case.sample for value in (x, None))]
+    assert _estimate(case, with_nulls) == pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)
+
+
+@every_fit
+@either_engine
+@pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
+def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
+    spec: DistSpec, case: FitCase, engine: Engine, *, window: bool
+) -> None:
+    """Up to polars 1.30, `count()` includes the nulls of a column filtered this way."""
+    frame = pl.concat(
+        [
+            _frame(case, a=case.sample, b=case.sample).with_columns(run=pl.lit(1)),
+            _frame(case, a=(*case.sample, None), b=(None, *case.sample, None), empty=(None,)).with_columns(
+                run=pl.lit(2)
+            ),
+        ]
+    )
+    fit = case.fit(pl.col("x").filter(pl.col("run") == pl.col("run").max())).alias("fit")
+    query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
+    estimate = pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)
+    expected = {"a": estimate, "b": estimate, "empty": (None,) * len(spec.parameters)}
+    got = collect_on(query, engine).unnest("fit")
+    assert set(got["g"]) == set(expected)
+    for name, *params in got.rows():
+        assert tuple(params) == expected[name]
+
+
+@every_float_fit
+@either_strict
+@either_engine
+def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: Engine, *, strict: bool) -> None:
+    good = _estimate(case, case.sample)
+    frame = _frame(case, good=case.sample, bad=(*case.sample, _NAN), alone=(_NAN,))
+    got = _estimates_by_group(frame, case.fit("x", strict=strict), engine)
+
+    assert got["good"] == pytest.approx(good, rel=1e-15, abs=0.0)
+    for name in ("bad", "alone"):
+        for param, value in zip(spec.parameters, got[name], strict=True):
+            assert value == _BINOMIAL_N if param.integer else math.isnan(value)
+
+
+@every_float_fit
+@either_strict
+def test_a_value_outside_the_support_raises_through_every_field(spec: DistSpec, case: FitCase, *, strict: bool) -> None:
+    expr = case.fit("x", strict=strict)
+    fields = [expr.struct.field(param.name) for param in spec.parameters]
+    for value in (*case.outside, math.inf, -math.inf):
+        for bad in ((value,), (*case.sample, value), (value, _NAN)):
+            frame = _frame(case, good=case.sample, bad=bad)
+            for part in (expr, *fields):
+                with pytest.raises(pl.exceptions.ComputeError, match=f"{spec.cls.__name__}.fit: every value must be"):
+                    frame.group_by("g").agg(part.alias("fit"))
+                with pytest.raises(pl.exceptions.ComputeError, match=f"{spec.cls.__name__}.fit: every value must be"):
+                    frame.select(part.over("g").alias("fit"))
+
+
+@every_float_fit
+@pytest.mark.parametrize("dtype", [pl.Int64(), pl.UInt32(), pl.Decimal(10, 2), pl.Float32()], ids=str)
+def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtype: pl.DataType) -> None:  # noqa: ARG001
+    """Whole values inside every support, so each dtype holds the same sample."""
+    sample = pl.DataFrame({"x": [1.0, 1.0, 1.0] if case.fit == Bernoulli.fit else [1.0, 2.0, 4.0]})
+    got = sample.select(pl.col("x").cast(dtype)).select(case.fit("x")).unnest("x").row(0)
+    expected = sample.select(case.fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=1e-15, abs=0.0)
+
+
+@every_fit
+@pytest.mark.parametrize("values", [[True, False], ["1", "2"], [date(2020, 1, 1)]], ids=["Boolean", "String", "Date"])
+def test_a_non_numeric_column_raises(spec: DistSpec, case: FitCase, values: list[object]) -> None:  # noqa: ARG001
+    with pytest.raises(pl.exceptions.ComputeError, match=r"'x' must be an? (numeric|integer) column"):
+        pl.DataFrame({"x": values}).select(case.fit("x"))
+
+
+@every_fit
+def test_the_estimate_builds_its_own_distribution(spec: DistSpec, case: FitCase) -> None:
+    """Every group that has an answer is a valid parameterisation, and one with none scores as null."""
+    groups = {"good": case.sample, **{f"bad{i}": bad for i, bad in enumerate(case.no_estimate)}}
+    fitted = _frame(case, **groups).group_by("g").agg(case.fit("x").alias("fit")).unnest("fit")
+    dist = spec.cls(**{param.name: param.name for param in spec.parameters})
+    means = dict(fitted.select("g", mean=dist.mean()).rows())
+    assert [name for name, mean in means.items() if mean is not None] == ["good"]
+
+
+@pytest.mark.parametrize("cls", [spec.cls for spec in ALL_SPECS if spec.fit is None], ids=lambda cls: cls.__name__)
+def test_a_distribution_without_fit_says_so(cls: type) -> None:
+    fit = getattr(cls, "fit")  # noqa: B009  # type checkers see no `fit` here
+    with pytest.raises(NotImplementedError, match=f"{cls.__name__}.fit is not implemented"):
+        fit("x", strict=True)
+
+
+# Facts of one distribution.
+
+
+@either_engine
+def test_many_groups_keep_their_own_estimates(engine: Engine) -> None:
+    """Enough groups for an engine to split them between calls of the plugin."""
+    groups = 20_000
+    frame = pl.DataFrame({"g": range(groups)}).with_columns(x=pl.concat_list("g", pl.col("g") + 2)).explode("x")
+    query = frame.lazy().group_by("g").agg(Normal.fit("x")).sort("g")
+    got = collect_on(query, engine).unnest("x")
+    assert got["mu"].to_list() == [g + 1.0 for g in range(groups)]
+    assert got["sigma"].unique().to_list() == [1.0]
+
+
+def test_a_probability_of_zero_is_an_estimate() -> None:
+    frame = pl.DataFrame({"x": [0, 0]})
+    assert frame.select(Bernoulli.fit("x")).unnest("x").row(0) == (0.0,)
+    assert frame.select(Binomial.fit("x", 10)).unnest("x").row(0) == (10, 0.0)
+
+
+def test_binomial_n() -> None:
+    frame = pl.DataFrame({"x": [0, 4]})
+    assert frame.select(Binomial.fit("x", n=np.int64(10))).unnest("x").row(0) == (10, 0.2)
+    assert frame.select(Binomial.fit("x", 10)).unnest("x").schema["n"] == pl.UInt64
+    assert frame.head(1).select(Binomial.fit("x", 0)).unnest("x").row(0) == (None, None)
+    with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+        frame.head(1).select(Binomial.fit("x", 0, strict=True))
+
+    with pytest.raises(pl.exceptions.ComputeError, match=r"integer in \[0, 3\]"):
+        frame.select(Binomial.fit("x", 3))
+    for n in (-1, 2**63):
+        with pytest.raises(ValueError, match=rf"n must be in \[0, 2\*\*63\), got {n}"):
+            Binomial.fit("x", n)
+    for wrong in (10.0, True, pl.col("n"), "n"):
+        with pytest.raises(TypeError, match="n should be an int"):
+            Binomial.fit("x", wrong)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+def test_binomial_p_never_rounds_above_one() -> None:
+    """The sum of these equal counts rounds to one ulp above their number times `n`."""
+    n = 3_148_202_240_006_066_053
+    assert pl.DataFrame({"x": [n] * 3735}).select(Binomial.fit("x", n)).unnest("x").row(0) == (n, 1.0)
+
+
+@either_engine
+def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
+    """`mean / 49` under `agg` is `49 * (1 / 49)`, one ulp below 1. Two groups, since one group divides exactly."""
+    frame = pl.LazyFrame({"g": [0, 0, 1, 1], "x": [49] * 4})
+    expr = Binomial.fit("x", 49).alias("fit")
+    for query in (frame.group_by("g").agg(expr), frame.select("g", expr.over("g"))):
+        assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
+
+
+def test_discrete_uniform_answers_int64_and_accepts_one_value() -> None:
+    frame = pl.DataFrame({"x": [4]}, schema={"x": pl.Int8()})
+    got = frame.select(DiscreteUniform.fit("x", strict=True)).unnest("x")
+    assert got.row(0) == (4, 4)
+    assert got.dtypes == [pl.Int64, pl.Int64]
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "fits"),
+    [
+        (-1, 2**63 - 3, True),
+        (-1, 2**63 - 2, False),
+        (0, 2**63 - 2, True),
+        (0, 2**63 - 1, False),
+        (1, 2**63 - 1, True),
+        (-(2**63), -2, True),
+        (-(2**63), -1, False),
+    ],
+)
+def test_discrete_uniform_answers_exactly_where_the_constructor_accepts(low: int, high: int, *, fits: bool) -> None:
+    got = pl.DataFrame({"x": [low, high]}).select(DiscreteUniform.fit("x")).unnest("x")
+    assert got.row(0) == ((low, high) if fits else (None, None))
+
+    size = DiscreteUniform(min=low, max=high).support_size
+    if fits:
+        pl.select(size)
+    else:
+        with pytest.raises(pl.exceptions.ComputeError):
+            pl.select(size)
+
+
+@pytest.mark.parametrize("dtype", [pl.Float64(), pl.Float32(), pl.Decimal(10, 2)], ids=str)
+def test_discrete_uniform_refuses_a_non_integer_dtype(dtype: pl.DataType) -> None:
+    with pytest.raises(pl.exceptions.ComputeError, match="'x' must be an integer column"):
+        pl.DataFrame({"x": [1, 2]}).select(pl.col("x").cast(dtype)).select(DiscreteUniform.fit("x"))
+
+
+@either_engine
+@either_strict
+def test_discrete_uniform_refuses_a_value_outside_int64_through_every_field(engine: Engine, *, strict: bool) -> None:
+    frame = pl.LazyFrame({"g": [0, 1], "x": [1, 2**63]}, schema={"g": pl.Int64(), "x": pl.UInt64()})
+    expr = DiscreteUniform.fit("x", strict=strict)
+    for part in (expr, expr.struct.field("min"), expr.struct.field("max")):
+        for query in (frame.group_by("g").agg(part.alias("fit")), frame.select(part.over("g").alias("fit"))):
+            with pytest.raises(pl.exceptions.ComputeError, match="'x' must hold integers that fit in i64"):
+                collect_on(query, engine)

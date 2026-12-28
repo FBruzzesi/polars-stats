@@ -13,11 +13,13 @@ including its own "Regressions from `make audit`" sections, and
 from __future__ import annotations
 
 import math
+import statistics
 import subprocess
 import sys
 from fractions import Fraction
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeVar
 
+import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import binom as scipy_binom
@@ -52,7 +54,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from polars_stats.distributions._base import _UnivariateDistribution
-    from tests._registry import Method, Moment, Regime
+    from tests._registry import Fit, Method, Moment, Regime
 
 DistT = TypeVar("DistT", bound="_UnivariateDistribution")
 
@@ -2910,3 +2912,33 @@ def test_chi_density_holds_at_a_large_dof(regime: Regime) -> None:
     got = pl.DataFrame({"x": xs}).select(log_pdf=dist.log_pdf("x"), pdf=dist.pdf("x"))
     assert got["log_pdf"].to_list() == pytest.approx(expected, rel=0.0, abs=2e-13)
     assert got["pdf"].to_list() == pytest.approx([math.exp(v) for v in expected], rel=2e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(("loc", "scale"), [(1.7e9, 1.0), (1e12, 1e-2)])
+def test_normal_fit_holds_where_the_mean_dwarfs_the_spread(loc: float, scale: float) -> None:
+    """`x.std()` accumulates the rounding of the mean: under `agg` it leaves `sigma` with 3 to 8 digits here. The
+    oracle is exact rational arithmetic.
+    """
+    x = np.random.default_rng(0).normal(loc, scale, size=500).tolist()
+    expected = pytest.approx((statistics.fmean(x), statistics.pstdev(x)), rel=1e-14, abs=0.0)
+    frame = pl.DataFrame({"g": 0, "x": x})
+    assert frame.select(Normal.fit("x")).unnest("x").row(0) == expected
+    assert frame.group_by("g").agg(Normal.fit("x")).unnest("x").row(0)[1:] == expected
+
+
+@pytest.mark.parametrize(
+    ("fit", "x", "expected"),
+    [
+        (Pareto.fit, [0.7, 0.700000000161, 0.700000000497, 0.700000000791], (0.7, 1932367109.1759567)),
+        (LogNormal.fit, [1e6, 1000000.0001, 1000000.0004, 1000000.0009], (13.815510558314275, 3.5000000398996734e-10)),
+        (Pareto.fit, [1e-200, 1e300, 1.0], (1e-200, 0.0018612620652996507)),
+        (LogNormal.fit, [1e-200, 1e300, 1.0], (76.75283643313486, 473.13625967600393)),
+    ],
+    ids=["pareto-near-constant", "lognormal-near-constant", "pareto-ratio-overflows", "lognormal-ratio-overflows"],
+)
+def test_a_fit_on_logarithms_holds_at_both_ends(fit: Fit, x: list[float], expected: tuple[float, float]) -> None:
+    """On nearly constant data, plain logarithms leave the second estimate with about seven digits; on the wide
+    samples `x / min` overflows. Oracled by a 50-digit `mpmath` evaluation.
+    """
+    got = pl.DataFrame({"x": x}).select(fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=1e-14, abs=0.0)

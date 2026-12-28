@@ -24,7 +24,8 @@ One frozen `DistSpec` per distribution, holding its class, whether it is `contin
 constructor keyword, a column in the shared contract frame, and a type), a `hypothesis` strategy, one `example`
 parameterisation, the evaluation window, the support `bounds`, a discriminating `on_support_point`, the recorded
 `sample` dtype, the finite out-of-domain `invalid` table, and the family's mass field (`integration_bounds` for a
-continuous row, `support` for a discrete one).
+continuous row, `support` for a discrete one). A class with a `fit` also has a `FitCase`: its samples with an estimate,
+with none, and outside the support.
 
 [`conftest.py`](conftest.py) delivers it: a test that requests the `spec` fixture runs once per distribution, and
 `dist` hangs off it. `contract_frame` and `single_row_frame` are standalone fixtures over the registry's own
@@ -74,6 +75,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |
 | `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check; `sample_series` length, name and dtype at `size` 0 and 1, and one draw per position rather than one draw repeated |
 | `seeded_draws_test.py` | seeded `sample` / `samples` output matches the committed `seeded_draws.txt` (integers exactly, floats to a relative `1e-12` for libm rounding); regenerating it to change an existing line is a breaking change, adding a new distribution's lines is not |
+| `fit_test.py` | `fit` gives one struct per group in every context; bad data raises, a `NaN` gives `NaN`, and a group with no estimate is null or raises under `strict` |
 | `broadcast_test.py` | length-1 and over-long inputs, in `select` and in partition contexts |
 | `identities_test.py` | algebraic reductions between distributions, and a distribution's own symmetry |
 | `precision_test.py` | numerical-regime facts with no shared contract and no scipy oracle |
@@ -90,7 +92,8 @@ stays a bespoke test; it never becomes a registry field.
 One table-driven module per distribution. Each lists its methods as `Case` rows and runs them through the shared
 harness in [`_harness.py`](scipy_parity/_harness.py), which compares every method against the matching `scipy.stats`
 attribute across a parameter grid. Adding a method is one row; the comparison mechanics (grid selection, Boolean→float
-casting, tolerance) are not re-implemented.
+casting, tolerance) are not re-implemented. `fit_test.py` is the exception: it compares the `fit` of every distribution
+that has one, without the harness.
 
 Tolerances follow the *upstream implementation*, not aspiration: closed-form methods hold the default absolute `1e-12`,
 and methods routed through `erf`/`erfc` or a binary-search `inverse_cdf` pass a relaxed per-`Case` tolerance (the

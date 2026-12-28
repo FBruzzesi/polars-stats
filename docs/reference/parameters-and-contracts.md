@@ -216,6 +216,35 @@ column first, so it reports that column in both cases.
 range. Every other distribution has finite moments wherever its parameters are valid. The reasons for the two answers
 are in [Design notes](../explanation/design.md#moments-that-are-undefined-return-null-divergent-ones-return-inf).
 
+## Fit
+
+[`fit`](index.md#fit) takes one numeric column, with the dtype rule of [Accepted inputs](#accepted-inputs).
+`DiscreteUniform.fit` needs an integer dtype. It drops nulls. For each group, the first case that applies decides the
+result:
+
+| Situation | Behaviour |
+|---|---|
+| A value outside the support, or an infinite value | `ComputeError`, fails the whole evaluation |
+| A `NaN` | `NaN` in every estimated field; the `n` of `Binomial` stays |
+| No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` (off by default, unlike in `cast`) |
+| Any other group | the estimates |
+
+These groups have no estimate:
+
+* a group that is empty or all null;
+* a constant group, for `Laplace`, `LogNormal`, `Normal`, `Pareto` and `Uniform`;
+* a group of zeros, for `Exponential` and `Poisson`;
+* a group that holds a `0`, for `LogNormal`: `0` is in the support, but `ln(0)` is not finite;
+* every group, for `Binomial` with `n = 0`;
+* a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
+* a group whose width overflows `Int64`, for `DiscreteUniform`.
+
+`fit` reads its input more than once. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
+again at each read, and the fields then describe different samples. Give it a seed, or put it in a column first.
+
+`Binomial.fit` checks `n` when you call it: `TypeError` for anything but one integer, and `ValueError` outside
+`[0, 2**63 - 1]`.
+
 ## Related
 
 * [Handle nulls and errors](../how-to/nulls-and-errors.md): what to do about each of these cases.

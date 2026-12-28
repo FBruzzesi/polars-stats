@@ -103,8 +103,15 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
-A `confidence` column takes the same route through `interval_tail`, the one plugin that belongs to no distribution. It
-raises outside `[0, 1]` and returns the tail mass that `interval` passes to `_ppf` and `_isf`.
+Five plugins belong to no distribution:
+
+* `interval_tail` takes a `confidence` column. It raises outside `[0, 1]` and returns the tail mass that `interval`
+  passes to `_ppf` and `_isf`.
+* `bounds_struct` joins two bounds into the struct that `interval` and `support` return with `as_struct=True`.
+* `checked_f64` and `checked_i64` cast the sample that `fit` reads, and raise on a dtype that is not numeric or not
+  integer.
+* `fit_struct` turns the estimates of each group into the struct that `fit` returns. Polars aggregations compute the
+  estimates, but they cannot raise, so this plugin applies the rules for bad data and for groups with no estimate.
 
 ## Sampling
 

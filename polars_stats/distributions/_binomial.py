@@ -2,20 +2,22 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+import polars as pl
+
 from polars_stats.distributions._base import (
     DiscreteDistribution,
     as_float64,
+    checked_wire_int,
     coerce_count,
     coerce_float,
     scalar_float,
     scalar_int,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
-    import polars as pl
-
-    from polars_stats._typing import DistributionName, IntoFloatExpr, IntoIntExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr, IntoIntExpr, NumpyInteger
 
 
 class Binomial(DiscreteDistribution):
@@ -48,6 +50,48 @@ class Binomial(DiscreteDistribution):
         self._n = coerce_count(n, name="n")
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(n=scalar_int(n), p=scalar_float(p))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, n: int | NumpyInteger, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct: ``p`` is ``mean / n``, and ``n`` is returned as given.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a value that is not an integer in ``[0, n]`` raises
+                ``ComputeError``. A ``NaN`` makes ``p`` ``NaN``.
+            n: Number of trials, one Python or numpy integer in ``[0, 2**63 - 1]``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or any at ``n = 0``) instead
+                of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"batch": ["a", "a", "a", "b", "b", "b"], "passed": [7, 9, 8, 4, 6, 5]})
+            >>> df.group_by("batch", maintain_order=True).agg(ps.Binomial.fit("passed", n=10)).unnest("passed")
+            shape: (2, 3)
+            ┌───────┬─────┬─────┐
+            │ batch ┆ n   ┆ p   │
+            │ ---   ┆ --- ┆ --- │
+            │ str   ┆ u64 ┆ f64 │
+            ╞═══════╪═════╪═════╡
+            │ a     ┆ 10  ┆ 0.8 │
+            │ b     ┆ 10  ┆ 0.5 │
+            └───────┴─────┴─────┘
+        """
+        trials = checked_wire_int(n, name="n")
+        x = checked_float64(value)
+        successes = x.drop_nulls()
+        # Not `mean / n`: polars multiplies by `1 / n`, which gives less than 1 for 49 successes of 49.
+        # `len`, not `count`: up to polars 1.30, `count` includes the nulls of a column filtered on an aggregate.
+        p = successes.sum() / (successes.len() * float(trials))
+        p = p.clip(upper_bound=1.0)  # A sum of large counts can round above `len * n`.
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"n": (pl.lit(trials, dtype=pl.UInt64()), None), "p": (p, "probability")},
+            support=f"an integer in [0, {trials}]",
+            outside_support=(x < 0) | (x > float(trials)) | (x != x.floor()),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

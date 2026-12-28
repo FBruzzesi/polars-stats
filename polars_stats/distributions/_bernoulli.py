@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Bernoulli(DiscreteDistribution):
@@ -30,6 +31,42 @@ class Bernoulli(DiscreteDistribution):
     def __init__(self, p: IntoFloatExpr) -> None:
         self._p = coerce_float(p, name="p")
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct: ``p`` is the mean.
+
+        Arguments:
+            value: A numeric column; cast a ``Boolean`` one first. Nulls are dropped, and a value other than ``0``
+                and ``1`` raises ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on an empty group instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "a", "b", "b", "b", "b"], "failed": [0, 1, 0, 0, 1, 1, 0, 1]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Bernoulli.fit("failed")).unnest("failed")
+            shape: (2, 2)
+            ┌────────┬──────┐
+            │ sensor ┆ p    │
+            │ ---    ┆ ---  │
+            │ str    ┆ f64  │
+            ╞════════╪══════╡
+            │ a      ┆ 0.25 │
+            │ b      ┆ 0.75 │
+            └────────┴──────┘
+        """
+        x = checked_float64(value)
+        return fit_struct(
+            cls.__name__,
+            x,
+            {"p": (x.drop_nulls().mean(), "probability")},
+            support="0 or 1",
+            outside_support=(x != 0) & (x != 1),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -48,7 +48,8 @@ this library's own forms where it does not.
 * **A much smaller catalogue**: scipy has more than a hundred distributions, and this library has a short list. It has
     no multivariate distributions and no hypothesis tests. The [catalogue](../reference/index.md#catalogue) shows what
     is available, and it is still growing.
-* **No estimation API**: there is no `fit`; you write the estimator as a Polars expression.
+* **Estimation for part of the catalogue**: [`fit`](../reference/index.md#fit) covers the distributions whose
+    maximum-likelihood estimate has a closed form. For the others, you write the estimator as a Polars expression.
 * **No `loc` / `scale` shims**: to shift or scale an arbitrary distribution, transform the values yourself.
 * **An FFI boundary per method call**: even a closed-form `mean()` makes one round trip into Rust, to keep parameter
     validation uniform.
