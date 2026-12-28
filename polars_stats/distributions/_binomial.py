@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+import polars as pl
+
 from polars_stats.distributions._base import (
+    _MAX_WIRE_INT,
     DiscreteDistribution,
     _checked_int,
     as_float64,
@@ -15,8 +18,6 @@ from polars_stats.distributions._base import (
 from polars_stats.distributions._fit import checked_float64, fit_struct
 
 if TYPE_CHECKING:
-    import polars as pl
-
     from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr, IntoIntExpr, NumpyInteger
 
 
@@ -59,8 +60,8 @@ class Binomial(DiscreteDistribution):
             value: A numeric column. Nulls are dropped, and a value that is not an integer in ``[0, n]`` raises
                 ``ComputeError``. A ``NaN`` makes ``p`` ``NaN``.
             n: Number of trials, one Python or numpy integer in ``[0, 2**63 - 1]``.
-            strict: Whether a group with no estimate (empty, or any at ``n = 0``) raises ``ComputeError`` instead of
-                giving null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or any at ``n = 0``) instead
+                of giving null fields.
 
         Examples:
             >>> import polars as pl
@@ -77,17 +78,19 @@ class Binomial(DiscreteDistribution):
             │ b     ┆ 10  ┆ 0.5 │
             └───────┴─────┴─────┘
         """
-        trials = _checked_int(n, name="n")
+        if not 0 <= (trials := _checked_int(n, name="n")) <= _MAX_WIRE_INT:
+            msg = f"n must be in [0, 2**63), got {trials}"
+            raise ValueError(msg)
         x = checked_float64(value)
-        # Not `mean / n`, which polars computes as `mean * (1 / n)`: that gives `p < 1` where every count is 49 of 49.
-        # Clipped, because the sum of large counts can round above `count * n`.
+        # Polars computes `mean / n` as `mean * (1 / n)`, which is below 1 where every count is 49 of 49. The clip is
+        # for a sum of large counts, which can round above `len * n`.
         # `len`, not `count`: up to polars 1.30, `count` includes the nulls of a column filtered on an aggregate.
         counts = x.drop_nulls()
         p = (counts.sum() / (counts.len() * float(trials))).clip(upper_bound=1.0)
         return fit_struct(
             cls.__name__,
             x,
-            {"n": (coerce_count(trials, name="n"), None), "p": (p, "probability")},
+            {"n": (pl.lit(trials, dtype=pl.UInt64()), None), "p": (p, "probability")},
             support=f"an integer in [0, {trials}]",
             outside_support=(x < 0) | (x > float(trials)) | (x != x.floor()),
             strict=strict,

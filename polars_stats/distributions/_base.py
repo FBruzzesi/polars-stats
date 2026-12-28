@@ -685,7 +685,7 @@ class _UnivariateDistribution(ABC):
     def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
         """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
 
-    # Hidden from type checkers, so that they still report the call, and `Binomial.fit` can require its `n`.
+    # Hidden from type checkers: they report `fit` where it is not implemented, and let `Binomial.fit` require its `n`.
     if not TYPE_CHECKING:
 
         @classmethod

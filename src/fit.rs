@@ -3,8 +3,7 @@ use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
-use crate::distributions::discrete_uniform::coerce_bound;
-use crate::distributions::{align_inputs, coerce_f64, Rule};
+use crate::distributions::{align_inputs, coerce_f64, coerce_i64, Rule};
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
@@ -15,7 +14,7 @@ fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
 /// The integer counterpart of [`checked_f64`].
 #[polars_expr(output_type=Int64)]
 fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
-    Ok(coerce_bound(&inputs[0])?.into_series())
+    Ok(coerce_i64(&inputs[0])?.into_series())
 }
 
 /// Mirrored by `FitKwargs` in `_fit.py`.
@@ -50,7 +49,7 @@ fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field>
     ))
 }
 
-/// One struct of parameters per group, from the inputs `(outside_support, has_nan, usable, *parameters)`.
+/// One struct of parameters per group, from the inputs `(has_outside, has_nan, usable, *estimates)`.
 ///
 /// In order: a value outside the support raises, a `NaN` makes the estimates `NaN`, and a group that is not usable or
 /// has an estimate its rule refuses is null in every field, or raises under `strict`.
@@ -60,9 +59,9 @@ fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field>
 fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     let inputs = align_inputs(inputs)?;
-    let (outside_support, has_nan) = (inputs[0].bool()?, inputs[1].bool()?);
+    let (has_outside, has_nan) = (inputs[0].bool()?, inputs[1].bool()?);
     polars_ensure!(
-        !outside_support.any(),
+        !has_outside.any(),
         ComputeError: "{}.fit: every value must be {}", kwargs.distribution, kwargs.support
     );
 
@@ -81,9 +80,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
             None => input.clone(),
         });
     }
-    let is_filled = &has_estimate.fill_null_with_values(false)? | has_nan;
+    let has_values = &has_estimate.fill_null_with_values(false)? | has_nan;
     polars_ensure!(
-        !kwargs.strict || is_filled.all(),
+        !kwargs.strict || has_values.all(),
         ComputeError:
         "{}.fit: a group has no maximum-likelihood estimate, because it is empty or its values do not determine \
          valid parameters; strict=False answers null for it",
@@ -93,9 +92,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     let fields = kwargs.parameters.iter().zip(&values);
     let fields = fields.map(|(parameter, value)| {
         let null = Series::full_null(PlSmallStr::EMPTY, 1, value.dtype());
-        let field = value.zip_with(&is_filled, &null)?;
+        let field = value.zip_with(&has_values, &null)?;
         Ok(field.with_name(parameter.name.as_str().into()))
     });
     let fields = fields.collect::<PolarsResult<Vec<_>>>()?;
-    Ok(StructChunked::from_series(name, is_filled.len(), fields.iter())?.into_series())
+    Ok(StructChunked::from_series(name, has_values.len(), fields.iter())?.into_series())
 }

@@ -7,7 +7,7 @@ use rand::distr::Distribution;
 use statrs::distribution::DiscreteUniform;
 
 use crate::distributions::{
-    align_inputs, coerce_f64, param_keyed, params_are_constant, value_keyed_scalar,
+    align_inputs, coerce_f64, coerce_i64, param_keyed, params_are_constant, value_keyed_scalar,
     value_keyed_ternary, PairDomain,
 };
 use crate::rng::{
@@ -17,7 +17,7 @@ use crate::rng::{
 
 /// `min == max` is the legitimate one-point mass. Every closed form divides by the count
 /// `max - min + 1`, so it must fit `i64`; the width is computed in `i128` so the check cannot wrap.
-/// The bounds have no rule of their own: an integer column is one by dtype, through [`coerce_bound`].
+/// The bounds have no rule of their own: an integer column is one by dtype, through [`coerce_i64`].
 struct Bounds;
 
 impl PairDomain for Bounds {
@@ -39,32 +39,6 @@ fn build_dist(min: i64, max: i64) -> PolarsResult<DiscreteUniform> {
 
 fn check_params(min: &Int64Chunked, max: &Int64Chunked) -> PolarsResult<()> {
     Bounds::check_columns(min, max)
-}
-
-/// A bound column, or a sample to fit, as `Int64`: the signed counterpart of binomial's `coerce_n`.
-/// A float dtype is refused rather than cast (a cast would truncate `2.7` to `2`); the strict cast
-/// reports values outside the range. A `Null`-dtype column widens to all-null so null-in-null-out
-/// holds; the dtype gate stays column-level, so a float column is refused even when every value in
-/// it is null.
-pub(crate) fn coerce_bound(bound: &Series) -> PolarsResult<Int64Chunked> {
-    let dtype = bound.dtype();
-    if dtype == &DataType::Null {
-        return Ok(bound.cast(&DataType::Int64)?.i64()?.clone());
-    }
-    if !dtype.is_integer() {
-        let msg = format!(
-            "'{}' must be an integer column (Int*, UInt*), got {dtype}: cast it explicitly with \
-             `.cast(pl.Int64)`. Casting it here would silently truncate a fractional value",
-            bound.name()
-        );
-        return Err(PolarsError::InvalidOperation(msg.into()));
-    }
-    let cast = bound.strict_cast(&DataType::Int64).map_err(|e| {
-        PolarsError::InvalidOperation(
-            format!("'{}' must hold integers that fit in i64: {e}", bound.name()).into(),
-        )
-    })?;
-    Ok(cast.i64()?.clone())
 }
 
 /// Constant parameters, deserialised once per call; every `_scalar` twin builds once through here.
@@ -359,7 +333,7 @@ where
     Body: Fn(&Support, Point) -> Option<f64>,
 {
     if params_are_constant(inputs) {
-        let (min, max) = (coerce_bound(&inputs[1])?, coerce_bound(&inputs[2])?);
+        let (min, max) = (coerce_i64(&inputs[1])?, coerce_i64(&inputs[2])?);
         check_params(&min, &max)?;
         if let Some((min, max)) = min.get(0).zip(max.get(0)) {
             return point_keyed_scalar(&inputs[0], min, max, body);
@@ -367,8 +341,8 @@ where
     }
 
     let inputs = align_inputs(inputs)?;
-    let min = coerce_bound(&inputs[1])?;
-    let max = coerce_bound(&inputs[2])?;
+    let min = coerce_i64(&inputs[1])?;
+    let max = coerce_i64(&inputs[2])?;
     check_params(&min, &max)?;
 
     let out: Float64Chunked = match coerce_points(&inputs[0])? {
@@ -443,8 +417,8 @@ fn discreteuniform_ln_sf(inputs: &[Series]) -> PolarsResult<Series> {
 fn discreteuniform_ppf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_ternary(
         inputs,
-        coerce_bound,
-        coerce_bound,
+        coerce_i64,
+        coerce_i64,
         check_params,
         |min, max| Ok(Support::new(min, max)),
         ppf_value,
@@ -455,8 +429,8 @@ fn discreteuniform_ppf(inputs: &[Series]) -> PolarsResult<Series> {
 fn discreteuniform_isf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_ternary(
         inputs,
-        coerce_bound,
-        coerce_bound,
+        coerce_i64,
+        coerce_i64,
         check_params,
         |min, max| Ok(Support::new(min, max)),
         isf_value,
@@ -530,13 +504,9 @@ fn discreteuniform_isf_scalar(
 /// The support count `N = max - min + 1` as `Float64`, which the Python moments divide by.
 #[polars_expr(output_type=Float64)]
 fn discreteuniform_range(inputs: &[Series]) -> PolarsResult<Series> {
-    param_keyed(
-        inputs,
-        coerce_bound,
-        coerce_bound,
-        check_params,
-        |lo, hi| Ok((i128::from(hi) - i128::from(lo) + 1) as f64),
-    )
+    param_keyed(inputs, coerce_i64, coerce_i64, check_params, |lo, hi| {
+        Ok((i128::from(hi) - i128::from(lo) + 1) as f64)
+    })
 }
 
 #[inline]
@@ -549,8 +519,8 @@ fn discreteuniform_sample(inputs: &[Series], kwargs: SampleKwargs) -> PolarsResu
     sample_per_row_ternary(
         inputs,
         kwargs,
-        coerce_bound,
-        coerce_bound,
+        coerce_i64,
+        coerce_i64,
         check_params,
         build_dist,
         draw,
@@ -580,8 +550,8 @@ fn discreteuniform_samples(inputs: &[Series], kwargs: SamplesKwargs) -> PolarsRe
     samples_per_row_ternary(
         inputs,
         kwargs,
-        coerce_bound,
-        coerce_bound,
+        coerce_i64,
+        coerce_i64,
         check_params,
         build_dist,
         draw,

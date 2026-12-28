@@ -8,10 +8,9 @@ from polars.plugins import register_plugin_function
 from polars_stats.distributions._base import _LIB, as_expr
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from typing import TypedDict
 
-    from polars_stats._typing import IntoExprColumn, ParameterRule
+    from polars_stats._typing import Estimates, FitFunction, IntoExprColumn, ParameterRule
 
     class ParameterKwargs(TypedDict):
         name: str
@@ -26,18 +25,20 @@ if TYPE_CHECKING:
         parameters: list[ParameterKwargs]
 
 
+def _row_plugin(function_name: FitFunction, value: IntoExprColumn) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=_LIB, function_name=function_name, args=(as_expr(value),), is_elementwise=True
+    )
+
+
 def checked_float64(value: IntoExprColumn) -> pl.Expr:
     """`value` as `Float64`, raising `ComputeError` on a non-numeric dtype, which a polars cast would reinterpret."""
-    return register_plugin_function(
-        plugin_path=_LIB, function_name="checked_f64", args=(as_expr(value),), is_elementwise=True
-    )
+    return _row_plugin("checked_f64", value)
 
 
 def checked_int64(value: IntoExprColumn) -> pl.Expr:
     """`value` as `Int64`, raising `ComputeError` on a non-integer dtype and on a value that does not fit."""
-    return register_plugin_function(
-        plugin_path=_LIB, function_name="checked_i64", args=(as_expr(value),), is_elementwise=True
-    )
+    return _row_plugin("checked_i64", value)
 
 
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
@@ -55,7 +56,7 @@ def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
 def fit_struct(  # noqa: PLR0913
     distribution: str,
     x: pl.Expr,
-    parameters: Mapping[str, tuple[pl.Expr, ParameterRule | None]],
+    parameters: Estimates,
     *,
     support: str,
     outside_support: pl.Expr | None = None,
@@ -67,16 +68,15 @@ def fit_struct(  # noqa: PLR0913
     Arguments:
         distribution: The class name, for the messages.
         x: The sample, through `checked_float64` or `checked_int64`, nulls included.
-        parameters: One value per group for each constructor parameter, and the rule the constructor applies to it.
-            Without a rule the value is returned as given, also beside a `NaN`.
+        parameters: The estimate of each constructor parameter.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
         usable: What a group needs besides estimates that pass their rules.
         strict: Whether a group with no estimate raises.
     """
-    invalid = x.is_infinite()
+    is_outside = x.is_infinite()
     if outside_support is not None:
-        invalid = (invalid | outside_support) & x.is_not_nan()
+        is_outside = (is_outside | outside_support) & x.is_not_nan()
     kwargs: FitKwargs = {
         "distribution": distribution,
         "support": support,
@@ -87,10 +87,10 @@ def fit_struct(  # noqa: PLR0913
         plugin_path=_LIB,
         function_name="fit_struct",
         args=(
-            invalid.any(),
+            is_outside.any(),
             x.is_nan().any(),
             pl.lit(value=True) if usable is None else usable,
-            *(value for value, _ in parameters.values()),
+            *(estimate for estimate, _ in parameters.values()),
         ),
         kwargs=dict(kwargs),
         is_elementwise=True,

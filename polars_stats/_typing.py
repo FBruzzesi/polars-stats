@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from typing import Literal, Protocol
 
     import polars as pl
@@ -74,5 +75,14 @@ if TYPE_CHECKING:
 
     PluginFunction: TypeAlias = ValueFunction | SamplerFunction | ParamFunction
 
+    FitFunction: TypeAlias = Literal["checked_f64", "checked_i64"]
+    """Row-level plugins that only `fit` calls, with no distribution prefix."""
+
     ParameterRule: TypeAlias = Literal["finite", "positive", "probability", "positive_probability"]
     """What a constructor accepts for one float parameter, named as the Rust `Rule`."""
+
+    Estimates: TypeAlias = Mapping[str, tuple[pl.Expr, ParameterRule | None]]
+    """One value per group for each constructor parameter, and the rule the constructor applies to it.
+
+    Without a rule the value is returned as given, also beside a `NaN`.
+    """
