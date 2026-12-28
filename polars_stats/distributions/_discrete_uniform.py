@@ -52,8 +52,8 @@ class DiscreteUniform(DiscreteDistribution):
 
         Arguments:
             value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
-            strict: Whether a group with no estimate (empty, or with a width ``max - min + 1`` that overflows
-                ``Int64``) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or with a width
+                ``max - min + 1`` that overflows ``Int64``) instead of giving null fields.
 
         Examples:
             >>> import polars as pl

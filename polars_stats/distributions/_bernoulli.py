@@ -39,7 +39,7 @@ class Bernoulli(DiscreteDistribution):
         Arguments:
             value: A numeric column; cast a ``Boolean`` one first. Nulls are dropped, and a value other than ``0``
                 and ``1`` raises ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether to raise ``ComputeError`` on an empty group instead of giving null fields.
 
         Examples:
             >>> import polars as pl

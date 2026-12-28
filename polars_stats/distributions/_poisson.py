@@ -44,8 +44,8 @@ class Poisson(DiscreteDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 0`` raises
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty or all ``0``) raises ``ComputeError`` instead of giving
-                null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one of zeros,
+                instead of giving null fields.
 
         Examples:
             >>> import polars as pl

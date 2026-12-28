@@ -55,8 +55,8 @@ class Uniform(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
                 estimates ``NaN``.
-            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving
-                null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
+                instead of giving null fields.
 
         Examples:
             >>> import polars as pl

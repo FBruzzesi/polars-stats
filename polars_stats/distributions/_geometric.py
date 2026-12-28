@@ -45,7 +45,8 @@ class Geometric(DiscreteDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 1`` raises
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one, instead of
+                giving null fields.
 
         Examples:
             >>> import polars as pl

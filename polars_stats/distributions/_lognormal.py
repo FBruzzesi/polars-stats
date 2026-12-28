@@ -59,8 +59,8 @@ class LogNormal(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
                 ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
-                instead of giving null fields.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one or
+                one that holds a ``0``, instead of giving null fields.
 
         Examples:
             >>> import polars as pl

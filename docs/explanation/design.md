@@ -198,8 +198,9 @@ compute, so `interval(95)` is a mistake. A `q` outside `[0, 1]` is data, and `pp
 makes the same distinction: `norm.ppf(1.5)` is `nan` and `norm.interval(1.5)` raises.
 
 `fit` separates the same two cases. A value outside the support contradicts the distribution that you chose, so it
-raises. A group with too few distinct values contradicts nothing: it is a normal result of grouping real data, and one
-such group must not stop the estimates of the others. Its fields are null, and `strict=True` makes it raise.
+raises. A group with no estimate, such as one with a single distinct value, contradicts nothing: it is a normal result
+of grouping real data, and it must not stop the estimates of the others. Its fields are null, and `strict=True` makes it
+raise.
 
 ### Moments that are undefined return null; divergent ones return `+inf`
 

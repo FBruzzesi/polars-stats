@@ -26,8 +26,8 @@ print(df.with_columns(density=ps.Normal().pdf("x")))
 ```
 
 A null *parameter* has the same effect: that row's result is null, and no error is raised. You see this when you
-[estimate parameters](#fit-groups-that-have-no-estimate), because a group with too few rows has no estimate. The rule has no exceptions. A null
-parameter makes the row null even where the evaluation point alone would give the answer; see
+[estimate parameters](#fit-groups-that-have-no-estimate), because a group with too few rows has no estimate. The rule has
+no exceptions. A null parameter makes the row null even where the evaluation point alone would give the answer; see
 [Reference / Parameters and contracts](../reference/parameters-and-contracts.md#nulls-nans-and-errors).
 
 ## Read an undefined moment
