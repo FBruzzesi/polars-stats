@@ -66,7 +66,7 @@ class LikelihoodEquations(NamedTuple):
 
     family: EquationFamily
     parameters: tuple[str, ...]
-    """Constructor parameters, in the order in which the family's Rust solve returns them."""
+    """In the order in which the family's Rust solve returns them."""
     statistics: tuple[pl.Expr, ...]
     """In the order in which the family's Rust solve reads them."""
 
@@ -91,19 +91,19 @@ def beta_equations(
 def fit_struct(  # noqa: PLR0913
     distribution: str,
     x: pl.Expr,
-    parameters: Estimates | LikelihoodEquations,
+    estimates: Estimates | LikelihoodEquations,
     *,
     support: str,
     outside_support: pl.Expr | None = None,
     usable: pl.Expr | None = None,
     strict: bool,
 ) -> pl.Expr:
-    """The result of a `fit`: one struct of `parameters` per group, named after `x`.
+    """The result of a `fit`: one struct of parameters per group, named after `x`.
 
     Arguments:
         distribution: The class name, for the messages.
         x: The sample, through `checked_float64` or `checked_int64`, nulls included.
-        parameters: The estimate of each constructor parameter, or the equations to solve for them.
+        estimates: One per constructor parameter, or the equations to solve for them.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
         usable: What a group needs besides estimates that pass their rules.
@@ -112,19 +112,19 @@ def fit_struct(  # noqa: PLR0913
     is_outside = x.is_infinite()
     if outside_support is not None:
         is_outside = (is_outside | outside_support) & x.is_not_nan()
-    fields: list[ParameterKwargs]
-    if isinstance(parameters, LikelihoodEquations):
-        family, inputs = parameters.family, parameters.statistics
-        fields = [{"name": name, "rule": "positive"} for name in parameters.parameters]
+    parameters: list[ParameterKwargs]
+    if isinstance(estimates, LikelihoodEquations):
+        family, inputs = estimates.family, estimates.statistics
+        parameters = [{"name": name, "rule": "positive"} for name in estimates.parameters]
     else:
-        family, inputs = None, tuple(estimate for estimate, _ in parameters.values())
-        fields = [{"name": name, "rule": rule} for name, (_, rule) in parameters.items()]
+        family, inputs = None, tuple(estimate for estimate, _ in estimates.values())
+        parameters = [{"name": name, "rule": rule} for name, (_, rule) in estimates.items()]
     kwargs: FitKwargs = {
         "distribution": distribution,
         "support": support,
         "strict": strict,
         "equations": family,
-        "parameters": fields,
+        "parameters": parameters,
     }
     return register_plugin_function(
         plugin_path=_LIB,

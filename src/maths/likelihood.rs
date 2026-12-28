@@ -19,7 +19,7 @@ const TRIGAMMA_SERIES: [f64; 7] = [
 ];
 
 /// `ln z - psi(z)`, which falls from `inf` to `0` between `1 / z` and `1 / (2z)`, and `z psi'(z) - 1`, how fast it falls
-/// in `ln z`. The second is only Newton's slope: its rounding costs steps, not digits. For `z > 0`.
+/// in `ln z`. The second is only Newton's slope: an error in it costs steps, not digits. For `z > 0`.
 fn digamma_gap(z: f64) -> (f64, f64) {
     let mut shifted = z;
     let (mut reciprocals, mut squared_reciprocals) = (0.0, 0.0);
@@ -116,14 +116,14 @@ impl BetaStatistics {
         }
     }
 
-    /// `(share of a, share of b, ln(share of a / mean) - shift)` at a shift. For a `mean` up to `1/2`, past which
-    /// `ln_total` cancels against the shift.
+    /// `a / (a + b)`, `b / (a + b)` and `ln(b / (a + b) / complement_mean)` at a shift. For a `mean` up to `1/2`, past
+    /// which the logarithm cancels against the shift.
     fn shares(&self, shift: f64) -> (f64, f64, f64) {
-        let ln_total = (self.mean * shift.exp_m1()).ln_1p();
+        let ln_ratio_b = -(self.mean * shift.exp_m1()).ln_1p();
         (
-            self.mean * (shift - ln_total).exp(),
-            self.complement_mean * (-ln_total).exp(),
-            -ln_total,
+            self.mean * (shift + ln_ratio_b).exp(),
+            self.complement_mean * ln_ratio_b.exp(),
+            ln_ratio_b,
         )
     }
 
@@ -131,9 +131,8 @@ impl BetaStatistics {
     /// `[inf, inf]` where their sum exceeds `f64`, `[NaN, NaN]` where Newton does not settle.
     ///
     /// The equations are `psi(a) - psi(a + b) = mean(ln x)` and its mirror image in `b`. For large shapes they nearly
-    /// coincide, so Newton runs on their difference and on their mean weighted by the shares of `a` and `b` in `a + b`.
-    /// Its unknowns are `ln(a + b)` and `shift = logit(a / (a + b)) - logit(mean)`, which is small there and so keeps the
-    /// digits that tell the equations apart.
+    /// coincide, so Newton runs on their difference and on their average weighted by the shares of `a` and `b`. Its
+    /// unknowns are `ln(a + b)` and `shift = logit(a / (a + b)) - logit(mean)`, whose digits tell the equations apart.
     pub(crate) fn shapes(&self) -> [f64; 2] {
         if self.mean > self.complement_mean {
             let [b, a] = self.mirrored().shapes();
@@ -142,7 +141,7 @@ impl BetaStatistics {
         let mut shift = 0.0;
         let mut ln_size = -(2.0 * self.spread()).ln();
         for _ in 0..MAX_BETA_STEPS {
-            let (share_a, share_b, ln_scale) = self.shares(shift);
+            let (share_a, share_b, ln_ratio_b) = self.shares(shift);
             let size = ln_size.exp();
             if size.is_infinite() {
                 return [f64::INFINITY; 2];
@@ -153,22 +152,22 @@ impl BetaStatistics {
             let (gap_size, fall_size) = digamma_gap(size);
 
             let difference = shift + (self.log_gap - self.complement_log_gap) - (gap_a - gap_b);
-            let weighted_mean = share_a * shift
-                + ln_scale
+            let average = share_a * shift
+                + ln_ratio_b
                 + share_a * self.log_gap
                 + share_b * self.complement_log_gap
                 - (share_a * gap_a + share_b * gap_b - gap_size);
 
             let difference_by_shift = 1.0 + share_b * fall_a + share_a * fall_b;
             let difference_by_size = fall_a - fall_b;
-            let mean_by_shift = share_a * share_b * (difference + difference_by_size);
-            let mean_by_size = share_a * fall_a + share_b * fall_b - fall_size;
+            let average_by_shift = share_a * share_b * (difference + difference_by_size);
+            let average_by_size = share_a * fall_a + share_b * fall_b - fall_size;
             let determinant =
-                difference_by_shift * mean_by_size - mean_by_shift * difference_by_size;
+                difference_by_shift * average_by_size - average_by_shift * difference_by_size;
             let shift_step =
-                (weighted_mean * difference_by_size - difference * mean_by_size) / determinant;
+                (average * difference_by_size - difference * average_by_size) / determinant;
             let size_step =
-                (difference * mean_by_shift - weighted_mean * difference_by_shift) / determinant;
+                (difference * average_by_shift - average * difference_by_shift) / determinant;
 
             let longest = shift_step.abs().max(size_step.abs());
             let fraction = (LONGEST_BETA_STEP / longest).min(1.0);

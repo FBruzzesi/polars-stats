@@ -235,7 +235,7 @@ These groups have no estimate:
 * a constant group, for `Beta`, `Gamma`, `InverseGamma`, `Laplace`, `LogNormal`, `Normal`, `Pareto` and `Uniform`;
 * a group of zeros, for `Exponential` and `Poisson`;
 * a group that holds a `0`, for `Beta`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `LogNormal`, or a `1`, for
-    `Beta`: the value is in the support, but its logarithm, or that of `1 - x`, is not finite;
+    `Beta`: the value does not raise, but its logarithm, or that of `1 - x`, is not finite;
 * every group, for `Binomial` with `n = 0`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.

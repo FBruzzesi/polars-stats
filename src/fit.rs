@@ -25,8 +25,8 @@ fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
 
 /// `d - ln(1 + d)` from `d` and `1 + d`, which keeps the digits of `1 + d` near `0`.
 ///
-/// A plugin, so that both terms share one read of `d`: on the streaming engine two reads of the mean in it can differ in
-/// the last digit.
+/// A plugin, because it reads `d` once: on the streaming engine, two reads of a mean can differ in the last digit.
+/// Both inputs are row-level: given a group's mean itself, polars would call the plugin once per group.
 #[polars_expr(output_type=Float64)]
 fn log_gap_term(inputs: &[Series]) -> PolarsResult<Series> {
     let inputs = align_inputs(inputs)?;
@@ -60,10 +60,10 @@ impl EquationFamily {
                     [shape, shape / mean]
                 })
             }),
-            Self::ChiSquared => solve_groups(distribution, statistics, |[mean_ln_half]| {
-                mean_ln_half
+            Self::ChiSquared => solve_groups(distribution, statistics, |[mean_ln_half_x]| {
+                mean_ln_half_x
                     .is_finite()
-                    .then(|| [2.0 * inverse_digamma(mean_ln_half)])
+                    .then(|| [2.0 * inverse_digamma(mean_ln_half_x)])
             }),
             Self::Beta => solve_groups(
                 distribution,
@@ -75,8 +75,8 @@ impl EquationFamily {
                         log_gap,
                         complement_log_gap,
                     };
-                    // Next to `1` the gap of `x` rounds to `0`, so only the weighted sum of the gaps is tested. Next to
-                    // `0` the mean of `1 - x` rounds to `1`. A mean past `1` can hang `digamma_gap`.
+                    // Next to `1` the gap of `x` rounds to `0`, so only the spread is tested. Next to `0` the mean of
+                    // `1 - x` rounds to `1`. A mean past `1` can hang `digamma_gap`.
                     let is_solvable = Rule::PositiveProbability.accepts(mean)
                         && Rule::PositiveProbability.accepts(complement_mean)
                         && is_positive(statistics.spread());
@@ -94,8 +94,8 @@ fn is_positive(statistic: f64) -> bool {
 /// Below this many groups, handing the solves to the thread pool costs more than it saves.
 const PARALLEL_SOLVE_MIN_GROUPS: usize = 1024;
 
-/// One column per parameter, from `solve` on each group's statistics: `None` where they have no solution, which gives
-/// `NaN`, and `NaN` where the iteration did not settle, which raises.
+/// One column per parameter. `solve` answers `None` where the statistics have no solution, which gives `NaN`, and `NaN`
+/// where its iteration did not settle, which raises.
 fn solve_groups<const STATISTICS: usize, const PARAMETERS: usize>(
     distribution: &str,
     statistics: &[Series],
