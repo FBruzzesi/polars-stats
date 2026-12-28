@@ -92,7 +92,8 @@ stays a bespoke test; it never becomes a registry field.
 One table-driven module per distribution. Each lists its methods as `Case` rows and runs them through the shared
 harness in [`_harness.py`](scipy_parity/_harness.py), which compares every method against the matching `scipy.stats`
 attribute across a parameter grid. Adding a method is one row; the comparison mechanics (grid selection, Boolean→float
-casting, tolerance) are not re-implemented.
+casting, tolerance) are not re-implemented. `fit_test.py` is the exception: it compares the `fit` of every distribution
+that has one, without the harness.
 
 Tolerances follow the *upstream implementation*, not aspiration: closed-form methods hold the default absolute `1e-12`,
 and methods routed through `erf`/`erfc` or a binary-search `inverse_cdf` pass a relaxed per-`Case` tolerance (the

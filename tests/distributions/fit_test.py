@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from datetime import date
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -16,8 +15,7 @@ import polars as pl
 import pytest
 
 from polars_stats import Bernoulli, Binomial, DiscreteUniform
-from polars_stats.distributions._fit import checked_float64
-from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
+from tests._polars_compat import ENGINES, Engine, collect_on
 from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
@@ -61,15 +59,19 @@ def test_the_result_is_a_struct_of_the_constructor_parameters(spec: DistSpec, ca
         got = frame.select(expr)
         assert got.columns == ["x"]
         assert got.height == 1
+        assert got.schema == frame.lazy().select(expr).collect_schema()
         assert got.unnest("x").columns == [param.name for param in spec.parameters]
 
 
 @every_fit
 def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
-    frame = _frame(case, a=case.sample).with_columns(y=pl.col("x").reverse())
+    frame = _frame(case, a=case.sample).with_columns(y=pl.when(pl.col("x") < max(case.sample)).then("x"))
     got = frame.select(case.fit(pl.col("x", "y")))
     assert got.columns == ["x", "y"]
-    assert got.row(0) == frame.select(case.fit("x"), case.fit("y")).row(0)
+    expected = frame.select(case.fit("x"), case.fit("y"))
+    assert expected["x"].item() != expected["y"].item()
+    for name in got.columns:
+        assert got[name].item() == pytest.approx(expected[name].item(), rel=1e-15, abs=0.0)
     assert frame.select(case.fit(pl.nth(1))).columns == ["x"]
 
 
@@ -87,7 +89,8 @@ def test_an_ungrouped_fit_broadcasts_beside_a_column(spec: DistSpec, case: FitCa
 @either_engine
 @either_strict
 def test_every_context_gives_the_same_estimate(spec: DistSpec, case: FitCase, engine: Engine, *, strict: bool) -> None:  # noqa: ARG001
-    groups = {"a": case.sample, "b": case.sample[1:], "c": (*case.sample, *case.sample)}
+    below_max = tuple(value for value in case.sample if value < max(case.sample))
+    groups = {"a": case.sample, "b": below_max, "c": (*case.sample, *case.sample)}
     frame = _frame(case, **groups)
     expr = case.fit("x", strict=strict)
     expected = {name: pytest.approx(_one(case, values), rel=1e-15, abs=0.0) for name, values in groups.items()}
@@ -139,6 +142,8 @@ def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> 
         assert collect_on(empty.group_by("g").agg(case.fit("x", strict=strict)), engine).height == 0
         assert collect_on(empty.select(case.fit("x", strict=strict).over("g")), engine).height == 0
     assert collect_on(empty.select(case.fit("x")), engine).unnest("x").rows() == [(None,) * len(spec.parameters)]
+    with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+        collect_on(empty.select(case.fit("x", strict=True)), engine)
 
 
 @every_fit
@@ -221,9 +226,9 @@ def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtyp
 
 
 @every_fit
-@pytest.mark.parametrize("values", [[True, False], ["1", "2"]], ids=["Boolean", "String"])
+@pytest.mark.parametrize("values", [[True, False], ["1", "2"], [date(2020, 1, 1)]], ids=["Boolean", "String", "Date"])
 def test_a_non_numeric_column_raises(spec: DistSpec, case: FitCase, values: list[object]) -> None:  # noqa: ARG001
-    with pytest.raises(pl.exceptions.ComputeError, match=r"numeric column|integer column"):
+    with pytest.raises(pl.exceptions.ComputeError, match=r"'x' must be an? (numeric|integer) column"):
         pl.DataFrame({"x": values}).select(case.fit("x"))
 
 
@@ -258,7 +263,7 @@ def test_binomial_n() -> None:
     with pytest.raises(pl.exceptions.ComputeError, match=r"integer in \[0, 3\]"):
         frame.select(Binomial.fit("x", 3))
     for n in (-1, 2**63):
-        with pytest.raises(ValueError, match="n must be"):
+        with pytest.raises(ValueError, match=rf"n must be in \[0, 2\*\*63\), got {n}"):
             Binomial.fit("x", n)
     for wrong in (10.0, True, pl.col("n"), "n"):
         with pytest.raises(TypeError, match="n should be an int"):
@@ -326,25 +331,3 @@ def test_discrete_uniform_refuses_a_value_outside_int64_through_every_field(engi
         for query in (frame.group_by("g").agg(part.alias("fit")), frame.select(part.over("g").alias("fit"))):
             with pytest.raises(pl.exceptions.ComputeError, match="'x' must hold integers that fit in i64"):
                 collect_on(query, engine)
-
-
-@pytest.mark.parametrize(
-    "series",
-    [
-        pl.Series("x", [1, None], dtype=pl.Int64),
-        pl.Series("x", [1, None], dtype=pl.UInt64),
-        pl.Series("x", [Decimal("1.00"), None], dtype=pl.Decimal(10, 2)),
-        pl.Series("x", [1.0, None], dtype=pl.Float32),
-        pl.Series("x", [None, None], dtype=pl.Null),
-    ],
-    ids=lambda s: str(s.dtype),
-)
-def test_checked_float64_casts_a_numeric_column(series: pl.Series) -> None:
-    got = series.to_frame().select(checked_float64(pl.col("x")))["x"]
-    assert_series_equal(got, series.cast(pl.Float64))
-
-
-@pytest.mark.parametrize("values", [[True], ["1.5"], [date(2020, 1, 1)]], ids=str)
-def test_checked_float64_refuses_a_non_numeric_column(values: list[object]) -> None:
-    with pytest.raises(pl.exceptions.ComputeError, match="'x' must be a numeric column"):
-        pl.DataFrame({"x": values}).select(checked_float64(pl.col("x")))
