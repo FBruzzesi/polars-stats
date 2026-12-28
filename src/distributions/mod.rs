@@ -115,9 +115,8 @@ pub(crate) fn coerce_f64(input: &Series) -> PolarsResult<Float64Chunked> {
     Ok(input.cast(&DataType::Float64)?.f64()?.clone())
 }
 
-/// The integer counterpart of [`coerce_f64`], and the signed one of binomial's `coerce_n`. A float
-/// dtype is refused rather than cast (a cast would truncate `2.7` to `2`), even when every value is
-/// null. A `Null`-typed column becomes all-null, and the strict cast reports values outside the range.
+/// The integer counterpart of [`coerce_f64`]. A float dtype is refused even when every value is null,
+/// because a cast would truncate `2.7` to `2`. The strict cast reports values outside the range.
 pub(crate) fn coerce_i64(input: &Series) -> PolarsResult<Int64Chunked> {
     let dtype = input.dtype();
     if dtype == &DataType::Null {

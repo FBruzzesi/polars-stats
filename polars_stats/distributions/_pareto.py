@@ -77,7 +77,7 @@ class Pareto(ContinuousDistribution):
         """
         x = checked_float64(value)
         scale = x.min()
-        shape = 1 / log_ratio(x, scale).drop_nulls().mean()
+        shape = 1 / log_ratio(x, scale).mean()
         return fit_struct(
             cls.__name__,
             x,

@@ -5,10 +5,9 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import (
-    _MAX_WIRE_INT,
     DiscreteDistribution,
-    _checked_int,
     as_float64,
+    checked_wire_int,
     coerce_count,
     coerce_float,
     scalar_float,
@@ -78,15 +77,13 @@ class Binomial(DiscreteDistribution):
             │ b     ┆ 10  ┆ 0.5 │
             └───────┴─────┴─────┘
         """
-        if not 0 <= (trials := _checked_int(n, name="n")) <= _MAX_WIRE_INT:
-            msg = f"n must be in [0, 2**63), got {trials}"
-            raise ValueError(msg)
+        trials = checked_wire_int(n, name="n")
         x = checked_float64(value)
-        # Polars computes `mean / n` as `mean * (1 / n)`, which is below 1 where every count is 49 of 49. The clip is
-        # for a sum of large counts, which can round above `len * n`.
+        successes = x.drop_nulls()
+        # Not `mean / n`: polars multiplies by `1 / n`, which gives less than 1 for 49 successes of 49.
         # `len`, not `count`: up to polars 1.30, `count` includes the nulls of a column filtered on an aggregate.
-        counts = x.drop_nulls()
-        p = (counts.sum() / (counts.len() * float(trials))).clip(upper_bound=1.0)
+        p = successes.sum() / (successes.len() * float(trials))
+        p = p.clip(upper_bound=1.0)  # A sum of large counts can round above `len * n`.
         return fit_struct(
             cls.__name__,
             x,

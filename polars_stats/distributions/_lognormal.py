@@ -81,7 +81,7 @@ class LogNormal(ContinuousDistribution):
         """
         x = checked_float64(value)
         mu = x.log().drop_nulls().mean()
-        sigma = log_ratio(x, x.min()).drop_nulls().std(ddof=0)
+        sigma = log_ratio(x, x.min()).std(ddof=0)
         return fit_struct(
             cls.__name__,
             x,

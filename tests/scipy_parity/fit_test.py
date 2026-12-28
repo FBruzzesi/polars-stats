@@ -97,9 +97,7 @@ _DISCRETE = {
 
 @pytest.mark.parametrize("name", _DISCRETE)
 def test_a_discrete_fit_maximises_the_scipy_likelihood(name: str) -> None:
-    """scipy's discrete distributions have no `fit`. The likelihood tells only that the formula is the right one: it is
-    too flat at its maximum to resolve the last digits.
-    """
+    """The likelihood is too flat at its maximum to resolve the last digits, so the formula pins those."""
     case = _DISCRETE[name]
     x = case.source.rvs(size=200, random_state=0)
     estimate = _fit(case.fit("x"), x)[-1]
