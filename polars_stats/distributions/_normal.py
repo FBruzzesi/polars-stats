@@ -84,6 +84,8 @@ class Normal(ContinuousDistribution):
             x,
             {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
             support="finite",
+            # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
+            usable=sigma >= 2.0**-511,
             strict=strict,
         )
 
