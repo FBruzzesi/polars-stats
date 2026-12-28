@@ -141,8 +141,9 @@ print(
 
 Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There are three differences:
 
-* `scipy` also estimates `loc`, unless you fix it. For `lognorm`, `expon` and `pareto`, pass `floc=0` to estimate the
-    same parameters as `polars-stats`.
+* `scipy` also estimates `loc` and `scale`, unless you fix them. To estimate the same parameters as `polars-stats`, pass
+    `floc=0` for `lognorm`, `expon`, `pareto`, `gamma` and `invgamma`, and `floc=0, fscale=1` for `beta`, `chi2` and
+    `chi`. `gamma` returns a scale, which is `1 / rate`.
 * `scipy`'s discrete distributions have no `fit`; the classes here do.
 * `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`.
 

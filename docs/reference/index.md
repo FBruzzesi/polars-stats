@@ -93,12 +93,16 @@ integral diverges is **`+inf`**. Both still raise on an invalid parameter; see
 
 `fit(value, *, strict=False)` is a classmethod that returns the maximum-likelihood estimate of a sample, as one
 `Struct` `pl.Expr` with a field per constructor parameter. It is an aggregation: one struct per group in
-`group_by().agg()` and `over()`, and one row in `select`. These distributions have it, because their estimate has a
-closed form:
+`group_by().agg()` and `over()`, and one row in `select`. These distributions have it:
 
 | Distribution | Estimate |
 |---|---|
+| `Beta` | `a` and `b` solve `digamma(a) - digamma(a + b) = mean(ln(x))` and `digamma(b) - digamma(a + b) = mean(ln(1 - x))` |
+| `Chi` | `dof` solves `digamma(dof / 2) = mean(ln(x**2 / 2))` |
+| `ChiSquared` | `dof` solves `digamma(dof / 2) = mean(ln(x / 2))` |
 | `Exponential` | `rate = 1 / mean` |
+| `Gamma` | `shape` solves `ln(shape) - digamma(shape) = ln(mean) - mean(ln(x))`, and `rate = shape / mean` |
+| `InverseGamma` | the `Gamma` estimate of `1 / x`, whose `rate` is the `scale` |
 | `Laplace` | `loc` is the median, `scale` the mean absolute deviation from it |
 | `LogNormal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation of `ln(x)` |
 | `Normal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation |
@@ -110,7 +114,8 @@ closed form:
 | `Geometric` | `p = 1 / mean` |
 | `Poisson` | `rate` is the mean |
 
-On any other distribution, `fit` raises `NotImplementedError`.
+Where the table gives an equation, `fit` solves it numerically: it takes no starting value and no tolerance. On any
+other distribution, `fit` raises `NotImplementedError`.
 
 The struct has the name of its input, and an input of several columns, such as a selector, gives one struct each. What
 happens to nulls, `NaN` and a group with no estimate is in

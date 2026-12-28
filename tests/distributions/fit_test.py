@@ -14,12 +14,15 @@ import numpy as np
 import polars as pl
 import pytest
 
-from polars_stats import Bernoulli, Binomial, DiscreteUniform, Normal
-from tests._polars_compat import ENGINES, Engine, collect_on
+from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma, Normal
+from polars_stats.distributions._fit import beta_equations, fit_struct
+from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
 from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from tests._registry import Fit
 
 _NAN = float("nan")
 _BINOMIAL_N = 10
@@ -71,7 +74,7 @@ def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> 
     expected = frame.select(case.fit("x"), case.fit("y"))
     assert expected["x"].item() != expected["y"].item()
     for name in got.columns:
-        assert got[name].item() == pytest.approx(expected[name].item(), rel=1e-15, abs=0.0)
+        assert got[name].item() == pytest.approx(expected[name].item(), rel=case.rel, abs=0.0)
     assert frame.select(case.fit(pl.nth(1))).columns == ["x"]
 
 
@@ -79,7 +82,7 @@ def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> 
 @either_engine
 def test_an_ungrouped_fit_broadcasts_beside_a_column(spec: DistSpec, case: FitCase, engine: Engine) -> None:  # noqa: ARG001
     frame = _frame(case, a=case.sample)
-    expected = [pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)] * frame.height
+    expected = [pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)] * frame.height
     expr = case.fit("x").alias("fit")
     assert frame.with_columns(expr).select("fit").unnest("fit").rows() == expected
     assert collect_on(frame.lazy().select("x", expr), engine).select("fit").unnest("fit").rows() == expected
@@ -93,7 +96,7 @@ def test_every_context_gives_the_same_estimate(spec: DistSpec, case: FitCase, en
     groups = {"a": case.sample, "b": below_max, "c": (*case.sample, *case.sample)}
     frame = _frame(case, **groups)
     expr = case.fit("x", strict=strict)
-    expected = {name: pytest.approx(_estimate(case, values), rel=1e-15, abs=0.0) for name, values in groups.items()}
+    expected = {name: pytest.approx(_estimate(case, values), rel=case.rel, abs=0.0) for name, values in groups.items()}
 
     assert _estimates_by_group(frame, expr, engine) == expected
     over = collect_on(frame.lazy().select("g", expr.over("g").alias("fit")), engine).unnest("fit")
@@ -113,7 +116,7 @@ def test_a_group_with_no_estimate_is_null_and_leaves_the_others_alone(
         assert _estimate(case, unusable) == nulls
         frame = _frame(case, good=case.sample, bad=unusable)
         assert _estimates_by_group(frame, case.fit("x"), engine) == {
-            "good": pytest.approx(good, rel=1e-15, abs=0.0),
+            "good": pytest.approx(good, rel=case.rel, abs=0.0),
             "bad": nulls,
         }
         assert frame.group_by("g").agg(case.fit("x").alias("fit"))["fit"].null_count() == 0
@@ -156,9 +159,28 @@ def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, e
 
 
 @every_fit
+@either_engine
+@pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
+def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, window: bool) -> None:
+    """Some polars versions ignore the filter in `agg` where a scalar is on the left of the column."""
+    leaked = case.outside[0] if case.outside else max(case.sample) + 1
+    kept = _frame(case, a=case.sample, b=case.sample).with_columns(keep=pl.lit(value=True))
+    dropped = _frame(case, a=(leaked,), b=(leaked, leaked), emptied=(leaked,)).with_columns(keep=pl.lit(value=False))
+    frame = pl.concat([dropped, kept, dropped])
+    fit = case.fit(pl.col("x").filter("keep")).alias("fit")
+    query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
+    estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
+    expected = {"a": estimate, "b": estimate, "emptied": (None,) * len(spec.parameters)}
+    got = collect_on(query, engine).unnest("fit")
+    assert set(got["g"]) == set(expected)
+    for name, *params in got.rows():
+        assert tuple(params) == expected[name]
+
+
+@every_fit
 def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
     with_nulls = [None, *(value for x in case.sample for value in (x, None))]
-    assert _estimate(case, with_nulls) == pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)
+    assert _estimate(case, with_nulls) == pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
 
 
 @every_fit
@@ -178,7 +200,7 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
     )
     fit = case.fit(pl.col("x").filter(pl.col("run") == pl.col("run").max())).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
-    estimate = pytest.approx(_estimate(case, case.sample), rel=1e-15, abs=0.0)
+    estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
     expected = {"a": estimate, "b": estimate, "empty": (None,) * len(spec.parameters)}
     got = collect_on(query, engine).unnest("fit")
     assert set(got["g"]) == set(expected)
@@ -194,7 +216,7 @@ def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: E
     frame = _frame(case, good=case.sample, bad=(*case.sample, _NAN), alone=(_NAN,))
     got = _estimates_by_group(frame, case.fit("x", strict=strict), engine)
 
-    assert got["good"] == pytest.approx(good, rel=1e-15, abs=0.0)
+    assert got["good"] == pytest.approx(good, rel=case.rel, abs=0.0)
     for name in ("bad", "alone"):
         for param, value in zip(spec.parameters, got[name], strict=True):
             assert value == _BINOMIAL_N if param.integer else math.isnan(value)
@@ -218,11 +240,16 @@ def test_a_value_outside_the_support_raises_through_every_field(spec: DistSpec, 
 @every_float_fit
 @pytest.mark.parametrize("dtype", [pl.Int64(), pl.UInt32(), pl.Decimal(10, 2), pl.Float32()], ids=str)
 def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtype: pl.DataType) -> None:  # noqa: ARG001
-    """Whole values inside every support, so each dtype holds the same sample."""
-    sample = pl.DataFrame({"x": [1.0, 1.0, 1.0] if case.fit == Bernoulli.fit else [1.0, 2.0, 4.0]})
+    """Values that every dtype holds exactly. The only integers in the support of `Beta` have no estimate."""
+    values = [1.0, 2.0, 4.0]
+    if case.fit == Bernoulli.fit:
+        values = [1.0, 1.0, 1.0]
+    elif case.fit == Beta.fit:
+        values = [0.0, 1.0, 1.0] if dtype.is_integer() else [0.25, 0.5, 0.75]
+    sample = pl.DataFrame({"x": values})
     got = sample.select(pl.col("x").cast(dtype)).select(case.fit("x")).unnest("x").row(0)
     expected = sample.select(case.fit("x")).unnest("x").row(0)
-    assert got == pytest.approx(expected, rel=1e-15, abs=0.0)
+    assert got == (expected if None in expected else pytest.approx(expected, rel=case.rel, abs=0.0))
 
 
 @every_fit
@@ -300,6 +327,114 @@ def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
     expr = Binomial.fit("x", 49).alias("fit")
     for query in (frame.group_by("g").agg(expr), frame.select("g", expr.over("g"))):
         assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
+
+
+@pytest.mark.parametrize(
+    ("fit", "value", "expected"),
+    [
+        (ChiSquared.fit, 3.0, 3.946740703565799),
+        (ChiSquared.fit, 1e-300, 0.0028948007503366302),
+        (Chi.fit, 3.0, 9.981581666870564),
+    ],
+    ids=["ChiSquared", "ChiSquared-tiny", "Chi"],
+)
+def test_one_value_determines_the_degrees_of_freedom(fit: Fit, value: float, expected: float) -> None:
+    """Oracled by a 40-digit `mpmath` solve."""
+    dof = pl.DataFrame({"x": [value]}).select(fit("x", strict=True)).unnest("x").item()
+    assert dof == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize("fit", [Gamma.fit, ChiSquared.fit, Beta.fit], ids=["Gamma", "ChiSquared", "Beta"])
+def test_many_groups_give_the_estimates_of_few(fit: Fit) -> None:
+    """Past 1024 groups the equations are solved in parallel."""
+    x = np.random.default_rng(0).uniform(size=9000)
+    x[0] = 0.0
+    frame = pl.DataFrame({"g": np.arange(9000) // 3, "x": x})
+    expr = fit("x").alias("fit")
+    many = frame.group_by("g", maintain_order=True).agg(expr)
+    few = [part.group_by("g", maintain_order=True).agg(expr) for part in frame.iter_slices(1500)]
+    assert_series_equal(many["fit"], pl.concat(few)["fit"], check_exact=True)
+    assert set(many["fit"][0].values()) == {None}
+
+
+@either_strict
+@pytest.mark.parametrize(
+    "x",
+    [[5.0, 6.0], [27.13550324531869, 27.13550324531869, 27.135503245318684, 27.135503245318695]],
+    ids=["apart", "adjacent"],
+)
+def test_beta_names_the_support_where_every_value_is_above_it(x: list[float], *, strict: bool) -> None:
+    """A solve that raised on the statistics of such a sample would hide this message."""
+    with pytest.raises(pl.exceptions.ComputeError, match=r"Beta.fit: every value must be in \[0, 1\]"):
+        pl.DataFrame({"x": x}).select(Beta.fit("x", strict=strict))
+
+
+@either_engine
+@pytest.mark.parametrize(
+    ("fit", "value", "size"),
+    [
+        (Gamma.fit, 1.3964440549519452, 100_003),
+        (InverseGamma.fit, 9.136280215049446, 3),
+        (Beta.fit, 0.7, 7),
+    ],
+    ids=["Gamma", "InverseGamma", "Beta"],
+)
+def test_constant_data_whose_mean_rounds_has_no_estimate(fit: Fit, value: float, size: int, engine: Engine) -> None:
+    """The mean of these copies is an ulp off on one engine or both, which leaves a positive spread."""
+    frame = pl.LazyFrame({"g": 0, "x": [value] * size})
+    got = collect_on(frame.group_by("g").agg(fit("x").alias("fit")), engine).unnest("fit")
+    assert got.row(0) == (0, None, None)
+
+
+@pytest.mark.parametrize("fit", [Gamma.fit, InverseGamma.fit, Beta.fit], ids=["Gamma", "InverseGamma", "Beta"])
+def test_nearly_constant_data_reads_its_deviations_once(fit: Fit) -> None:
+    """Two reads of one streaming mean can differ in the last digit, which a shape of `1e8` turns into `1e-8`. It
+    depends on the sample and on the run, hence the many columns.
+    """
+    samples = 0.3 * np.random.default_rng(0).gamma(1e8, 1e-8, size=(1000, 200))
+    query = pl.LazyFrame(samples).select(fit(pl.all()))
+    expected, got = (collect_on(query, engine) for engine in ("in-memory", "streaming"))
+    for name in expected.columns:
+        assert got[name].item() == pytest.approx(expected[name].item(), rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize("unit", [1e-200, 1e200])
+def test_gamma_shape_does_not_depend_on_the_unit(unit: float) -> None:
+    frame = pl.DataFrame({"x": [1.5, 0.25, 3.0, 2.0]}).with_columns(scaled=pl.col("x") * unit)
+    shape, scaled = (frame.select(Gamma.fit(name)).unnest(name)["shape"].item() for name in ("x", "scaled"))
+    assert scaled == pytest.approx(shape, rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("fit", "x"),
+    [
+        (Gamma.fit, [1e-200, 1e300]),
+        (Gamma.fit, [1.7e308, 1.0e308]),
+        (InverseGamma.fit, [5e-324, 1.0]),
+        (Chi.fit, [1e200, 1e300]),
+        (Beta.fit, [1e-320, 2e-320]),
+    ],
+    ids=[
+        "gamma-ratio-underflows",
+        "gamma-mean-overflows",
+        "inversegamma-reciprocal-overflows",
+        "chi-dof-overflows",
+        "beta-b-overflows",
+    ],
+)
+def test_a_solve_whose_steps_leave_float64_gives_null(fit: Fit, x: list[float]) -> None:
+    fitted = pl.DataFrame({"x": x}).select(fit("x")).unnest("x")
+    assert set(fitted.row(0)) == {None}
+
+
+def test_statistics_of_no_sample_raise_instead_of_giving_null() -> None:
+    """The one way to a solve that does not converge: an input whose reads differ, so that the statistics disagree."""
+    equations = beta_equations(
+        mean=pl.lit(0.45), complement_mean=pl.lit(0.86), gap=pl.lit(-1.16), complement_gap=pl.lit(0.61)
+    )
+    fit = fit_struct("Beta", pl.lit(0.5), equations, support="in [0, 1]", strict=False)
+    with pytest.raises(pl.exceptions.ComputeError, match=r"Beta.fit: .*did not converge.*unseeded random input"):
+        pl.select(fit)
 
 
 def test_discrete_uniform_answers_int64_and_accepts_one_value() -> None:

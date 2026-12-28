@@ -235,6 +235,7 @@ class FitCase:
         outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
         no_estimate: Non-empty samples inside the support with no usable estimate.
         dtype: The dtype `sample` is carried in.
+        rel: How closely two evaluations of one sample agree. A solve amplifies the last digit of its aggregates.
     """
 
     fit: Fit
@@ -242,6 +243,7 @@ class FitCase:
     outside: tuple[float, ...] = ()
     no_estimate: tuple[tuple[float, ...], ...] = ()
     dtype: PolarsDataType = pl.Float64()  # noqa: RUF009  # a dtype instance is immutable
+    rel: float = 1e-15
 
 
 @dataclass(frozen=True)
@@ -836,6 +838,13 @@ _GAMMA = DistSpec(
     ),
     # Out to seven standard deviations above the mean, where `sf` is below `1e-4` at `shape = 2`.
     integration_bounds=lambda p: (0.0, (p[0] + 7.0 * sqrt(p[0])) / p[1]),
+    fit=FitCase(
+        Gamma.fit,
+        sample=(1.5, 0.25, 3.0, 2.0),
+        outside=(-1.0,),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
+        rel=1e-13,
+    ),
 )
 
 _CHISQUARED = DistSpec(
@@ -858,6 +867,9 @@ _CHISQUARED = DistSpec(
     ),
     # Out to seven standard deviations above the mean, where `sf` is below `1e-4` at `dof = 4`.
     integration_bounds=lambda p: (0.0, p[0] + 7.0 * sqrt(2.0 * p[0])),
+    fit=FitCase(
+        ChiSquared.fit, sample=(1.5, 0.25, 3.0, 2.0), outside=(-1.0,), no_estimate=((0.0,), (0.0, 1.0, 2.0)), rel=1e-13
+    ),
 )
 
 _INVERSE_GAMMA = DistSpec(
@@ -883,6 +895,13 @@ _INVERSE_GAMMA = DistSpec(
     # Out to 45 standard deviations above the mean, which by Cantelli's inequality leaves under `1 / 2000` of the
     # mass, half the tolerance, however heavy the tail.
     integration_bounds=lambda p: (0.0, p[1] / (p[0] - 1.0) * (1.0 + 45.0 / sqrt(p[0] - 2.0))),
+    fit=FitCase(
+        InverseGamma.fit,
+        sample=(1.5, 0.25, 3.0, 2.0),
+        outside=(-1.0,),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
+        rel=1e-13,
+    ),
 )
 
 
@@ -907,6 +926,9 @@ _CHI = DistSpec(
     ),
     # Out to eleven standard deviations above the mean, where `sf` is below `1e-19` across `param_strategy`.
     integration_bounds=lambda p: (0.0, sqrt(p[0]) + 8.0),
+    fit=FitCase(
+        Chi.fit, sample=(1.5, 0.25, 3.0, 2.0), outside=(-1.0,), no_estimate=((0.0,), (0.0, 1.0, 2.0)), rel=1e-13
+    ),
 )
 
 
@@ -932,6 +954,13 @@ _BETA = DistSpec(
         InvalidCase("b=-1", (2.0, -1.0), "b must be"),
     ),
     integration_bounds=lambda _: (0.0, 1.0),
+    fit=FitCase(
+        Beta.fit,
+        sample=(0.5, 0.25, 0.75, 0.625),
+        outside=(-1.0, 1.5),
+        no_estimate=((0.2,), (0.1, 0.1, 0.1), (0.0, 0.25, 0.5), (0.25, 0.5, 1.0)),
+        rel=1e-13,
+    ),
 )
 
 NON_FINITE = {"NaN": float("nan"), "inf": inf, "-inf": -inf}

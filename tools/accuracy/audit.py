@@ -1487,21 +1487,25 @@ def students_t_ln_standard_density(dof: mp.mpf, t: mp.mpf) -> mp.mpf:
 STUDENTS_T_QUAD_FROM = 1e4
 """From this `dof` the far tail is [`students_t_far_by_quadrature`]: `betainc`'s `z -> 1` transform then sums two
 terms of size `x^-(dof / 2)` that cancel, past any working precision it will raise to (it gives up at `dof = 1e6`).
-The two oracles agree to `2e-28` at `dof = 1e3` and `1e4` from `|t| = 1e-8` to `1e300`."""
+The two oracles agree to `1e-39` at `dof = 1e3` and `1e4` from `|t| = 1e-8` to `1e300`."""
 
 
 def students_t_far_by_quadrature(dof: mp.mpf, t: mp.mpf) -> mp.mpf:
     """`f(t) int_0^inf (1 + u (2t + u) / (dof + t^2))^(-(dof + 1) / 2) du` for `t > 0`: the density ratio
     `f(t + u) / f(t)` is in `(0, 1]`, so the integral has nothing to cancel, and the split points at its decay width
     (`(dof + t^2) / ((dof + 1) t)` in the far tail, `sqrt((dof + t^2) / (dof + 1))` near the center) let tanh-sinh
-    resolve it at every `t`.
+    resolve it at every `t`. It runs in units of that width: `mp.quad` tests convergence on the absolute error, which a
+    width of `1e55` puts out of reach.
     """  # noqa: D205
     spread = dof + t * t
     power = (dof + 1) / 2
     width = min(spread / ((dof + 1) * t), mp.sqrt(spread / (dof + 1)))
-    integral = mp.quad(
-        lambda u: mp.e ** (-power * mp.log1p(u * (2 * t + u) / spread)), [0, *(width * 4**k for k in range(4)), mp.inf]
-    )
+
+    def density_ratio(widths: mp.mpf) -> mp.mpf:
+        u = width * widths
+        return mp.e ** (-power * mp.log1p(u * (2 * t + u) / spread))
+
+    integral = width * mp.quad(density_ratio, [0, *(4**k for k in range(4)), mp.inf])
     return mp.e ** students_t_ln_standard_density(dof, t) * integral
 
 

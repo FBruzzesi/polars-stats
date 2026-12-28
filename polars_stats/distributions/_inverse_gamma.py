@@ -4,11 +4,12 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
+from polars_stats.distributions._fit import checked_float64, fit_struct, gamma_equations, log_gap
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class InverseGamma(ContinuousDistribution):
@@ -39,6 +40,52 @@ class InverseGamma(ContinuousDistribution):
         self._shape = coerce_float(shape, name="shape")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        The estimate of ``Gamma`` on ``1 / x``, whose ``rate`` is the ``scale``.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
+                ``NaN`` makes the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
+                instead of giving null fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a", "a", "a", "b", "b", "b"], "reading": [1.0, 2.0, 4.0, 10.0, 20.0, 80.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.InverseGamma.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬──────────┬───────────┐
+            │ sensor ┆ shape    ┆ scale     │
+            │ ---    ┆ ---      ┆ ---       │
+            │ str    ┆ f64      ┆ f64       │
+            ╞════════╪══════════╪═══════════╡
+            │ a      ┆ 3.401201 ┆ 5.83063   │
+            │ b      ┆ 1.755476 ┆ 32.408788 │
+            └────────┴──────────┴───────────┘
+        """
+        x = checked_float64(value)
+        # Not `1.0 / x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
+        reciprocal = x.pow(-1.0)
+        mean = reciprocal.drop_nulls().mean()
+        # Not from `reciprocal`, whose rounding costs digits on nearly constant data.
+        deviation = (x - 1.0 / mean) / x * -1.0
+        gap = log_gap(deviation, reciprocal / mean)
+        return fit_struct(
+            cls.__name__,
+            x,
+            gamma_equations("shape", "scale", mean=mean, gap=gap),
+            support="non-negative and finite",
+            outside_support=x < 0,
+            usable=x.min() < x.max(),
+            strict=strict,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

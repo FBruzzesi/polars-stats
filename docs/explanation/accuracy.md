@@ -314,6 +314,12 @@ any inverse runs.
 
     No other sampler has a reachable limit: `Bernoulli` is `Boolean` and `Binomial`'s count is bounded by `n`.
 
+* **`fit` on nearly constant data, for `Beta`, `Gamma` and `InverseGamma`**: the shapes grow as the inverse square of
+  the relative spread. They stay within `1e-14` relative of a 60-digit solve on the same doubles, up to shapes of `1e12`,
+  because `fit` averages `d - ln(1 + d)` over the relative deviations `d` instead of subtracting `mean(ln(x))` from
+  `ln(mean(x))`. The rounding of the data itself is not recoverable: at a shape of `1e12` the values differ from each
+  other only in their last ten digits.
+
 ## What to do if you find a defect
 
 Fix the algorithm, or document the caveat here with a regime and a magnitude. Do not add a runtime warning, because it
