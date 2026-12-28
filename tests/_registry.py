@@ -550,7 +550,9 @@ _NORMAL = DistSpec(
         InvalidCase("sigma=-1", (0.0, -1.0), "sigma must be"),
     ),
     integration_bounds=lambda p: (p[0] - 12.0 * p[1], p[0] + 12.0 * p[1]),
-    fit=FitCase(Normal.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1e-200))),
+    fit=FitCase(
+        Normal.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1e-200), (0.0, 1e-160))
+    ),
 )
 
 _CAUCHY = DistSpec(

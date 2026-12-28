@@ -14,7 +14,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma
+from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma, Normal
 from polars_stats.distributions._fit import beta_equations, fit_struct
 from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
 from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
@@ -46,12 +46,12 @@ def _frame(case: FitCase, **groups: Sequence[float | None]) -> pl.DataFrame:
     return pl.DataFrame(data, schema={"g": pl.String(), "x": case.dtype})
 
 
-def _by_group(frame: pl.DataFrame, expr: pl.Expr, engine: Engine = "in-memory") -> dict[str, tuple[Any, ...]]:
+def _estimates_by_group(frame: pl.DataFrame, expr: pl.Expr, engine: Engine = "in-memory") -> dict[str, tuple[Any, ...]]:
     fitted = collect_on(frame.lazy().group_by("g").agg(expr.alias("fit")), engine).unnest("fit")
     return {name: tuple(params) for name, *params in fitted.rows()}
 
 
-def _one(case: FitCase, values: Sequence[float | None], *, strict: bool = False) -> tuple[Any, ...]:
+def _estimate(case: FitCase, values: Sequence[float | None], *, strict: bool = False) -> tuple[Any, ...]:
     return _frame(case, a=values).select(case.fit("x", strict=strict).alias("fit")).unnest("fit").row(0)
 
 
@@ -82,7 +82,7 @@ def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> 
 @either_engine
 def test_an_ungrouped_fit_broadcasts_beside_a_column(spec: DistSpec, case: FitCase, engine: Engine) -> None:  # noqa: ARG001
     frame = _frame(case, a=case.sample)
-    expected = [pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)] * frame.height
+    expected = [pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)] * frame.height
     expr = case.fit("x").alias("fit")
     assert frame.with_columns(expr).select("fit").unnest("fit").rows() == expected
     assert collect_on(frame.lazy().select("x", expr), engine).select("fit").unnest("fit").rows() == expected
@@ -96,9 +96,9 @@ def test_every_context_gives_the_same_estimate(spec: DistSpec, case: FitCase, en
     groups = {"a": case.sample, "b": below_max, "c": (*case.sample, *case.sample)}
     frame = _frame(case, **groups)
     expr = case.fit("x", strict=strict)
-    expected = {name: pytest.approx(_one(case, values), rel=case.rel, abs=0.0) for name, values in groups.items()}
+    expected = {name: pytest.approx(_estimate(case, values), rel=case.rel, abs=0.0) for name, values in groups.items()}
 
-    assert _by_group(frame, expr, engine) == expected
+    assert _estimates_by_group(frame, expr, engine) == expected
     over = collect_on(frame.lazy().select("g", expr.over("g").alias("fit")), engine).unnest("fit")
     assert over["g"].to_list() == frame["g"].to_list()
     for name, *params in over.rows():
@@ -111,11 +111,11 @@ def test_a_group_with_no_estimate_is_null_and_leaves_the_others_alone(
     spec: DistSpec, case: FitCase, engine: Engine
 ) -> None:
     nulls = (None,) * len(spec.parameters)
-    good = _one(case, case.sample)
+    good = _estimate(case, case.sample)
     for unusable in (*case.no_estimate, (None, None)):
-        assert _one(case, unusable) == nulls
+        assert _estimate(case, unusable) == nulls
         frame = _frame(case, good=case.sample, bad=unusable)
-        assert _by_group(frame, case.fit("x"), engine) == {
+        assert _estimates_by_group(frame, case.fit("x"), engine) == {
             "good": pytest.approx(good, rel=case.rel, abs=0.0),
             "bad": nulls,
         }
@@ -169,7 +169,7 @@ def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, win
     frame = pl.concat([dropped, kept, dropped])
     fit = case.fit(pl.col("x").filter("keep")).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
-    estimate = pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
+    estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
     expected = {"a": estimate, "b": estimate, "emptied": (None,) * len(spec.parameters)}
     got = collect_on(query, engine).unnest("fit")
     assert set(got["g"]) == set(expected)
@@ -180,7 +180,7 @@ def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, win
 @every_fit
 def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
     with_nulls = [None, *(value for x in case.sample for value in (x, None))]
-    assert _one(case, with_nulls) == pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
+    assert _estimate(case, with_nulls) == pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
 
 
 @every_fit
@@ -200,7 +200,7 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
     )
     fit = case.fit(pl.col("x").filter(pl.col("run") == pl.col("run").max())).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
-    estimate = pytest.approx(_one(case, case.sample), rel=case.rel, abs=0.0)
+    estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
     expected = {"a": estimate, "b": estimate, "empty": (None,) * len(spec.parameters)}
     got = collect_on(query, engine).unnest("fit")
     assert set(got["g"]) == set(expected)
@@ -212,9 +212,9 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
 @either_strict
 @either_engine
 def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: Engine, *, strict: bool) -> None:
-    good = _one(case, case.sample)
+    good = _estimate(case, case.sample)
     frame = _frame(case, good=case.sample, bad=(*case.sample, _NAN), alone=(_NAN,))
-    got = _by_group(frame, case.fit("x", strict=strict), engine)
+    got = _estimates_by_group(frame, case.fit("x", strict=strict), engine)
 
     assert got["good"] == pytest.approx(good, rel=case.rel, abs=0.0)
     for name in ("bad", "alone"):
@@ -277,6 +277,23 @@ def test_a_distribution_without_fit_says_so(cls: type) -> None:
 
 
 # Facts of one distribution.
+
+
+@either_engine
+def test_many_groups_keep_their_own_estimates(engine: Engine) -> None:
+    """Enough groups for an engine to split them between calls of the plugin."""
+    groups = 20_000
+    frame = pl.DataFrame({"g": range(groups)}).with_columns(x=pl.concat_list("g", pl.col("g") + 2)).explode("x")
+    query = frame.lazy().group_by("g").agg(Normal.fit("x")).sort("g")
+    got = collect_on(query, engine).unnest("x")
+    assert got["mu"].to_list() == [g + 1.0 for g in range(groups)]
+    assert got["sigma"].unique().to_list() == [1.0]
+
+
+def test_a_probability_of_zero_is_an_estimate() -> None:
+    frame = pl.DataFrame({"x": [0, 0]})
+    assert frame.select(Bernoulli.fit("x")).unnest("x").row(0) == (0.0,)
+    assert frame.select(Binomial.fit("x", 10)).unnest("x").row(0) == (10, 0.0)
 
 
 def test_binomial_n() -> None:

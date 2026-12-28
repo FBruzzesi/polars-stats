@@ -162,17 +162,21 @@ struct Parameter {
 }
 
 fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
-    let fields = kwargs.parameters.iter().zip(&inputs[3..]);
-    let fields = fields.map(|(parameter, input)| {
-        let dtype = match parameter.rule {
-            Some(_) => DataType::Float64,
-            None => input.dtype().clone(),
-        };
-        Field::new(parameter.name.as_str().into(), dtype)
-    });
+    let fields = kwargs
+        .parameters
+        .iter()
+        .zip(&inputs[3..])
+        .map(|(parameter, input)| {
+            let dtype = match parameter.rule {
+                Some(_) => DataType::Float64,
+                None => input.dtype().clone(),
+            };
+            Field::new(parameter.name.as_str().into(), dtype)
+        })
+        .collect();
     Ok(Field::new(
         inputs[0].name().clone(),
-        DataType::Struct(fields.collect()),
+        DataType::Struct(fields),
     ))
 }
 
@@ -213,21 +217,24 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
             None => input.clone(),
         });
     }
-    let has_values = &has_estimate.fill_null_with_values(false)? | has_nan;
+    let is_answered = &has_estimate.fill_null_with_values(false)? | has_nan;
     polars_ensure!(
-        !kwargs.strict || has_values.all(),
+        !kwargs.strict || is_answered.all(),
         ComputeError:
         "{}.fit: a group has no maximum-likelihood estimate, because it is empty or its values do not determine \
          valid parameters; strict=False answers null for it",
         kwargs.distribution
     );
 
-    let fields = kwargs.parameters.iter().zip(&values);
-    let fields = fields.map(|(parameter, value)| {
-        let null = Series::full_null(PlSmallStr::EMPTY, 1, value.dtype());
-        let field = value.zip_with(&has_values, &null)?;
-        Ok(field.with_name(parameter.name.as_str().into()))
-    });
-    let fields = fields.collect::<PolarsResult<Vec<_>>>()?;
-    Ok(StructChunked::from_series(name, has_values.len(), fields.iter())?.into_series())
+    let fields = kwargs
+        .parameters
+        .iter()
+        .zip(&values)
+        .map(|(parameter, value)| {
+            let null = Series::full_null(PlSmallStr::EMPTY, 1, value.dtype());
+            let field = value.zip_with(&is_answered, &null)?;
+            Ok(field.with_name(parameter.name.as_str().into()))
+        })
+        .collect::<PolarsResult<Vec<_>>>()?;
+    Ok(StructChunked::from_series(name, is_answered.len(), fields.iter())?.into_series())
 }

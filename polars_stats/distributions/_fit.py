@@ -42,15 +42,15 @@ def checked_int64(value: IntoExprColumn) -> pl.Expr:
 
 
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
-    """`x - center` without the nulls. Take a `std` of this: `x.std()` loses digits where the mean dwarfs the spread."""
+    """`x - center`, without the nulls. Unlike `x.std()`, its `std` keeps digits where the mean dwarfs the spread."""
     # Cast: before polars 1.30 arithmetic with an aggregate has no dtype in an empty `group_by`.
     return (x - center).cast(pl.Float64()).drop_nulls()
 
 
 def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
-    """`ln(x / base)` for a `base <= x`, without the digits that `x / base` and `ln(x) - ln(base)` lose near `base`."""
+    """`ln(x / base)` for `base <= x`, without the nulls. `x / base` and `ln(x) - ln(base)` lose digits near `base`."""
     excess = ((x - base) / base).cast(pl.Float64())  # Cast as in `deviations`.
-    return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - base.log())
+    return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - base.log()).drop_nulls()
 
 
 def log_gap(deviation: pl.Expr, ratio: pl.Expr) -> pl.Expr:
