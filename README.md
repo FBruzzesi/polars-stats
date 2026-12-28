@@ -114,9 +114,9 @@ Every distribution follows the same contracts:
 
 ## Performance
 
-Measured with [`tools/benchmarks`](https://github.com/FBruzzesi/polars-stats/tree/main/tools/benchmarks) from one
-benchmark run on Apple M5 (10 cores, 24 GiB RAM, polars on 10 threads), with CPython 3.14.10, polars-stats 0.2.0
-(release build), polars 2.1.0, NumPy 2.5.4 and SciPy 1.18.1.
+Measured with [`tools/benchmarks`](https://github.com/FBruzzesi/polars-stats/tree/main/tools/benchmarks) as the median
+of 2 benchmark runs on Apple M5 (10 cores, 24 GiB RAM, polars on 10 threads), with CPython 3.14.10, polars-stats 0.5.0
+(release build), polars 2.2.0, NumPy 2.5.5 and SciPy 1.18.1.
 
 <img src="https://raw.githubusercontent.com/FBruzzesi/polars-stats/main/docs/assets/benchmarks/speedup-summary.webp" alt="Median and geometric-mean speedup of polars-stats over scipy per method family">
 
@@ -140,9 +140,10 @@ out and the result back in (`to_numpy()` and a new column, or a `map_batches` ca
 of the data. The speedup a pipeline sees is therefore larger, most of all at small row counts ([measured
 here](https://github.com/FBruzzesi/polars-stats/tree/main/tools/benchmarks#the-three-scipy-contenders-mostly-measure-the-same-thing)).
 
-Cells whose outputs failed the correctness check or that ran while the machine's load rose by more than 1 are left out.
-The numbers belong to this machine, so measure on yours before relying on them: clone the repository, build it with
-`make install-release` and run:
+Cells whose outputs failed the correctness check, that ran while the machine's load rose by more than 1 or while another
+process took CPU time from them, whose speedups disagreed between runs by more than 10% or that some runs did not
+measure are left out. The numbers belong to this machine, so measure on yours before relying on them: clone the
+repository, build it with `make install-release` and run:
 
 ```bash
 uv run --group tools -m tools.benchmarks.run --rows 10_000 100_000 1_000_000 --challengers scipy
