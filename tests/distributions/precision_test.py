@@ -3044,6 +3044,7 @@ def test_beta_fit_holds_where_few_values_carry_the_mean() -> None:
         (NegativeBinomial.fit, [0.0, 1.0, 9.0], (0.5146349075812615, 0.13374198417472952)),
         (NegativeBinomial.fit, [0.0, 1.0, 9.0] * 4, (0.5146349075812615, 0.13374198417472952)),
         (NegativeBinomial.fit, [1e15, 1.2e15, 3e14], (3.3173544694143646, 3.980825363297221e-15)),
+        (NegativeBinomial.fit, [1e19, 3e19, 9e19], (1.504678779482557525, 3.4723356449597481345e-20)),
         (NegativeBinomial.fit, [23.0, 36.0, 37.0, 38.0, 39.0], (24624.397602489258, 0.9985968610501625)),
         (
             StudentsT.fit,
@@ -3133,6 +3134,22 @@ def test_negative_binomial_fit_holds_next_to_the_poisson_limit() -> None:
     r, p = pl.DataFrame({"x": x}).select(NegativeBinomial.fit("x")).unnest("x").row(0)
     assert r == pytest.approx(9999993332.4471, rel=1e-10, abs=0.0)
     assert p == pytest.approx(0.999900009932338, rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("last", "expected"),
+    [
+        (2.35, (49.9873889659662351, 0.00156272875799375055, 1.02650229210426032)),
+        (2.29, (348.780863608712444, -0.000966974927417082323, 1.03784596422508682)),
+    ],
+)
+def test_students_t_fit_holds_next_to_the_normal_limit(last: float, expected: tuple[float, float, float]) -> None:
+    """The likelihood is nearly flat in `dof` here. Oracled by a 60-digit solve."""
+    x = [-2.31, -1.44, -1.15, -0.93, -0.76, -0.6, -0.45, -0.32, -0.19, -0.06]
+    x += [0.06, 0.19, 0.32, 0.45, 0.6, 0.76, 0.93, 1.15, 1.44, last]
+    assert pl.DataFrame({"x": x}).select(StudentsT.fit("x")).unnest("x").row(0) == pytest.approx(
+        expected, rel=2e-12, abs=0.0
+    )
 
 
 def test_students_t_fit_holds_on_both_sides_of_one_degree_of_freedom() -> None:

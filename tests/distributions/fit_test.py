@@ -494,6 +494,7 @@ def test_cauchy_does_not_move_with_a_distant_outlier(outlier: float) -> None:
 def test_negative_binomial_does_not_read_rounding_as_variance() -> None:
     """The sum of these values leaves the exact integers, and their mean rounds."""
     assert _fit_row(NegativeBinomial.fit, [1e300] * 7) == (None, None)
+    assert _fit_row(NegativeBinomial.fit, [1e19, 1e19 + 2048, 1e19 + 4096]) == (None, None)
 
 
 def test_students_t_accepts_a_value_that_is_half_of_the_group() -> None:
