@@ -90,7 +90,7 @@ class Triangular(ContinuousDistribution):
             │ b      ┆ 10.0 ┆ 10.0 ┆ 98.36111 │
             └────────┴──────┴──────┴──────────┘
         """
-        return fit_sample("triangular", value, strict=strict)
+        return fit_sample("Triangular", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -100,7 +100,7 @@ class StudentsT(ContinuousDistribution):
             │ b      ┆ 0.538226 ┆ 10.643648 ┆ 0.52266  │
             └────────┴──────────┴───────────┴──────────┘
         """
-        return fit_sample("studentst", value, strict=strict)
+        return fit_sample("StudentsT", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

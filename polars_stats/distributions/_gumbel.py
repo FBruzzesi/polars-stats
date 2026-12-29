@@ -71,7 +71,7 @@ class Gumbel(ContinuousDistribution):
             │ b      ┆ 22.578963 ┆ 21.325125 │
             └────────┴───────────┴───────────┘
         """
-        return fit_sample("gumbel", value, strict=strict)
+        return fit_sample("Gumbel", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

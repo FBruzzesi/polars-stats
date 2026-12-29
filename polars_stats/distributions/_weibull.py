@@ -72,7 +72,7 @@ class Weibull(ContinuousDistribution):
             │ b      ┆ 1.21717  ┆ 39.34195 │
             └────────┴──────────┴──────────┘
         """
-        return fit_sample("weibull", value, strict=strict)
+        return fit_sample("Weibull", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

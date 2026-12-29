@@ -254,10 +254,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     Ok(StructChunked::from_series(name, is_answered.len(), fields.iter())?.into_series())
 }
 
-/// The distributions whose likelihood reads the whole sample at every step of its solve, by the prefix of their plugins.
+/// The distributions whose likelihood reads the whole sample at every step of its solve, by the name of their class.
 /// Mirrored by `SampleFamily` in `_typing.py`.
 #[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
 enum SampleFamily {
     Cauchy,
     Gumbel,

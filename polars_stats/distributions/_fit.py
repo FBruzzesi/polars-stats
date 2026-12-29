@@ -158,7 +158,7 @@ def fit_struct(  # noqa: PLR0913
 def fit_sample(distribution: SampleFamily, value: IntoExprColumn, *, strict: bool) -> pl.Expr:
     """The result of a `fit` whose solve reads the whole sample at every step, with the contract of `fit_struct`.
 
-    The Rust `SampleFamily` holds the support and the parameters of each `distribution`.
+    The Rust `SampleFamily` holds the support and the parameters of each class.
     """
     kwargs: FitSampleKwargs = {"distribution": distribution, "strict": strict}
     return register_plugin_function(

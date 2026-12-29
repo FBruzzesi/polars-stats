@@ -90,5 +90,5 @@ if TYPE_CHECKING:
     EquationFamily: TypeAlias = Literal["beta", "chi_squared", "gamma"]
     """Likelihood equations that `fit_struct` solves, named as the Rust `EquationFamily`."""
 
-    SampleFamily: TypeAlias = Literal["cauchy", "gumbel", "negativebinomial", "studentst", "triangular", "weibull"]
-    """Distributions that `fit_sample` fits, named as the Rust `SampleFamily`."""
+    SampleFamily: TypeAlias = Literal["Cauchy", "Gumbel", "NegativeBinomial", "StudentsT", "Triangular", "Weibull"]
+    """Classes that `fit_sample` fits, named as the Rust `SampleFamily`."""

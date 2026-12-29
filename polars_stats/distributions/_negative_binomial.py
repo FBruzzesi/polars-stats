@@ -70,7 +70,7 @@ class NegativeBinomial(DiscreteDistribution):
             │ b      ┆ 0.536961 ┆ 0.086556 │
             └────────┴──────────┴──────────┘
         """
-        return fit_sample("negativebinomial", value, strict=strict)
+        return fit_sample("NegativeBinomial", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -76,7 +76,7 @@ class Cauchy(ContinuousDistribution):
             │ b      ┆ 15.384615 ┆ 4.985185 │
             └────────┴───────────┴──────────┘
         """
-        return fit_sample("cauchy", value, strict=strict)
+        return fit_sample("Cauchy", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
