@@ -121,6 +121,9 @@ const MAX_LOCATION_SCALE_STEPS: usize = 1000;
 /// Newton leaves about the square of its last step.
 const SETTLED_LOCATION_SCALE_STEP: f64 = 1e-9;
 
+/// A step expected to be shorter than this is not taken.
+const NEGLIGIBLE_LOCATION_SCALE_STEP: f64 = 4e-15;
+
 /// Below this, and where the Hessian is not shifted, a Newton step is shorter than [`STALLED_STEP_RATIO`] of the one
 /// before it unless both are rounding.
 const SHRINKING_LOCATION_SCALE_STEP: f64 = 1e-2;
@@ -130,6 +133,10 @@ const STALLED_STEP_RATIO: f64 = 0.9;
 
 /// The step past which Newton is shortened.
 const LONGEST_LOCATION_SCALE_STEP: f64 = 2.0;
+
+/// A Newton step shorter than this fraction of the lowest eigenvalue of the Hessian always climbs: the third derivative
+/// along it is too small to undo the gain.
+const SURE_CLIMB_FRACTION: f64 = 0.125;
 
 /// The rounding of the eigenvalues of the Hessian. Below this, the sign of one is not known.
 const BEND_ROUNDING: f64 = 4.0 * f64::EPSILON;
@@ -158,7 +165,7 @@ fn t_location_scale(
     let mut was_settled = false;
     for _ in 0..MAX_LOCATION_SCALE_STEPS {
         let h = at.standardise();
-        let [pull, share, loc_bend, twist, scale_bend] = means(values, |x| {
+        let [pull, share, twist, scale_bend] = means(values, |x| {
             let h = h(x);
             let square = h * h;
             let weight = (1.0 + square).recip();
@@ -166,20 +173,32 @@ fn t_location_scale(
             [
                 h * weight,
                 share,
-                weight * weight + share * share,
                 h * weight * (weight - share),
                 2.0 * share * weight,
             ]
         });
-        let likelihood = -at.ln_spread - 0.5 * (dof + 1.0) * at.mean_ln_1p_square(values);
-        if let Some(climb) = &mut climb {
-            let rounding = LIKELIHOOD_ROUNDING * (1.0 + climb.likelihood.abs());
+        let likelihood_here = || -at.ln_spread - 0.5 * (dof + 1.0) * at.mean_ln_1p_square(values);
+        let mut likelihood = None;
+        if let Some(
+            last @ Climb {
+                likelihood: Some(before),
+                ..
+            },
+        ) = climb
+        {
+            let here = likelihood_here();
+            let rounding = LIKELIHOOD_ROUNDING * (1.0 + before.abs());
             // The share is `NaN` where a square overflows.
-            if likelihood < climb.likelihood - rounding || share.is_nan() {
-                climb.length *= 0.5;
-                at = climb.end();
+            if here < before - rounding || share.is_nan() {
+                let halved = Climb {
+                    length: 0.5 * last.length,
+                    ..last
+                };
+                at = halved.end();
+                climb = Some(halved);
                 continue;
             }
+            likelihood = Some(here);
         }
         let loc_rounding = f64::EPSILON * h(0.0).abs();
         if loc_rounding >= COLLAPSED_LOC_ROUNDING {
@@ -190,7 +209,7 @@ fn t_location_scale(
         // divided by `dof + 1`.
         let share_at_maximum = (dof + 1.0).recip();
         let excess_share = share - share_at_maximum;
-        let loc_bend = loc_bend - share_at_maximum;
+        let loc_bend = 1.0 - scale_bend - share_at_maximum;
         let half_difference = 0.5 * (loc_bend - scale_bend);
         let lowest = 0.5 * (loc_bend + scale_bend) - half_difference.hypot(twist);
         let shift = if lowest < BEND_ROUNDING {
@@ -224,14 +243,20 @@ fn t_location_scale(
         let is_rounding = length < SHRINKING_LOCATION_SCALE_STEP.max(rounding_step)
             && lowest > -BEND_ROUNDING
             && climb.is_some_and(|last| length >= STALLED_STEP_RATIO * last.length);
+        let is_sure = length < SURE_CLIMB_FRACTION * lowest;
         let next = Climb {
             from: at,
-            likelihood,
+            likelihood: (!is_sure).then(|| likelihood.unwrap_or_else(likelihood_here)),
             direction: [loc_step / length, scale_step / length],
             length: length.min(LONGEST_LOCATION_SCALE_STEP),
         };
         at = next.end();
-        let is_settled = length < SETTLED_LOCATION_SCALE_STEP || is_rounding;
+        // The last two steps give the factor of the quadratic convergence, but a first step that is long hides it.
+        let is_next_negligible = climb.is_some_and(|last| {
+            let factor = (length / last.length.powi(2)).max(1.0);
+            factor * length.powi(2) < NEGLIGIBLE_LOCATION_SCALE_STEP
+        });
+        let is_settled = length < SETTLED_LOCATION_SCALE_STEP || is_next_negligible || is_rounding;
         // Between two distant halves, the flat direction can show its step only after the steep one has settled.
         if is_settled && (was_settled || dof != 1.0) {
             return Ok(Some(at.with_scale(dof)));
@@ -278,11 +303,12 @@ fn cauchy_step(values: &[f64], at: LocationSpread, steepest: f64) -> [f64; 2] {
     ]
 }
 
-/// A step on the half-plane of `(loc, scale)`, from a point with this log-likelihood.
+/// A step on the half-plane of `(loc, scale)`.
 #[derive(Clone, Copy)]
 struct Climb {
     from: LocationSpread,
-    likelihood: f64,
+    /// The log-likelihood at `from`, `None` where the step is short enough to climb for sure.
+    likelihood: Option<f64>,
     /// A unit vector in units of the scale.
     direction: [f64; 2],
     length: f64,
@@ -326,6 +352,9 @@ struct TProfile {
     slope: f64,
 }
 
+/// The longest move, in units of the scale, for which [`TProfile::extrapolate`] trusts its line.
+const LONGEST_EXTRAPOLATION: f64 = 0.25;
+
 /// Below this excess over `3`, relative to its own size, a kurtosis is that of the normal limit up to rounding.
 const KURTOSIS_ROUNDING: f64 = 1e-14;
 
@@ -334,6 +363,21 @@ const KURTOSIS_ROUNDING: f64 = 1e-14;
 const FAR_SQUARE: f64 = 0.5;
 
 impl TProfile {
+    /// A start for the solve at the next `inverse_dof`: on the line through `earlier` and this profile, or at this
+    /// profile where that line moves far.
+    fn extrapolate(&self, earlier: &Self, inverse_dof: f64) -> LocationScale {
+        let ratio = (inverse_dof - self.inverse_dof) / (self.inverse_dof - earlier.inverse_dof);
+        let loc_move = ratio * (self.at.loc - earlier.at.loc);
+        let ln_scale_move = ratio * (self.at.ln_scale - earlier.at.ln_scale);
+        if (loc_move / self.at.ln_scale.exp()).hypot(ln_scale_move) > LONGEST_EXTRAPOLATION {
+            return self.at;
+        }
+        LocationScale {
+            loc: self.at.loc + loc_move,
+            ln_scale: self.at.ln_scale + ln_scale_move,
+        }
+    }
+
     /// The normal limit, where the slope is `(kurtosis - 3) / 2`.
     fn normal(values: &[f64]) -> Self {
         let loc = mean(values);
@@ -486,6 +530,7 @@ fn best_t_profile(sample: &Standardised) -> Result<Option<TProfile>, Unsettled> 
         f64::NEG_INFINITY
     };
     let mut previous = normal;
+    let mut earlier: Option<TProfile> = None;
     for step in 1.. {
         let below_one = previous.inverse_dof >= 1.0;
         if previous.inverse_dof >= last_inverse_dof || (below_one && previous.slope <= 0.0) {
@@ -497,7 +542,11 @@ fn best_t_profile(sample: &Standardised) -> Result<Option<TProfile>, Unsettled> 
             f64::from(step) / f64::from(INVERSE_DOF_STEPS)
         };
         let inverse_dof = inverse_dof.min(last_inverse_dof);
-        let Some(next) = TProfile::new(values, inverse_dof, previous.at)? else {
+        let start = match earlier {
+            Some(earlier) if !below_one => previous.extrapolate(&earlier, inverse_dof),
+            _ => previous.at,
+        };
+        let Some(next) = TProfile::new(values, inverse_dof, start)? else {
             break;
         };
         if previous.slope > 0.0 && next.slope <= 0.0 {
@@ -507,6 +556,7 @@ fn best_t_profile(sample: &Standardised) -> Result<Option<TProfile>, Unsettled> 
                 (best, highest) = (Some(maximum), likelihood);
             }
         }
+        earlier = Some(previous);
         previous = next;
     }
     Ok(best)
