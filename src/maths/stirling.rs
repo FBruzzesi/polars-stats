@@ -27,7 +27,7 @@ pub(crate) fn stirling_remainder(z: f64) -> f64 {
     polynomial(&STIRLING_REMAINDER_SERIES, (z * z).recip()) / z
 }
 
-/// `B_2k / (2k)` for `k = 1..=7`: the series of `-mu'(z)` in [`ln_minus_digamma`].
+/// `B_2k / (2k)` for `k = 1..=7`: the series of [`ln_minus_digamma_past_half`].
 const LN_MINUS_DIGAMMA_SERIES: [f64; 7] = [
     0.08333333333333333,
     -0.008333333333333333,
@@ -40,8 +40,13 @@ const LN_MINUS_DIGAMMA_SERIES: [f64; 7] = [
 
 /// `ln z - psi(z) = 1 / (2 z) - mu'(z)` for `mu` the [`stirling_remainder`], from [`STIRLING_FROM`] on.
 pub(crate) fn ln_minus_digamma(z: f64) -> f64 {
+    0.5 / z + ln_minus_digamma_past_half(z)
+}
+
+/// `-mu'(z)`, what [`ln_minus_digamma`] adds to `1 / (2 z)`, for a difference in which those leading terms cancel.
+pub(crate) fn ln_minus_digamma_past_half(z: f64) -> f64 {
     let inverse_square = (z * z).recip();
-    0.5 / z + inverse_square * polynomial(&LN_MINUS_DIGAMMA_SERIES, inverse_square)
+    inverse_square * polynomial(&LN_MINUS_DIGAMMA_SERIES, inverse_square)
 }
 
 /// `1/3, 1/5, ..., 1/33`, the `atanh` series of [`ln_1p_mx`] past its linear term.
@@ -68,9 +73,16 @@ const ATANH_SERIES: [f64; 16] = [
 /// `w = s / (2 + s)`, the `atanh` series of `ln(1 + s)` with the linear term cancelled exactly: the literal
 /// difference keeps only `~ulp / s` relative. There `w^2 < 1/9`, so the terms left out are below `1e-16` of the sum.
 pub(super) fn ln_1p_mx(s: f64) -> f64 {
-    if s.abs() >= 0.5 {
-        return s.ln_1p() - s;
+    if s.abs() < 0.5 {
+        ln_1p_mx_series(s)
+    } else {
+        s.ln_1p() - s
     }
+}
+
+/// [`ln_1p_mx`] below `|s| = 1/2`.
+#[inline]
+pub(super) fn ln_1p_mx_series(s: f64) -> f64 {
     let w = s / (2.0 + s);
     let w_squared = w * w;
     // Two half-length chains joined by `w^16`: one chain of sixteen steps is bound by their latency.
