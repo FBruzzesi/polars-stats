@@ -70,15 +70,15 @@ class StudentsT(ContinuousDistribution):
 
         The likelihood has no global maximum: for a small enough ``dof``, it grows without bound as ``scale`` goes to
         ``0`` around one value. The estimate is the best local maximum among all those with ``dof >= 1`` and the first
-        one below. Where the limit ``dof = inf`` is better, there is no estimate. This is common on data that looks
-        normal: use ``Normal.fit`` there.
+        one below.
 
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
                 the estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields.
-                Besides the groups above, these are an empty group, one of two values, and one where a single value
-                makes up more than half.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
+                group has no local maximum, or none as likely as the limit ``dof = inf``. The second is common on data
+                that looks normal: use ``Normal.fit`` there. A group that is empty, has two values, or repeats one value
+                in more than half of its rows has no estimate either.
 
         Examples:
             >>> import polars as pl

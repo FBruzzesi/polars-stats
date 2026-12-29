@@ -326,8 +326,12 @@ any inverse runs.
 
 * **`fit` for `Cauchy` and `StudentsT` on two distant halves**: the likelihood is nearly flat between two groups of equal
   size, so the estimate loses digits as their distance grows next to the spread inside each. Relative to the scale, the
-  largest error seen for `Cauchy` is `1e-11` at a ratio of `1e3`, `5e-10` at `1e6`, `4e-6` at `1e9` and `4e-4` at `1e12`.
+  largest error seen for `Cauchy` is `1e-11` at a ratio of `1e3`, `2e-9` at `1e6`, `9e-6` at `1e9` and `3e-3` at `1e12`.
   Past `1e14`, both can raise that the solve did not converge.
+
+* **`fit` for `StudentsT` on values that span tens of orders of magnitude**: the estimate has a `dof` near `0.03` and a
+  `scale` that is tiny next to most of the values, whose rounding it then feels. On log-normal samples with `sigma = 16`,
+  `loc` and `scale` were typically `4e-5` of the scale away from a 60-digit solve at the same `dof`, and at most `2e-2`.
 
 * **`fit` for `NegativeBinomial` next to its `Poisson` limit**: `r` depends on the small excess of the variance over the
   mean, so its relative error grows to about `3e-16 * r / mean`.

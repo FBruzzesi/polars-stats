@@ -139,6 +139,9 @@ it grows without bound as `scale` goes to `0`. `fit` compares these candidates a
 * the limit `dof = inf`, which is a normal distribution. Where this one is the best, the group has no estimate. This is
     common on data that looks normal, and [`Normal.fit`](#fit) has the estimate there.
 
+The normal limit is a candidate only where the kurtosis of the group is at most 3. A group without any candidate has no
+estimate either: its likelihood rises all the way as `dof` falls. This happens mostly in groups of 5 to 7 values.
+
 **The `mode` of `Triangular` is always a value of the sample**, and it can equal `min` or `max`. Where two modes are
 equally likely, as can happen on a symmetric sample, `fit` returns the lower one.
 

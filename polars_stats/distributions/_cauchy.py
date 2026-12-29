@@ -57,7 +57,7 @@ class Cauchy(ContinuousDistribution):
             value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
                 the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
-                group is empty, or one value makes up at least half of it, as in every group of one or two values.
+                group is empty, or one value makes up at least half of it, as in any group of one or two values.
 
         Examples:
             >>> import polars as pl

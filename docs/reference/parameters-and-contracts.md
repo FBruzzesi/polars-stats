@@ -241,8 +241,10 @@ These groups have no estimate:
     its limit, a `Poisson` distribution;
 * a group in which one value makes up at least half of the values, for `Cauchy`, or more than half, for `StudentsT`;
 * a group of two values, for `Cauchy` and `StudentsT`;
-* a group for which a normal distribution is more likely than every local maximum, for `StudentsT`: see
+* a group whose likelihood has no local maximum, or none as likely as a normal distribution, for `StudentsT`: see
     [the reference](index.md#fit-studentst-and-triangular);
+* a group whose `scale` would be within the rounding of `loc`, for `Cauchy` and `StudentsT`, as where several values
+    differ from each other only by rounding;
 * every group, for `Binomial` with `n = 0`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
