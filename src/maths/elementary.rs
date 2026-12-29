@@ -241,52 +241,57 @@ pub(crate) fn bracketed_newton(
 
 const MAX_SECANT_STEPS: usize = 200;
 
-/// A sign change of `residual` between `lo` and `hi`, each given with its residual, by the secant that halves the
-/// residual of an end it keeps twice (the Illinois rule). The last point evaluated is the one returned. `NaN` past
-/// [`MAX_SECANT_STEPS`] or on a `NaN` residual.
+/// A point of a root search and the residual there.
+#[derive(Clone, Copy)]
+pub(crate) struct Evaluated {
+    pub(crate) at: f64,
+    pub(crate) residual: f64,
+}
+
+/// A sign change of `residual` between `lo` and `hi`, by the secant that halves the residual of an end it keeps twice
+/// (the Illinois rule). The last point evaluated is the one returned. `NaN` past [`MAX_SECANT_STEPS`] or on a `NaN`
+/// residual.
 pub(crate) fn bracketed_secant(
-    mut lo: (f64, f64),
-    mut hi: (f64, f64),
+    mut lo: Evaluated,
+    mut hi: Evaluated,
     mut residual: impl FnMut(f64) -> f64,
 ) -> f64 {
-    if let Some((root, _)) = [lo, hi].into_iter().find(|end| end.1 == 0.0) {
-        return root;
+    if let Some(root) = [lo, hi].into_iter().find(|end| end.residual == 0.0) {
+        return root.at;
     }
     let mut kept_lo = None;
     for _ in 0..MAX_SECANT_STEPS {
-        let tolerance = f64::EPSILON * lo.0.abs().max(hi.0.abs()).max(1.0);
-        let secant = hi.0 - hi.1 * (hi.0 - lo.0) / (hi.1 - lo.1);
-        let u = if secant > lo.0 && secant < hi.0 {
+        let tolerance = f64::EPSILON * lo.at.abs().max(hi.at.abs()).max(1.0);
+        let secant = hi.at - hi.residual * (hi.at - lo.at) / (hi.residual - lo.residual);
+        let at = if secant > lo.at && secant < hi.at {
             secant
         } else {
-            0.5 * (lo.0 + hi.0)
+            0.5 * (lo.at + hi.at)
         };
-        let value = residual(u);
-        if value.is_nan() {
+        let next = Evaluated {
+            at,
+            residual: residual(at),
+        };
+        if next.residual.is_nan() {
             return f64::NAN;
         }
-        if value == 0.0 || hi.0 - lo.0 <= 4.0 * tolerance {
-            return u;
+        if next.residual == 0.0 || hi.at - lo.at <= 4.0 * tolerance {
+            return at;
         }
-        let keeps_lo = (value > 0.0) == (hi.1 > 0.0);
-        let moved = if keeps_lo {
-            let moved = hi.0 - u;
-            hi = (u, value);
-            if kept_lo == Some(true) {
-                lo.1 *= 0.5;
-            }
-            moved
+        let keeps_lo = (next.residual > 0.0) == (hi.residual > 0.0);
+        let (replaced, kept) = if keeps_lo {
+            (&mut hi, &mut lo)
         } else {
-            let moved = u - lo.0;
-            lo = (u, value);
-            if kept_lo == Some(false) {
-                hi.1 *= 0.5;
-            }
-            moved
+            (&mut lo, &mut hi)
         };
+        let moved = (at - replaced.at).abs();
+        *replaced = next;
+        if kept_lo == Some(keeps_lo) {
+            kept.residual *= 0.5;
+        }
         kept_lo = Some(keeps_lo);
         if moved <= tolerance {
-            return u;
+            return at;
         }
     }
     f64::NAN

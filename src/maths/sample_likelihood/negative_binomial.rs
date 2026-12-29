@@ -1,20 +1,20 @@
-use super::sums;
-use crate::maths::elementary::bracketed_secant;
+use super::{settled, sums, Estimate, Unsettled};
+use crate::maths::elementary::{bracketed_secant, Evaluated};
 use crate::maths::stirling::{ln_minus_digamma_past_half, scaled_ln_1p_mx, STIRLING_FROM};
 
-/// A value of the sample, and how many of its occurrences this counts.
+/// A value of the sample, and how many of its occurrences this stands for.
 #[derive(Clone, Copy)]
-struct Count {
+struct CountedValue {
     value: f64,
     occurrences: usize,
 }
 
 /// The sample with its repeated values counted, where they span fewer integers than it has values.
-fn count(sample: &[f64], min: f64, max: f64) -> Vec<Count> {
+fn count_values(sample: &[f64], min: f64, max: f64) -> Vec<CountedValue> {
     if max - min >= sample.len() as f64 {
         return sample
             .iter()
-            .map(|&value| Count {
+            .map(|&value| CountedValue {
                 value,
                 occurrences: 1,
             })
@@ -27,7 +27,7 @@ fn count(sample: &[f64], min: f64, max: f64) -> Vec<Count> {
     (0_u32..)
         .zip(occurrences)
         .filter(|&(_, occurrences)| occurrences > 0)
-        .map(|(above_min, occurrences)| Count {
+        .map(|(above_min, occurrences)| CountedValue {
             value: min + f64::from(above_min),
             occurrences,
         })
@@ -35,43 +35,45 @@ fn count(sample: &[f64], min: f64, max: f64) -> Vec<Count> {
 }
 
 /// `[r, p]`. The sample holds integers.
-pub(crate) fn negative_binomial(sample: &[f64]) -> Option<[f64; 2]> {
+pub(crate) fn negative_binomial(sample: &[f64]) -> Estimate<2> {
     let min = sample.iter().copied().fold(f64::INFINITY, f64::min);
     let max = sample.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     // Past `i128`, the rounding of the mean can give a constant sample a variance.
     if min == max {
-        return None;
+        return Ok(None);
     }
-    let counts = count(sample, min, max);
+    let counts = count_values(sample, min, max);
     let mean = weighted_sum(&counts, |x| x) / sample.len() as f64;
     let overdispersion = overdispersion(&counts, sample.len(), mean);
     if !(overdispersion > 0.0 && overdispersion.is_finite()) {
-        return None;
+        return Ok(None);
     }
 
-    let score = |ln_r: f64| score(&counts, mean, ln_r.exp());
-    let seed = -overdispersion.ln();
-    let at_seed = score(seed);
-    let mut near = (seed, at_seed);
-    let mut step = if at_seed < 0.0 { 0.25 } else { -0.25 };
+    let evaluate = |ln_r: f64| Evaluated {
+        at: ln_r,
+        residual: score(&counts, mean, ln_r.exp()),
+    };
+    let seed = evaluate(-overdispersion.ln());
+    let is_below = seed.residual < 0.0;
+    let mut near = seed;
+    let mut step = if is_below { 0.25 } else { -0.25 };
     let far = loop {
-        let u = near.0 + step;
-        let far = (u, score(u));
-        if far.1.is_nan() {
-            return Some([f64::NAN; 2]);
+        let far = evaluate(near.at + step);
+        if far.residual.is_nan() {
+            return Err(Unsettled);
         }
-        if (far.1 < 0.0) != (at_seed < 0.0) {
+        if (far.residual < 0.0) != is_below {
             break far;
         }
         near = far;
         step *= 2.0;
     };
-    let (lo, hi) = if step > 0.0 { (near, far) } else { (far, near) };
-    let r = bracketed_secant(lo, hi, score).exp();
-    Some([r, r / (r + mean)])
+    let (lo, hi) = if is_below { (near, far) } else { (far, near) };
+    let r = settled(bracketed_secant(lo, hi, |ln_r| evaluate(ln_r).residual))?.exp();
+    Ok(Some([r, r / (r + mean)]))
 }
 
-fn weighted_sum(counts: &[Count], term: impl Fn(f64) -> f64) -> f64 {
+fn weighted_sum(counts: &[CountedValue], term: impl Fn(f64) -> f64) -> f64 {
     let [sum] = sums(counts, |count| {
         [count.occurrences as f64 * term(count.value)]
     });
@@ -79,7 +81,7 @@ fn weighted_sum(counts: &[Count], term: impl Fn(f64) -> f64) -> f64 {
 }
 
 /// `(variance - mean) / mean^2`, whose sign decides whether there is an estimate: in exact integers unless they overflow.
-fn overdispersion(counts: &[Count], size: usize, mean: f64) -> f64 {
+fn overdispersion(counts: &[CountedValue], size: usize, mean: f64) -> f64 {
     let exact = || {
         let (mut sum, mut sum_of_squares) = (0_i128, 0_i128);
         for count in counts {
@@ -106,7 +108,7 @@ fn overdispersion(counts: &[Count], size: usize, mean: f64) -> f64 {
 ///
 /// With `G(d) = d - ln(1 + d)`, `a` is the sum over the sample of `sum over j < x of G(1 / (r + j))` and `b` that of
 /// `G((x - mean) / (r + mean))`. The textbook score subtracts sums that agree in every digit near the Poisson limit.
-fn score(counts: &[Count], mean: f64, r: f64) -> f64 {
+fn score(counts: &[CountedValue], mean: f64, r: f64) -> f64 {
     // The first terms of the inner sum are added one by one, and the rest is `h(from) - h(r + x)` for
     // `h(z) = ln z - digamma(z)`, whose leading terms `1 / (2 z)` are subtracted exactly.
     let head = (STIRLING_FROM - r).ceil().max(0.0) as usize;

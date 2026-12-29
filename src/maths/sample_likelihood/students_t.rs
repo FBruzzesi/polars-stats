@@ -1,11 +1,10 @@
-use super::{ln_product, mean, means};
-use crate::maths::elementary::{bracketed_secant, polynomial, standardise, unstandardise};
+use super::{ln_product, mean, means, settled, Estimate, Unsettled};
+use crate::maths::elementary::{
+    bracketed_secant, polynomial, standardise, unstandardise, Evaluated,
+};
 use crate::maths::stirling::{
     ln_1p_mx_series, stirling_remainder, LN_2PI, LN_2PI_E, STIRLING_FROM,
 };
-
-/// An iteration spent its budget, or met a `NaN`.
-struct Unsettled;
 
 /// A sample on the scale of its median and median absolute deviation, sorted.
 struct Standardised {
@@ -267,17 +266,19 @@ impl Climb {
 }
 
 /// `[loc, scale]`. The sample has no estimate where one value makes up half of it.
-pub(crate) fn cauchy(sample: &[f64]) -> Option<[f64; 2]> {
-    let standardised = Standardised::new(sample)?;
+pub(crate) fn cauchy(sample: &[f64]) -> Estimate<2> {
+    let Some(standardised) = Standardised::new(sample) else {
+        return Ok(None);
+    };
     if 2 * standardised.most_common >= sample.len() {
-        return None;
+        return Ok(None);
     }
     let start = LocationScale {
         loc: 0.0,
         ln_scale: 0.0,
     };
-    let point = t_location_scale(&standardised.values, 1.0, start);
-    Some(point.map_or([f64::NAN; 2], |point| standardised.restore(point)))
+    let point = t_location_scale(&standardised.values, 1.0, start)?;
+    Ok(Some(standardised.restore(point)))
 }
 
 /// The likelihood of a `t` distribution at `dof = 1 / inverse_dof`, maximised over `(loc, scale)`.
@@ -355,6 +356,13 @@ impl TProfile {
         })
     }
 
+    fn evaluated(&self) -> Evaluated {
+        Evaluated {
+            at: self.inverse_dof,
+            residual: self.slope,
+        }
+    }
+
     fn mean_log_likelihood(&self, values: &[f64]) -> f64 {
         if self.inverse_dof == 0.0 {
             return -self.at.ln_scale - 0.5 * LN_2PI_E;
@@ -409,16 +417,15 @@ const UNBOUNDED_MARGIN: f64 = 1.0 / 1024.0;
 /// `[dof, loc, scale]`: the best of the normal limit, the maxima above `dof = 1`, and the first maximum met when `dof`
 /// falls from `1`. `None` where that is the normal limit. There is no global maximum: with `loc` on a value that occurs
 /// `m` times in `n`, the likelihood has no bound from `dof = m / (n - m)` down, as `scale` goes to `0`.
-pub(crate) fn students_t(sample: &[f64]) -> Option<[f64; 3]> {
-    let standardised = Standardised::new(sample)?;
-    match best_t_profile(&standardised) {
-        Ok(best) => {
-            let best = best?;
-            let [loc, scale] = standardised.restore(best.at);
-            Some([best.inverse_dof.recip(), loc, scale])
-        },
-        Err(Unsettled) => Some([f64::NAN; 3]),
-    }
+pub(crate) fn students_t(sample: &[f64]) -> Estimate<3> {
+    let Some(standardised) = Standardised::new(sample) else {
+        return Ok(None);
+    };
+    let best = best_t_profile(&standardised)?;
+    Ok(best.map(|best| {
+        let [loc, scale] = standardised.restore(best.at);
+        [best.inverse_dof.recip(), loc, scale]
+    }))
 }
 
 /// `None` where the sample has no estimate.
@@ -465,15 +472,12 @@ fn maximum_between(values: &[f64], lo: TProfile, hi: TProfile) -> Result<TProfil
         return Ok(hi);
     }
     let mut last = lo;
-    let ends = ((lo.inverse_dof, lo.slope), (hi.inverse_dof, hi.slope));
-    let root = bracketed_secant(ends.0, ends.1, |inverse_dof| {
+    let root = bracketed_secant(lo.evaluated(), hi.evaluated(), |inverse_dof| {
         TProfile::new(values, inverse_dof, last.at).map_or(f64::NAN, |profile| {
             last = profile;
             profile.slope
         })
     });
-    if root.is_nan() {
-        return Err(Unsettled);
-    }
+    settled(root)?;
     Ok(last)
 }

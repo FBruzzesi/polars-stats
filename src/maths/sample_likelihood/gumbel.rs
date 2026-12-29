@@ -1,18 +1,18 @@
 use std::f64::consts::{E, PI};
 
-use super::{mean, means};
+use super::{mean, means, settled, Estimate, Unsettled};
 use crate::maths::elementary::{bracketed_newton, ln_quotient, scale_exp};
 
 /// `[loc, scale]`.
-pub(crate) fn gumbel(sample: &[f64]) -> Option<[f64; 2]> {
+pub(crate) fn gumbel(sample: &[f64]) -> Estimate<2> {
     let min = sample.iter().copied().fold(f64::INFINITY, f64::min);
     let distances: Vec<f64> = sample.iter().map(|x| x - min).collect();
-    let (rate, mean_decay) = decay_rate(distances)?;
-    Some([min - mean_decay.ln() / rate, rate.recip()])
+    Ok(decay(distances)?
+        .map(|Decay { rate, mean_decay }| [min - mean_decay.ln() / rate, rate.recip()]))
 }
 
 /// `[shape, scale]`: [`gumbel`] on `-ln x`. A sample that holds a `0` has no estimate.
-pub(crate) fn weibull(sample: &[f64]) -> Option<[f64; 2]> {
+pub(crate) fn weibull(sample: &[f64]) -> Estimate<2> {
     let max = sample.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let distances = sample.iter().map(|&x| {
         if x < 0.5 * max {
@@ -21,16 +21,23 @@ pub(crate) fn weibull(sample: &[f64]) -> Option<[f64; 2]> {
             -((x - max) / max).ln_1p()
         }
     });
-    let (shape, mean_decay) = decay_rate(distances.collect())?;
-    Some([shape, scale_exp(max, mean_decay.ln() / shape)])
+    Ok(decay(distances.collect())?
+        .map(|Decay { rate, mean_decay }| [rate, scale_exp(max, mean_decay.ln() / rate)]))
 }
 
-/// The rate `t` with `mean(y) - sum(y e^(-t y)) / sum(e^(-t y)) = 1 / t`, and `mean(e^(-t y))` there. `y` are the
-/// distances from the smallest value of a sample, so one of them is `0`.
-fn decay_rate(mut distances: Vec<f64>) -> Option<(f64, f64)> {
+/// The solution of [`decay`].
+struct Decay {
+    rate: f64,
+    /// `mean(e^(-rate y))`.
+    mean_decay: f64,
+}
+
+/// The rate `t` with `mean(y) - sum(y e^(-t y)) / sum(e^(-t y)) = 1 / t`. `y` are the distances from the smallest value
+/// of a sample, so one of them is `0`. `None` where all are, or where one is infinite.
+fn decay(mut distances: Vec<f64>) -> Result<Option<Decay>, Unsettled> {
     let largest = distances.iter().copied().fold(0.0, f64::max);
     if !(largest > 0.0 && largest.is_finite()) {
-        return None;
+        return Ok(None);
     }
     for y in &mut distances {
         *y /= largest;
@@ -42,7 +49,7 @@ fn decay_rate(mut distances: Vec<f64>) -> Option<(f64, f64)> {
     // The second mean is not negative, and at most `(n - 1) / (e t)`, since `y e^(-t y) <= 1 / (e t)`.
     let lowest = -mean_distance.ln();
     let highest = lowest + (1.0 + (distances.len() - 1) as f64 / E).ln();
-    let rate = bracketed_newton(seed.ln(), lowest, highest, |ln_rate| {
+    let ln_rate = bracketed_newton(seed.ln(), lowest, highest, |ln_rate| {
         let rate = ln_rate.exp();
         let [decay, first, second] = means(&distances, |y| {
             let decay = (-rate * y).exp();
@@ -52,8 +59,11 @@ fn decay_rate(mut distances: Vec<f64>) -> Option<(f64, f64)> {
         let tilted_variance = second / decay - tilted_mean * tilted_mean;
         let gap = rate * (mean_distance - tilted_mean);
         (gap - 1.0, gap + rate * rate * tilted_variance)
-    })
-    .exp();
+    });
+    let rate = settled(ln_rate)?.exp();
     let [mean_decay] = means(&distances, |y| [(-rate * y).exp()]);
-    Some((rate / largest, mean_decay))
+    Ok(Some(Decay {
+        rate: rate / largest,
+        mean_decay,
+    }))
 }

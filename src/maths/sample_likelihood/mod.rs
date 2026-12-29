@@ -1,7 +1,6 @@
 //! The maximum-likelihood estimates that no fixed set of statistics determines: every step reads the sample again.
 //!
-//! Each function takes a non-empty sample inside the support, with no `NaN`. It answers `None` where the sample has no
-//! estimate, and `NaN` in every parameter where its iteration does not settle.
+//! Each function takes a non-empty sample inside the support, with no `NaN`.
 
 mod gumbel;
 mod negative_binomial;
@@ -17,6 +16,22 @@ pub(crate) use students_t::{cauchy, students_t};
 pub(crate) use triangular::triangular;
 
 use crate::maths::elementary::frexp;
+
+/// The iteration of a solve spent its budget, or met a `NaN`.
+#[derive(Debug)]
+pub(crate) struct Unsettled;
+
+/// The parameters in the order of the constructor, `None` where the sample has no estimate.
+pub(crate) type Estimate<const N: usize> = Result<Option<[f64; N]>, Unsettled>;
+
+/// A root from `maths::elementary`, whose solvers answer `NaN` where they do not converge.
+fn settled(root: f64) -> Result<f64, Unsettled> {
+    if root.is_nan() {
+        Err(Unsettled)
+    } else {
+        Ok(root)
+    }
+}
 
 /// Sums and products in this many lanes vectorise.
 const LANES: usize = 8;

@@ -15,7 +15,7 @@ use crate::distributions::triangular::TriangularParams;
 use crate::distributions::weibull::WeibullParams;
 use crate::distributions::{align_inputs, coerce_f64, coerce_i64, ParamDomain, Rule, ScalarParams};
 use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
-use crate::maths::sample_likelihood;
+use crate::maths::sample_likelihood::{self, Unsettled};
 use crate::maths::stirling::scaled_ln_1p_mx;
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
@@ -266,6 +266,9 @@ enum SampleFamily {
     Weibull,
 }
 
+/// The estimates in the order of the constructor, `None` where the sample has none.
+type Solve = fn(&[f64]) -> Result<Option<Vec<f64>>, Unsettled>;
+
 /// How [`fit_sample`] reads a sample of one distribution.
 struct SampleEstimator {
     distribution: &'static str,
@@ -273,8 +276,7 @@ struct SampleEstimator {
     support: &'static str,
     in_support: fn(f64) -> bool,
     parameters: &'static [ParamDomain],
-    /// `None` where the sample has no estimate, and `NaN` where the iteration did not settle.
-    solve: fn(&[f64]) -> Option<Vec<f64>>,
+    solve: Solve,
 }
 
 impl SampleFamily {
@@ -285,42 +287,42 @@ impl SampleFamily {
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &CauchyParams::DOMAINS,
-                solve: |sample| sample_likelihood::cauchy(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::cauchy(sample)?.map(Vec::from)),
             },
             Self::Gumbel => SampleEstimator {
                 distribution: "Gumbel",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &GumbelParams::DOMAINS,
-                solve: |sample| sample_likelihood::gumbel(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::gumbel(sample)?.map(Vec::from)),
             },
             Self::NegativeBinomial => SampleEstimator {
                 distribution: "NegativeBinomial",
                 support: "an integer >= 0",
                 in_support: |x| x.is_finite() && x >= 0.0 && x == x.floor(),
                 parameters: &NegativeBinomialParams::DOMAINS,
-                solve: |sample| sample_likelihood::negative_binomial(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::negative_binomial(sample)?.map(Vec::from)),
             },
             Self::StudentsT => SampleEstimator {
                 distribution: "StudentsT",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &StudentsTParams::DOMAINS,
-                solve: |sample| sample_likelihood::students_t(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::students_t(sample)?.map(Vec::from)),
             },
             Self::Triangular => SampleEstimator {
                 distribution: "Triangular",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &TriangularParams::DOMAINS,
-                solve: |sample| sample_likelihood::triangular(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::triangular(sample)?.map(Vec::from)),
             },
             Self::Weibull => SampleEstimator {
                 distribution: "Weibull",
                 support: "non-negative and finite",
                 in_support: |x| x.is_finite() && x >= 0.0,
                 parameters: &WeibullParams::DOMAINS,
-                solve: |sample| sample_likelihood::weibull(sample).map(Vec::from),
+                solve: |sample| Ok(sample_likelihood::weibull(sample)?.map(Vec::from)),
             },
         }
     }
@@ -338,22 +340,20 @@ impl SampleEstimator {
         if sample.is_empty() {
             return Ok(None);
         }
-        let Some(estimates) = (self.solve)(sample) else {
-            return Ok(None);
-        };
-        polars_ensure!(
-            !estimates.iter().any(|estimate| estimate.is_nan()),
-            ComputeError:
-            "{}.fit: the solve did not converge on a group of {} values. Clusters of values very far apart next to \
-             their own spread can cause this; if the group has none, please report it as a bug in polars-stats",
-            self.distribution, sample.len()
-        );
-        let is_accepted = self
-            .parameters
-            .iter()
-            .zip(&estimates)
-            .all(|(parameter, &estimate)| parameter.rule.accepts(estimate));
-        Ok(is_accepted.then_some(estimates))
+        let estimates = (self.solve)(sample).map_err(|Unsettled| {
+            polars_err!(
+                ComputeError:
+                "{}.fit: the solve did not converge on a group of {} values. Clusters of values very far apart next \
+                 to their own spread can cause this; if the group has none, please report it as a bug in polars-stats",
+                self.distribution, sample.len()
+            )
+        })?;
+        Ok(estimates.filter(|estimates| {
+            self.parameters
+                .iter()
+                .zip(estimates)
+                .all(|(parameter, &estimate)| parameter.rule.accepts(estimate))
+        }))
     }
 }
 

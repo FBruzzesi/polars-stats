@@ -1,6 +1,7 @@
 use std::cell::Cell;
+use std::ops::Range;
 
-use super::{ln_product, sums};
+use super::{ln_product, settled, sums, Estimate, Unsettled};
 use crate::maths::elementary::bracketed_newton;
 
 /// Two log-likelihoods closer than this, per value of the sample, are a tie: rounding alone separates symmetric modes.
@@ -10,13 +11,13 @@ const LIKELIHOOD_TIE: f64 = 4.0 * f64::EPSILON;
 ///
 /// The likelihood can have several local maxima over the mode, so the search is global: it keeps blocks of modes with an
 /// upper bound each, and splits the block with the highest one until that block is a single mode.
-pub(crate) fn triangular(sample: &[f64]) -> Option<[f64; 3]> {
+pub(crate) fn triangular(sample: &[f64]) -> Estimate<3> {
     let mut values = sample.to_vec();
     values.sort_unstable_by(f64::total_cmp);
     let (min, max) = (values[0], values[values.len() - 1]);
     let range = max - min;
     if !(range > 0.0 && range.is_finite()) {
-        return None;
+        return Ok(None);
     }
     let scaled = TriangularSample::new(&values, range);
     let tie = LIKELIHOOD_TIE * values.len() as f64;
@@ -27,10 +28,7 @@ pub(crate) fn triangular(sample: &[f64]) -> Option<[f64; 3]> {
         if best.is_none() {
             let bounds = blocks.iter().map(|block| block.ends.likelihood);
             let highest = bounds.max_by(f64::total_cmp).unwrap_or(f64::NAN);
-            if highest.is_nan() {
-                return Some([f64::NAN; 3]);
-            }
-            lowest_tie = highest - tie;
+            lowest_tie = settled(highest)? - tie;
         }
         // The lowest of the blocks that tie. Without this order, a sample whose likelihood is flat in the mode up to
         // rounding would be split into all of its modes.
@@ -50,10 +48,10 @@ pub(crate) fn triangular(sample: &[f64]) -> Option<[f64; 3]> {
             blocks.push(scaled.block(middle + 1, block.last, block.ends));
         }
     }
-    let ModeBlock { first, ends, .. } = best?;
+    let ModeBlock { first, ends, .. } = best.ok_or(Unsettled)?;
     let support = [min - range * ends.below, max + range * ends.above];
     let is_accepted = (support[1] - support[0]).is_finite();
-    is_accepted.then_some([support[0], values[scaled.starts[first]], support[1]])
+    Ok(is_accepted.then_some([support[0], values[scaled.starts[first]], support[1]]))
 }
 
 /// A sorted sample in units of its range.
@@ -107,12 +105,12 @@ impl TriangularSample {
     /// The bound leaves out the values inside the block, whose terms are never positive. What is left is convex in the
     /// mode, so its largest value is at one of the two ends of the block.
     fn block(&self, first: usize, last: usize, seed: TriangularEnds) -> ModeBlock {
-        let outside = (self.starts[first], self.starts[last + 1]);
-        let ends = self.best_ends(outside, self.starts[first], seed);
+        let inside = self.starts[first]..self.starts[last + 1];
+        let ends = self.best_ends(inside.clone(), self.starts[first], seed);
         if first == last {
             return ModeBlock { first, last, ends };
         }
-        let at_last = self.best_ends(outside, self.starts[last], ends);
+        let at_last = self.best_ends(inside, self.starts[last], ends);
         let is_higher = at_last.likelihood.total_cmp(&ends.likelihood).is_gt();
         ModeBlock {
             first,
@@ -121,33 +119,38 @@ impl TriangularSample {
         }
     }
 
-    /// The best ends for the mode at one index, from the values before the first index of `outside` and those from the
-    /// second index on.
+    /// The best ends for the mode at one index, from the values that are not `inside` the block.
     ///
     /// With the values `x`, the ends `a` and `b` and the mode `c`, the log-likelihood is
     /// `-n ln(b - a) + sum of ln((x - a) / (c - a)) on the left + sum of ln((b - x) / (b - c)) on the right`. At its
     /// maximum the derivative of each sum equals `n / (b - a)`, so the width decides both ends and is the one unknown.
-    fn best_ends(
-        &self,
-        outside: (usize, usize),
-        mode: usize,
-        seed: TriangularEnds,
-    ) -> TriangularEnds {
+    fn best_ends(&self, inside: Range<usize>, mode: usize, seed: TriangularEnds) -> TriangularEnds {
         let size = self.from_min.len() as f64;
         let seed_width = 1.0 + seed.below + seed.above;
         let side = |distances, to_mode, reach: f64| TriangularSide {
             distances,
             to_mode,
-            last: Cell::new((size / seed_width, reach.ln(), 0.0)),
+            last: Cell::new(SolvedReach {
+                pull: size / seed_width,
+                ln_reach: reach.ln(),
+                slope: 0.0,
+            }),
         };
-        let left = side(&self.from_min[..outside.0], self.from_min[mode], seed.below);
-        let right = side(&self.from_max[outside.1..], self.from_max[mode], seed.above);
-        let inside = size - (left.distances.len() + right.distances.len()) as f64;
+        let left = side(
+            &self.from_min[..inside.start],
+            self.from_min[mode],
+            seed.below,
+        );
+        let right = side(
+            &self.from_max[inside.end..],
+            self.from_max[mode],
+            seed.above,
+        );
         let ends_at = |ln_width: f64| {
             let pull = size / ln_width.exp();
             (left.reach(pull), right.reach(pull))
         };
-        let largest = (size / inside).ln();
+        let largest = (size / inside.len() as f64).ln();
         let ln_width = bracketed_newton(seed_width.ln(), 0.0, largest, |ln_width| {
             let ((below, by_below), (above, by_above)) = ends_at(ln_width);
             let width = 1.0 + below + above;
@@ -167,8 +170,17 @@ impl TriangularSample {
 struct TriangularSide<'a> {
     distances: &'a [f64],
     to_mode: f64,
-    /// The last `pull` solved for, `ln(reach)` there, and its derivative in `-ln(pull)`: the seed of the next solve.
-    last: Cell<(f64, f64, f64)>,
+    /// The seed of the next solve.
+    last: Cell<SolvedReach>,
+}
+
+/// A solution of [`TriangularSide::reach`].
+#[derive(Clone, Copy)]
+struct SolvedReach {
+    pull: f64,
+    ln_reach: f64,
+    /// The derivative of `ln_reach` in `-ln(pull)`.
+    slope: f64,
 }
 
 impl TriangularSide<'_> {
@@ -187,8 +199,8 @@ impl TriangularSide<'_> {
             reach_of_ties(1.0).ln(),
             reach_of_ties(self.distances.len() as f64).ln(),
         );
-        let (last_pull, last_ln_reach, last_slope) = self.last.get();
-        let seed = last_ln_reach + last_slope * (last_pull / pull).ln();
+        let last = self.last.get();
+        let seed = last.ln_reach + last.slope * (last.pull / pull).ln();
         let fall = Cell::new(1.0);
         let ln_reach = bracketed_newton(seed, lo, hi, |ln_reach| {
             let (derivative, slope) = self.derivative(ln_reach.exp());
@@ -196,7 +208,11 @@ impl TriangularSide<'_> {
             ((pull / derivative).ln(), slope)
         });
         let slope = fall.get().recip();
-        self.last.set((pull, ln_reach, slope));
+        self.last.set(SolvedReach {
+            pull,
+            ln_reach,
+            slope,
+        });
         let reach = ln_reach.exp();
         (reach, reach * slope)
     }
