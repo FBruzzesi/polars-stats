@@ -320,6 +320,18 @@ any inverse runs.
   `ln(mean(x))`. The rounding of the data itself is not recoverable: at a shape of `1e12` the values differ from each
   other only in their last ten digits.
 
+* **`fit` for `StudentsT` can miss a narrow local maximum**: it looks for them on a grid of `dof`, with 64 equal steps of
+  `1 / dof` above `dof = 1` and steps of 2% below it, and then solves inside one step. A maximum and a minimum inside
+  the same step stay unseen. Against a grid with 1024 steps and 0.5%, 1 of 40,000 samples gave another estimate.
+
+* **`fit` for `Cauchy` and `StudentsT` on two distant halves**: the likelihood is nearly flat between two groups of equal
+  size, so the estimate loses digits as their distance grows next to the spread inside each. Relative to the scale, the
+  largest error seen for `Cauchy` is `1e-11` at a ratio of `1e3`, `5e-10` at `1e6`, `4e-6` at `1e9` and `4e-4` at `1e12`.
+  Past `1e14`, both can raise that the solve did not converge.
+
+* **`fit` for `NegativeBinomial` next to its `Poisson` limit**: `r` depends on the small excess of the variance over the
+  mean, so its relative error grows to about `3e-16 * r / mean`.
+
 ## What to do if you find a defect
 
 Fix the algorithm, or document the caveat here with a regime and a magnitude. Do not add a runtime warning, because it

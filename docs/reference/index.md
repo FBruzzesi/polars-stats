@@ -93,33 +93,54 @@ integral diverges is **`+inf`**. Both still raise on an invalid parameter; see
 
 `fit(value, *, strict=False)` is a classmethod that returns the maximum-likelihood estimate of a sample, as one
 `Struct` `pl.Expr` with a field per constructor parameter. It is an aggregation: one struct per group in
-`group_by().agg()` and `over()`, and one row in `select`. These distributions have it:
+`group_by().agg()` and `over()`, and one row in `select`. Every distribution has it:
 
 | Distribution | Estimate |
 |---|---|
 | `Beta` | `a` and `b` solve `digamma(a) - digamma(a + b) = mean(ln(x))` and `digamma(b) - digamma(a + b) = mean(ln(1 - x))` |
+| `Cauchy` | `loc` and `scale` solve `mean(w (x - loc)) = 0` and `mean(w) = 1`, with `w = 2 scale**2 / (scale**2 + (x - loc)**2)` |
 | `Chi` | `dof` solves `digamma(dof / 2) = mean(ln(x**2 / 2))` |
 | `ChiSquared` | `dof` solves `digamma(dof / 2) = mean(ln(x / 2))` |
 | `Exponential` | `rate = 1 / mean` |
 | `Gamma` | `shape` solves `ln(shape) - digamma(shape) = ln(mean) - mean(ln(x))`, and `rate = shape / mean` |
+| `Gumbel` | `scale` solves `scale = mean(x) - sum(x w) / sum(w)` with `w = exp(-x / scale)`, and `loc = -scale ln(mean(w))` |
 | `InverseGamma` | the `Gamma` estimate of `1 / x`, whose `rate` is the `scale` |
 | `Laplace` | `loc` is the median, `scale` the mean absolute deviation from it |
 | `LogNormal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation of `ln(x)` |
 | `Normal` | `mu` and `sigma` are the mean and the `ddof=0` standard deviation |
 | `Pareto` | `scale` is the minimum, `shape = 1 / mean(ln(x / scale))` |
+| `StudentsT` | `dof`, `loc` and `scale` at the best local maximum of the likelihood; see [below](#fit-studentst-and-triangular) |
+| `Triangular` | `min`, `mode` and `max` at the maximum of the likelihood; see [below](#fit-studentst-and-triangular) |
 | `Uniform` | `min` and `max` of the sample |
+| `Weibull` | the `Gumbel` estimate of `-ln(x)`: `shape = 1 / scale` and `scale = exp(-loc)` |
 | `Bernoulli` | `p` is the mean |
 | `Binomial` | `p = mean / n`; `fit(value, n)` takes `n` as one integer and returns it as a field |
 | `DiscreteUniform` | `min` and `max` of the sample, as `Int64` |
 | `Geometric` | `p = 1 / mean` |
+| `NegativeBinomial` | `r` solves `mean(digamma(x + r)) - digamma(r) = ln(1 + mean / r)`, and `p = r / (r + mean)` |
 | `Poisson` | `rate` is the mean |
 
-Where the table gives an equation, `fit` solves it numerically: it takes no starting value and no tolerance. On any
-other distribution, `fit` raises `NotImplementedError`.
+Where there is no closed form, `fit` solves for the estimate numerically: it takes no starting value and no tolerance.
+For `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and `Weibull`, every step of the solve reads the
+whole group again. These cost more than the others on a query with many small groups. `Triangular` also takes
+longer than in proportion to the size of a group.
 
 The struct has the name of its input, and an input of several columns, such as a selector, gives one struct each. What
 happens to nulls, `NaN` and a group with no estimate is in
 [Parameters and contracts](parameters-and-contracts.md#fit).
+
+### Fit `StudentsT` and `Triangular`
+
+**The likelihood of `StudentsT` has no global maximum**: with `loc` on one value of the sample and a small enough `dof`,
+it grows without bound as `scale` goes to `0`. `fit` compares these candidates and returns the most likely one:
+
+* every local maximum with `dof >= 1`;
+* the first local maximum that it meets when `dof` falls from `1`;
+* the limit `dof = inf`, which is a normal distribution. Where this one is the best, the group has no estimate. This is
+    common on data that looks normal, and [`Normal.fit`](#fit) has the estimate there.
+
+**The `mode` of `Triangular` is always a value of the sample**, and it can equal `min` or `max`. Where two modes are
+equally likely, as can happen on a symmetric sample, `fit` returns the lower one.
 
 ## Type guards
 

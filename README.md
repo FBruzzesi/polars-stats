@@ -105,7 +105,7 @@ Every distribution follows the same contracts:
   `ComputeError` rather than returning `NaN`.
 
 * **Per-group fitting**: `ps.Normal.fit("x")` is an aggregation, so it estimates the parameters of every group in one
-  query. The [reference](https://fbruzzesi.github.io/polars-stats/reference/#fit) lists the distributions that have it.
+  query. The [reference](https://fbruzzesi.github.io/polars-stats/reference/#fit) gives the estimate of each distribution.
 
 * **Reproducible sampling**: every draw is keyed on `(seed, row index)`, so a seeded column repeats across runs,
   chunkings, thread counts, and both engines.

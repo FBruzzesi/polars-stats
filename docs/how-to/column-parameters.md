@@ -93,9 +93,9 @@ print(
 For one row per group, use `group_by("sensor").agg(...)` instead of `over`. The struct has the name of its input column,
 so give it an alias when the frame already has that column.
 
-[Part of the catalogue](../reference/index.md#fit) has `fit`. For another estimator, write ordinary Polars expressions
-and pass those columns in the same way: a rolling baseline (`rolling_mean` / `rolling_std`), or a `sigma` that divides
-by `n - 1` (`pl.col("reading").std()`).
+[`fit`](../reference/index.md#fit) returns the maximum-likelihood estimate. For another estimator, write ordinary Polars
+expressions and pass those columns in the same way: a rolling baseline (`rolling_mean` / `rolling_std`), or a `sigma`
+that divides by `n - 1` (`pl.col("reading").std()`).
 
 An estimate can be missing: a group with one row has no `sigma`. Its fields are null, and that null propagates to the
 result. See [Handle nulls and errors](nulls-and-errors.md#fit-groups-that-have-no-estimate).

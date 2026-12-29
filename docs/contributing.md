@@ -142,8 +142,8 @@ out-of-regime convention). Write the scipy-parity test first, and keep a pull re
       silently drops every row past the first. `tests/distributions/broadcast_test.py` catches a missed one. The
       value-keyed drivers in `mod.rs` skip it when *every* parameter is length 1: they check the constant once and
       never expand it. Use those drivers; do not write that branch yourself.
-    * **`is_elementwise=True`**, which the shared `register_plugin` shim fixes for you. An aggregating plugin would
-      break `over` and `group_by`, so this is a guard and not a default.
+    * **`is_elementwise=True`**, which the shared `register_plugin` shim fixes for you. A method gives one value per row,
+      so an aggregating plugin would break it under `over` and `group_by`. Only `fit_sample` aggregates.
     * **Null in, null out**: the drivers in `mod.rs` and `src/rng.rs` do this for you. A raw `.into_iter()` over chunks
       does not, and it looks like ordinary Rust, so do not use one.
     * Always write the samplers in Rust. Every sampler is a one-line shell over a driver in `src/rng.rs`. No sampler
@@ -310,8 +310,8 @@ out-of-regime convention). Write the scipy-parity test first, and keep a pull re
       `continuous`, `parameters` (each with its constructor keyword, its column in the shared contract frame, and its
       type), a `param_strategy`, an `example`, `eval_range`, `bounds`, `on_support_point`, `sample_dtype`, the finite
       out-of-domain `invalid` table, and `integration_bounds` (continuous) or `support` (discrete). Every shared
-      contract reads the row. If the class has a `fit` classmethod, the row has a `fit` entry (a
-      `FitCase`); `registry_test.py` fails when there is one without the other.
+      contract reads the row. Its `fit` entry is a `FitCase`: samples with an estimate, with none, and outside the
+      support.
 
         Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters of one distribution may
         share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which types the row and the seven

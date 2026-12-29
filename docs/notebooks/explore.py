@@ -1160,7 +1160,7 @@ def _(mo, pl, ps):
     mo.md(f"""
     ## 11. Where it stops
 
-    * **Not every distribution has `fit`.** For the others, aggregate with Polars and pass the result in, as in
+    * **`fit` is maximum likelihood only.** For another estimator, aggregate with Polars and pass the result in, as in
       section 6.
     * **No categorical or multivariate distributions.**
     * **A sampler draws once per row.** `pl.select(ps.Normal().samples(5, seed=1))` returns {_rows_without_frame} rows.

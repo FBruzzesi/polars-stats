@@ -104,7 +104,7 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
-Six plugins belong to no distribution:
+Seven plugins belong to no distribution:
 
 * `interval_tail` takes a `confidence` column. It raises outside `[0, 1]` and returns the tail mass that `interval`
   passes to `_ppf` and `_isf`.
@@ -116,6 +116,9 @@ Six plugins belong to no distribution:
 * `fit_struct` turns one row per group into the struct that `fit` returns. Polars aggregations compute the estimates, or
   the few statistics that a likelihood equation with no closed form needs, which the plugin then solves. An aggregation
   cannot raise, so the plugin also applies the rules for bad data and for groups with no estimate.
+* `fit_sample` does the whole `fit` of `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and `Weibull`,
+  under the same rules. No fixed set of statistics determines these estimates: every step of the solve reads the sample
+  again. So this plugin is the only one that aggregates: polars calls it once per group, with the values of that group.
 
 ## Sampling
 
