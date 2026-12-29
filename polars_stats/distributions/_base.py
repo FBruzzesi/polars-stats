@@ -688,19 +688,6 @@ class _UnivariateDistribution(ABC):
     def _support(self) -> tuple[float | pl.Expr, float | pl.Expr]:
         """`(lower, upper)` as constants or raw parameter exprs; `support` gates, casts and names them."""
 
-    # Hidden from type checkers: they report `fit` where it is not implemented, and let `Binomial.fit` require its `n`.
-    if not TYPE_CHECKING:
-
-        @classmethod
-        def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
-            """Maximum-likelihood estimate per group, on the distributions that override this.
-
-            Raises:
-                NotImplementedError: On every other distribution.
-            """
-            msg = f"{cls.__name__}.fit is not implemented"
-            raise NotImplementedError(msg)
-
 
 class DiscreteDistribution(_UnivariateDistribution, ABC):
     """Abstract base class for discrete univariate distributions."""
@@ -722,6 +709,17 @@ class DiscreteDistribution(_UnivariateDistribution, ABC):
 
 class ContinuousDistribution(_UnivariateDistribution, ABC):
     """Abstract base class for continuous univariate distributions."""
+
+    # Not on `DiscreteDistribution`: `Binomial.fit` also takes `n`.
+    @classmethod
+    @abstractmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct of the constructor's parameters.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped.
+            strict: Whether a group with no estimate raises ``ComputeError`` instead of giving null fields.
+        """
 
     def pdf(self, value: IntoFloatExpr) -> pl.Expr:
         """Probability density function evaluated at `value`. Nulls and NaNs in `value` are propagated."""
