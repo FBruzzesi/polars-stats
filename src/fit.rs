@@ -7,6 +7,7 @@ use polars_core::utils::rayon::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
+use crate::distributions::binomial::coerce_n;
 use crate::distributions::cauchy::CauchyParams;
 use crate::distributions::gumbel::GumbelParams;
 use crate::distributions::negative_binomial::NegativeBinomialParams;
@@ -28,6 +29,27 @@ fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Int64)]
 fn checked_i64(inputs: &[Series]) -> PolarsResult<Series> {
     Ok(coerce_i64(&inputs[0])?.into_series())
+}
+
+/// The counterpart of [`checked_f64`] for the `n` of `Binomial`, with the messages of its constructor.
+#[polars_expr(output_type=UInt64)]
+fn checked_u64(inputs: &[Series]) -> PolarsResult<Series> {
+    Ok(coerce_n(&inputs[0])?.into_series())
+}
+
+/// The `n` of each group of `Binomial.fit`, from its minimum and maximum there. Raises where they differ.
+#[polars_expr(output_type=UInt64)]
+fn constant_n(inputs: &[Series]) -> PolarsResult<Series> {
+    let inputs = align_inputs(inputs)?;
+    let (min, max) = (&inputs[0], &inputs[1]);
+    if let Some(group) = min.u64()?.not_equal(max.u64()?).first_true_idx() {
+        polars_bail!(
+            ComputeError:
+            "Binomial.fit: n must be constant within a group, and one group has both {} and {}",
+            min.get(group)?, max.get(group)?
+        );
+    }
+    Ok(max.clone())
 }
 
 /// `d - ln(1 + d)` from `d` and `1 + d`, which keeps the digits of `1 + d` near `0`.

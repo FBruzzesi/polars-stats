@@ -54,6 +54,16 @@ def checked_int64(value: IntoExprColumn) -> pl.Expr:
     return _row_plugin("checked_i64", as_expr(value))
 
 
+def checked_uint64(n: pl.Expr) -> pl.Expr:
+    """The `n` of `Binomial` as `UInt64`, raising `ComputeError` on a non-integer dtype and on a negative value."""
+    return _row_plugin("checked_u64", n)
+
+
+def constant_n(n: pl.Expr) -> pl.Expr:
+    """The `n` of each group, raising `ComputeError` where it varies."""
+    return _row_plugin("constant_n", n.min(), n.max())
+
+
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
     """`x - center`, without the nulls. Unlike `x.std()`, its `std` keeps digits where the mean dwarfs the spread."""
     # Cast: before polars 1.30 arithmetic with an aggregate has no dtype in an empty `group_by`.

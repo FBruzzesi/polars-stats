@@ -223,17 +223,14 @@ def _checked_int(value: object, *, name: str, expected: str = "an int") -> int:
     raise TypeError(msg)
 
 
-def checked_wire_int(value: object, *, name: str, expected: str = "an int") -> int:
-    """A non-negative integer the kwargs wire can carry."""
-    if not 0 <= (number := _checked_int(value, name=name, expected=expected)) <= _MAX_WIRE_INT:
-        msg = f"{name} must be in [0, 2**63), got {number}"
-        raise ValueError(msg)
-    return number
-
-
 def _checked_seed(seed: object) -> int | None:
-    """A sampler `seed`, or `None` for OS entropy."""
-    return None if seed is None else checked_wire_int(seed, name="seed", expected="an int or None")
+    """A sampler `seed` the kwargs wire can carry, or `None` for OS entropy."""
+    if seed is None:
+        return None
+    if not 0 <= (seed := _checked_int(seed, name="seed", expected="an int or None")) <= _MAX_WIRE_INT:
+        msg = f"seed must be in [0, 2**63), got {seed}"
+        raise ValueError(msg)
+    return seed
 
 
 def _checked_size(size: object) -> int:
