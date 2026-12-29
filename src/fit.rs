@@ -7,8 +7,15 @@ use polars_core::utils::rayon::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use serde::Deserialize;
 
-use crate::distributions::{align_inputs, coerce_f64, coerce_i64, Rule};
+use crate::distributions::cauchy::CauchyParams;
+use crate::distributions::gumbel::GumbelParams;
+use crate::distributions::negative_binomial::NegativeBinomialParams;
+use crate::distributions::students_t::StudentsTParams;
+use crate::distributions::triangular::TriangularParams;
+use crate::distributions::weibull::WeibullParams;
+use crate::distributions::{align_inputs, coerce_f64, coerce_i64, ParamDomain, Rule, ScalarParams};
 use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
+use crate::maths::sample_likelihood;
 use crate::maths::stirling::scaled_ln_1p_mx;
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
@@ -142,6 +149,19 @@ fn solve_groups<const STATISTICS: usize, const PARAMETERS: usize>(
     Ok(parameters.collect())
 }
 
+fn outside_support(distribution: &str, support: &str) -> PolarsError {
+    polars_err!(ComputeError: "{}.fit: every value must be {}", distribution, support)
+}
+
+fn no_estimate(distribution: &str) -> PolarsError {
+    polars_err!(
+        ComputeError:
+        "{}.fit: a group has no maximum-likelihood estimate, because it is empty or its values do not determine \
+         valid parameters; strict=False answers null for it",
+        distribution
+    )
+}
+
 /// Mirrored by `FitKwargs` in `_fit.py`.
 #[derive(Deserialize)]
 struct FitKwargs {
@@ -192,10 +212,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     let inputs = align_inputs(inputs)?;
     let (has_outside, has_nan) = (inputs[0].bool()?, inputs[1].bool()?);
-    polars_ensure!(
-        !has_outside.any(),
-        ComputeError: "{}.fit: every value must be {}", kwargs.distribution, kwargs.support
-    );
+    if has_outside.any() {
+        return Err(outside_support(&kwargs.distribution, &kwargs.support));
+    }
 
     let estimates = match kwargs.equations {
         Some(equations) => equations.solve(&kwargs.distribution, &inputs[3..])?,
@@ -218,13 +237,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
         });
     }
     let is_answered = &has_estimate.fill_null_with_values(false)? | has_nan;
-    polars_ensure!(
-        !kwargs.strict || is_answered.all(),
-        ComputeError:
-        "{}.fit: a group has no maximum-likelihood estimate, because it is empty or its values do not determine \
-         valid parameters; strict=False answers null for it",
-        kwargs.distribution
-    );
+    if kwargs.strict && !is_answered.all() {
+        return Err(no_estimate(&kwargs.distribution));
+    }
 
     let fields = kwargs
         .parameters
@@ -237,4 +252,153 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
         })
         .collect::<PolarsResult<Vec<_>>>()?;
     Ok(StructChunked::from_series(name, is_answered.len(), fields.iter())?.into_series())
+}
+
+/// The distributions whose likelihood reads the whole sample at every step of its solve, by the prefix of their plugins.
+/// Mirrored by `SampleFamily` in `_typing.py`.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SampleFamily {
+    Cauchy,
+    Gumbel,
+    NegativeBinomial,
+    StudentsT,
+    Triangular,
+    Weibull,
+}
+
+/// How [`fit_sample`] reads a sample of one distribution.
+struct SampleEstimator {
+    distribution: &'static str,
+    /// Read as "every value must be {support}".
+    support: &'static str,
+    in_support: fn(f64) -> bool,
+    parameters: &'static [ParamDomain],
+    /// `None` where the sample has no estimate, and `NaN` where the iteration did not settle.
+    solve: fn(&[f64]) -> Option<Vec<f64>>,
+}
+
+impl SampleFamily {
+    fn estimator(self) -> SampleEstimator {
+        match self {
+            Self::Cauchy => SampleEstimator {
+                distribution: "Cauchy",
+                support: "finite",
+                in_support: f64::is_finite,
+                parameters: &CauchyParams::DOMAINS,
+                solve: |sample| sample_likelihood::cauchy(sample).map(Vec::from),
+            },
+            Self::Gumbel => SampleEstimator {
+                distribution: "Gumbel",
+                support: "finite",
+                in_support: f64::is_finite,
+                parameters: &GumbelParams::DOMAINS,
+                solve: |sample| sample_likelihood::gumbel(sample).map(Vec::from),
+            },
+            Self::NegativeBinomial => SampleEstimator {
+                distribution: "NegativeBinomial",
+                support: "an integer >= 0",
+                in_support: |x| x.is_finite() && x >= 0.0 && x == x.floor(),
+                parameters: &NegativeBinomialParams::DOMAINS,
+                solve: |sample| sample_likelihood::negative_binomial(sample).map(Vec::from),
+            },
+            Self::StudentsT => SampleEstimator {
+                distribution: "StudentsT",
+                support: "finite",
+                in_support: f64::is_finite,
+                parameters: &StudentsTParams::DOMAINS,
+                solve: |sample| sample_likelihood::students_t(sample).map(Vec::from),
+            },
+            Self::Triangular => SampleEstimator {
+                distribution: "Triangular",
+                support: "finite",
+                in_support: f64::is_finite,
+                parameters: &TriangularParams::DOMAINS,
+                solve: |sample| sample_likelihood::triangular(sample).map(Vec::from),
+            },
+            Self::Weibull => SampleEstimator {
+                distribution: "Weibull",
+                support: "non-negative and finite",
+                in_support: |x| x.is_finite() && x >= 0.0,
+                parameters: &WeibullParams::DOMAINS,
+                solve: |sample| sample_likelihood::weibull(sample).map(Vec::from),
+            },
+        }
+    }
+}
+
+impl SampleEstimator {
+    /// The estimates from the values of one group without its nulls, `None` where it has none.
+    fn estimates(&self, sample: &[f64]) -> PolarsResult<Option<Vec<f64>>> {
+        if !sample.iter().all(|&x| x.is_nan() || (self.in_support)(x)) {
+            return Err(outside_support(self.distribution, self.support));
+        }
+        if sample.iter().any(|x| x.is_nan()) {
+            return Ok(Some(vec![f64::NAN; self.parameters.len()]));
+        }
+        if sample.is_empty() {
+            return Ok(None);
+        }
+        let Some(estimates) = (self.solve)(sample) else {
+            return Ok(None);
+        };
+        polars_ensure!(
+            !estimates.iter().any(|estimate| estimate.is_nan()),
+            ComputeError:
+            "{}.fit: the solve did not converge on a group of {} values. Clusters of values very far apart next to \
+             their own spread can cause this; if the group has none, please report it as a bug in polars-stats",
+            self.distribution, sample.len()
+        );
+        let is_accepted = self
+            .parameters
+            .iter()
+            .zip(&estimates)
+            .all(|(parameter, &estimate)| parameter.rule.accepts(estimate));
+        Ok(is_accepted.then_some(estimates))
+    }
+}
+
+/// Mirrored by `FitSampleKwargs` in `_fit.py`.
+#[derive(Deserialize)]
+struct FitSampleKwargs {
+    distribution: SampleFamily,
+    strict: bool,
+}
+
+fn fit_sample_output(inputs: &[Field], kwargs: FitSampleKwargs) -> PolarsResult<Field> {
+    let parameters = kwargs.distribution.estimator().parameters;
+    let fields = parameters
+        .iter()
+        .map(|parameter| Field::new(parameter.name.into(), DataType::Float64))
+        .collect();
+    Ok(Field::new(
+        inputs[0].name().clone(),
+        DataType::Struct(fields),
+    ))
+}
+
+/// The struct of parameters of one group, from its values as `Float64`. It applies the rules of [`fit_struct`], in the
+/// same order.
+///
+/// It aggregates: polars calls it once per group. Up to polars 1.24, a list of the values into an elementwise plugin
+/// raises under `over` and has the wrong dtype under `agg`. The second input is not read: with one input alone, the
+/// in-memory engine also calls the plugin on an empty series for an `agg` with no groups, which raises under `strict`.
+#[polars_expr(output_type_func_with_kwargs=fit_sample_output)]
+fn fit_sample(inputs: &[Series], kwargs: FitSampleKwargs) -> PolarsResult<Series> {
+    let estimator = kwargs.distribution.estimator();
+    let sample: Vec<f64> = inputs[0].f64()?.iter().flatten().collect();
+    let estimates = estimator.estimates(&sample)?;
+    if kwargs.strict && estimates.is_none() {
+        return Err(no_estimate(estimator.distribution));
+    }
+    let fields: Vec<Series> = estimator
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(i, parameter)| {
+            let value = estimates.as_ref().map(|estimates| estimates[i]);
+            Series::new(parameter.name.into(), [value])
+        })
+        .collect();
+    Ok(StructChunked::from_series(inputs[0].name().clone(), 1, fields.iter())?.into_series())
 }

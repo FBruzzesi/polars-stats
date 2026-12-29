@@ -34,7 +34,7 @@ const P: ParamDomain = ParamDomain {
 };
 
 #[derive(serde::Deserialize)]
-struct NegativeBinomialParams {
+pub(crate) struct NegativeBinomialParams {
     r: f64,
     p: f64,
 }

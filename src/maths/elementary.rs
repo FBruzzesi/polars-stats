@@ -238,3 +238,56 @@ pub(crate) fn bracketed_newton(
     }
     f64::NAN
 }
+
+const MAX_SECANT_STEPS: usize = 200;
+
+/// A sign change of `residual` between `lo` and `hi`, each given with its residual, by the secant that halves the
+/// residual of an end it keeps twice (the Illinois rule). The last point evaluated is the one returned. `NaN` past
+/// [`MAX_SECANT_STEPS`] or on a `NaN` residual.
+pub(crate) fn bracketed_secant(
+    mut lo: (f64, f64),
+    mut hi: (f64, f64),
+    mut residual: impl FnMut(f64) -> f64,
+) -> f64 {
+    if let Some((root, _)) = [lo, hi].into_iter().find(|end| end.1 == 0.0) {
+        return root;
+    }
+    let mut kept_lo = None;
+    for _ in 0..MAX_SECANT_STEPS {
+        let tolerance = f64::EPSILON * lo.0.abs().max(hi.0.abs()).max(1.0);
+        let secant = hi.0 - hi.1 * (hi.0 - lo.0) / (hi.1 - lo.1);
+        let u = if secant > lo.0 && secant < hi.0 {
+            secant
+        } else {
+            0.5 * (lo.0 + hi.0)
+        };
+        let value = residual(u);
+        if value.is_nan() {
+            return f64::NAN;
+        }
+        if value == 0.0 || hi.0 - lo.0 <= 4.0 * tolerance {
+            return u;
+        }
+        let keeps_lo = (value > 0.0) == (hi.1 > 0.0);
+        let moved = if keeps_lo {
+            let moved = hi.0 - u;
+            hi = (u, value);
+            if kept_lo == Some(true) {
+                lo.1 *= 0.5;
+            }
+            moved
+        } else {
+            let moved = u - lo.0;
+            lo = (u, value);
+            if kept_lo == Some(false) {
+                hi.1 *= 0.5;
+            }
+            moved
+        };
+        kept_lo = Some(keeps_lo);
+        if moved <= tolerance {
+            return u;
+        }
+    }
+    f64::NAN
+}
