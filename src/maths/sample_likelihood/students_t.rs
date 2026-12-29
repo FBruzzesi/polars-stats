@@ -11,7 +11,7 @@ struct Standardised {
     median: f64,
     deviation: f64,
     values: Vec<f64>,
-    /// How often the most common value occurs.
+    /// How often the most common value of the sample occurs.
     most_common: usize,
 }
 
@@ -121,18 +121,28 @@ const MAX_LOCATION_SCALE_STEPS: usize = 1000;
 /// Newton leaves about the square of its last step.
 const SETTLED_LOCATION_SCALE_STEP: f64 = 1e-9;
 
-/// Below this, and where the Hessian is not shifted, a Newton step is shorter than the one before it unless both are
-/// rounding.
+/// Below this, and where the Hessian is not shifted, a Newton step is shorter than [`STALLED_STEP_RATIO`] of the one
+/// before it unless both are rounding.
 const SHRINKING_LOCATION_SCALE_STEP: f64 = 1e-2;
+
+/// Below `1`, because steps of rounding between two points can shrink by an ulp each time.
+const STALLED_STEP_RATIO: f64 = 0.9;
 
 /// The step past which Newton is shortened.
 const LONGEST_LOCATION_SCALE_STEP: f64 = 2.0;
+
+/// The rounding of the eigenvalues of the Hessian. Below this, the sign of one is not known.
+const BEND_ROUNDING: f64 = 4.0 * f64::EPSILON;
+
+/// The rounding of `loc`, in units of the scale, from which an estimate has no correct digit.
+const COLLAPSED_LOC_ROUNDING: f64 = 1.0 / 16.0;
 
 /// How far rounding alone can lower a log-likelihood near its maximum, relative to its size.
 const LIKELIHOOD_ROUNDING: f64 = 1e-14;
 
 /// The maximum over `(loc, scale)` of the `t` likelihood of `dof` degrees of freedom that climbing from `start`
-/// reaches. For `dof >= 1` it is the only one, and it exists where no value's share reaches `dof / (dof + 1)`.
+/// reaches. For `dof >= 1` it is the only one, and it exists where no value's share reaches `dof / (dof + 1)`. `None`
+/// where the scale falls to the rounding of `loc`, as it does where the likelihood has no bound.
 ///
 /// Newton on the half-plane of `(loc, scale)` with its hyperbolic metric, where the log-likelihood is concave for every
 /// `dof >= 1`. In `(loc, ln scale)` it is not, and Newton stalls where one value's share is close to the limit. Below
@@ -142,7 +152,7 @@ fn t_location_scale(
     values: &[f64],
     dof: f64,
     start: LocationScale,
-) -> Result<LocationScale, Unsettled> {
+) -> Result<Option<LocationScale>, Unsettled> {
     let mut at = start.with_spread(dof);
     let mut climb: Option<Climb> = None;
     let mut was_settled = false;
@@ -171,6 +181,10 @@ fn t_location_scale(
                 continue;
             }
         }
+        let loc_rounding = f64::EPSILON * h(0.0).abs();
+        if loc_rounding >= COLLAPSED_LOC_ROUNDING {
+            return Ok(None);
+        }
 
         // The gradient is `(pull, excess_share)` and the Hessian `-[[loc_bend, twist], [twist, scale_bend]]`, both
         // divided by `dof + 1`.
@@ -179,7 +193,11 @@ fn t_location_scale(
         let loc_bend = loc_bend - share_at_maximum;
         let half_difference = 0.5 * (loc_bend - scale_bend);
         let lowest = 0.5 * (loc_bend + scale_bend) - half_difference.hypot(twist);
-        let shift = (-2.0 * lowest).max(0.0);
+        let shift = if lowest < BEND_ROUNDING {
+            (-2.0 * lowest).max(BEND_ROUNDING - lowest)
+        } else {
+            0.0
+        };
         let (loc_bend, scale_bend) = (loc_bend + shift, scale_bend + shift);
         let [loc_step, scale_step] = if dof == 1.0 {
             // Half of the angle of the direction in which the Hessian is steepest.
@@ -194,13 +212,18 @@ fn t_location_scale(
         };
         let length = loc_step.hypot(scale_step);
         if length == 0.0 {
-            return Ok(at.with_scale(dof));
+            return Ok(Some(at.with_scale(dof)));
         }
-        // Where the scale is tiny next to `loc`, a few ulps of `loc` are a long step.
-        let resolution = 16.0 * f64::EPSILON * h(0.0).abs();
-        let is_rounding = length < SHRINKING_LOCATION_SCALE_STEP.max(resolution)
-            && lowest > -4.0 * f64::EPSILON
-            && climb.is_some_and(|climb| length >= climb.length);
+        // Rounding alone makes a long step where the scale is tiny next to `loc`, or where the likelihood is nearly flat.
+        let flat_step = if dof == 1.0 {
+            0.0
+        } else {
+            BEND_ROUNDING / (lowest + shift)
+        };
+        let rounding_step = (16.0 * loc_rounding).max(flat_step);
+        let is_rounding = length < SHRINKING_LOCATION_SCALE_STEP.max(rounding_step)
+            && lowest > -BEND_ROUNDING
+            && climb.is_some_and(|last| length >= STALLED_STEP_RATIO * last.length);
         let next = Climb {
             from: at,
             likelihood,
@@ -211,7 +234,7 @@ fn t_location_scale(
         let is_settled = length < SETTLED_LOCATION_SCALE_STEP || is_rounding;
         // Between two distant halves, the flat direction can show its step only after the steep one has settled.
         if is_settled && (was_settled || dof != 1.0) {
-            return Ok(at.with_scale(dof));
+            return Ok(Some(at.with_scale(dof)));
         }
         was_settled |= is_settled;
         climb = Some(next);
@@ -291,7 +314,7 @@ pub(crate) fn cauchy(sample: &[f64]) -> Estimate<2> {
         ln_scale: 0.0,
     };
     let point = t_location_scale(&standardised.values, 1.0, start)?;
-    Ok(Some(standardised.restore(point)))
+    Ok(point.map(|point| standardised.restore(point)))
 }
 
 /// The likelihood of a `t` distribution at `dof = 1 / inverse_dof`, maximised over `(loc, scale)`.
@@ -337,9 +360,16 @@ impl TProfile {
         }
     }
 
-    fn new(values: &[f64], inverse_dof: f64, start: LocationScale) -> Result<Self, Unsettled> {
+    /// `None` where [`t_location_scale`] has none.
+    fn new(
+        values: &[f64],
+        inverse_dof: f64,
+        start: LocationScale,
+    ) -> Result<Option<Self>, Unsettled> {
         let dof = inverse_dof.recip();
-        let at = t_location_scale(values, dof, start)?;
+        let Some(at) = t_location_scale(values, dof, start)? else {
+            return Ok(None);
+        };
         let h = at.with_spread(dof).standardise();
         // At the maximum the shares `h^2 / (1 + h^2)` average to `1 / (dof + 1)`. Taking that out of the slope leaves
         // two positive terms of its own order, where the plain form is a difference that vanishes as `dof` grows. For
@@ -362,11 +392,11 @@ impl TProfile {
             }
         });
         let gap = near_gap + (far_ln_1p_squares / values.len() as f64 - far_share);
-        Ok(Self {
+        Ok(Some(Self {
             inverse_dof,
             at,
             slope: gap * dof * dof - scaled_digamma_gap(dof),
-        })
+        }))
     }
 
     fn evaluated(&self) -> Evaluated {
@@ -466,7 +496,10 @@ fn best_t_profile(sample: &Standardised) -> Result<Option<TProfile>, Unsettled> 
         } else {
             f64::from(step) / f64::from(INVERSE_DOF_STEPS)
         };
-        let next = TProfile::new(values, inverse_dof.min(last_inverse_dof), previous.at)?;
+        let inverse_dof = inverse_dof.min(last_inverse_dof);
+        let Some(next) = TProfile::new(values, inverse_dof, previous.at)? else {
+            break;
+        };
         if previous.slope > 0.0 && next.slope <= 0.0 {
             let maximum = maximum_between(values, previous, next)?;
             let likelihood = maximum.mean_log_likelihood(values);
@@ -485,12 +518,17 @@ fn maximum_between(values: &[f64], lo: TProfile, hi: TProfile) -> Result<TProfil
         return Ok(hi);
     }
     let mut last = lo;
-    let root = bracketed_secant(lo.evaluated(), hi.evaluated(), |inverse_dof| {
-        TProfile::new(values, inverse_dof, last.at).map_or(f64::NAN, |profile| {
-            last = profile;
-            profile.slope
-        })
-    });
+    let root = bracketed_secant(
+        lo.evaluated(),
+        hi.evaluated(),
+        |inverse_dof| match TProfile::new(values, inverse_dof, last.at) {
+            Ok(Some(profile)) => {
+                last = profile;
+                profile.slope
+            },
+            Ok(None) | Err(Unsettled) => f64::NAN,
+        },
+    );
     settled(root)?;
     Ok(last)
 }

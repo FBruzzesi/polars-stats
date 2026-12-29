@@ -518,6 +518,20 @@ def test_students_t_does_not_raise_where_an_outlier_leaves_a_flat_likelihood() -
 
 
 @pytest.mark.parametrize(
+    "x",
+    [
+        [0.0, 0.1 + 0.2 - 0.3, 0.3 - 0.2 - 0.1, 1.1e-16, 1.0, 2.0, 3.0, 4.0, 40.0],
+        [0.0, 2.0**-53, -3.5, -4.0],
+        [4.999999999999999, 5.000000000000003, 10.009217977137775, 11.096090392027133],
+    ],
+    ids=["nine", "half", "away-from-zero"],
+)
+def test_students_t_does_not_raise_on_values_that_differ_by_rounding(x: list[float]) -> None:
+    """Next to the other values they are a tie, around which the likelihood has no bound."""
+    assert _fit_row(StudentsT.fit, x) == (None, None, None)
+
+
+@pytest.mark.parametrize(
     ("fit", "x"),
     [(Cauchy.fit, [0.0, 0.5, 0.75, 4.0, 5.0]), (StudentsT.fit, [-2.0, -0.25, 0.0, 0.75, 9.0])],
     ids=["Cauchy", "StudentsT"],

@@ -3076,13 +3076,14 @@ def test_a_fit_on_the_whole_sample_is_a_maximum(fit: Fit, x: list[float], expect
     [
         ([20.4, 20.3, 20.4, 1000000.7, 999999.7, 999998.0], (40598.6811603554124, 197309.064160049616), 1e-8),
         ([0.0, 0.1, 999999999.9, 1000000000.0], (499999940.39536234, 499999999.94999645), 1e-5),
+        ([-0.6, -1.4, 999999999.85, 999999999.05], (499999976.8732592, 500000000.2249995), 1e-6),
         (
             [0.25, -0.25, -0.75, -0.25, -1.0, 1e11, 99999999999.0, 99999999999.0, 100000000001.5, 1e11],
             (32230721093.4950964, 46735989635.0416927),
             1e-4,
         ),
     ],
-    ids=["1e6", "1e9", "1e11"],
+    ids=["1e6", "1e9", "1e9-rounding-cycle", "1e11"],
 )
 def test_cauchy_fit_holds_on_two_distant_halves(x: list[float], expected: tuple[float, float], rel: float) -> None:
     """The likelihood is nearly flat along an arc between the halves, and rounding moves the estimate along it.
@@ -3105,6 +3106,16 @@ def test_cauchy_fit_keeps_a_tight_half(x: list[float], loc: float, scale: float,
     """Seen from the other half, the two close values round to one. Oracled by the closed form for four values."""
     got = pl.DataFrame({"x": [sign * value for value in x]}).select(Cauchy.fit("x")).unnest("x").row(0)
     assert got == pytest.approx((sign * loc, scale), rel=1e-13, abs=0.0)
+
+
+def test_students_t_fit_holds_between_balanced_outliers() -> None:
+    """Between the outliers and the other values the likelihood is flat over many orders of magnitude of `scale`.
+    Oracled by a 60-digit solve.
+    """
+    x = [i / 1500 for i in range(-1500, 1501)] + [-1e100, 1e100]
+    dof, loc, scale = pl.DataFrame({"x": x}).select(StudentsT.fit("x")).unnest("x").row(0)
+    assert (dof, scale) == pytest.approx((1.3509656639276987727, 0.45717450652650049498), rel=1e-12, abs=0.0)
+    assert loc == pytest.approx(0.0, abs=1e-15)
 
 
 def test_negative_binomial_fit_holds_where_the_first_score_is_zero() -> None:
