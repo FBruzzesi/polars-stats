@@ -2,10 +2,17 @@ use std::cell::Cell;
 use std::ops::Range;
 
 use super::{ln_product, settled, sums, Estimate, Unsettled};
-use crate::maths::elementary::bracketed_newton;
+use crate::maths::elementary::bracketed_newton_within;
 
 /// Two log-likelihoods closer than this, per value of the sample, are a tie: rounding alone separates symmetric modes.
 const LIKELIHOOD_TIE: f64 = 4.0 * f64::EPSILON;
+
+/// The precision of `ln(width)` that ranks the modes: at the best ends the log-likelihood is flat, so this moves it by
+/// less than [`LIKELIHOOD_TIE`].
+const RANKING_PRECISION: f64 = 1e-8;
+
+/// The solves for the two ends feed the one for the width, so they are this much more precise.
+const REACH_PRECISION_RATIO: f64 = 1.0 / 64.0;
 
 /// `[min, mode, max]`, with the lowest mode on a tie. The mode is always a value of the sample.
 ///
@@ -49,9 +56,12 @@ pub(crate) fn triangular(sample: &[f64]) -> Estimate<3> {
         }
     }
     let ModeBlock { first, ends, .. } = best.ok_or(Unsettled)?;
+    let mode = scaled.starts[first];
+    let ends = scaled.best_ends(f64::EPSILON, mode..scaled.starts[first + 1], mode, ends);
+    settled(ends.likelihood)?;
     let support = [min - range * ends.below, max + range * ends.above];
     let is_accepted = (support[1] - support[0]).is_finite();
-    Ok(is_accepted.then_some([support[0], values[scaled.starts[first]], support[1]]))
+    Ok(is_accepted.then_some([support[0], values[mode], support[1]]))
 }
 
 /// A sorted sample in units of its range.
@@ -106,11 +116,11 @@ impl TriangularSample {
     /// mode, so its largest value is at one of the two ends of the block.
     fn block(&self, first: usize, last: usize, seed: TriangularEnds) -> ModeBlock {
         let inside = self.starts[first]..self.starts[last + 1];
-        let ends = self.best_ends(inside.clone(), self.starts[first], seed);
+        let ends = self.best_ends(RANKING_PRECISION, inside.clone(), self.starts[first], seed);
         if first == last {
             return ModeBlock { first, last, ends };
         }
-        let at_last = self.best_ends(inside, self.starts[last], ends);
+        let at_last = self.best_ends(RANKING_PRECISION, inside, self.starts[last], ends);
         let is_higher = at_last.likelihood.total_cmp(&ends.likelihood).is_gt();
         ModeBlock {
             first,
@@ -124,7 +134,13 @@ impl TriangularSample {
     /// With the values `x`, the ends `a` and `b` and the mode `c`, the log-likelihood is
     /// `-n ln(b - a) + sum of ln((x - a) / (c - a)) on the left + sum of ln((b - x) / (b - c)) on the right`. At its
     /// maximum the derivative of each sum equals `n / (b - a)`, so the width decides both ends and is the one unknown.
-    fn best_ends(&self, inside: Range<usize>, mode: usize, seed: TriangularEnds) -> TriangularEnds {
+    fn best_ends(
+        &self,
+        precision: f64,
+        inside: Range<usize>,
+        mode: usize,
+        seed: TriangularEnds,
+    ) -> TriangularEnds {
         let size = self.from_min.len() as f64;
         let seed_width = 1.0 + seed.below + seed.above;
         let side = |distances, to_mode, reach: f64| TriangularSide {
@@ -146,16 +162,21 @@ impl TriangularSample {
             self.from_max[mode],
             seed.above,
         );
+        let reach_precision = (precision * REACH_PRECISION_RATIO).max(f64::EPSILON);
         let ends_at = |ln_width: f64| {
             let pull = size / ln_width.exp();
-            (left.reach(pull), right.reach(pull))
+            (
+                left.reach(reach_precision, pull),
+                right.reach(reach_precision, pull),
+            )
         };
         let largest = (size / inside.len() as f64).ln();
-        let ln_width = bracketed_newton(seed_width.ln(), 0.0, largest, |ln_width| {
-            let ((below, by_below), (above, by_above)) = ends_at(ln_width);
-            let width = 1.0 + below + above;
-            (ln_width - width.ln(), 1.0 - (by_below + by_above) / width)
-        });
+        let ln_width =
+            bracketed_newton_within(precision, seed_width.ln(), 0.0, largest, |ln_width| {
+                let ((below, by_below), (above, by_above)) = ends_at(ln_width);
+                let width = 1.0 + below + above;
+                (ln_width - width.ln(), 1.0 - (by_below + by_above) / width)
+            });
         let ((below, _), (above, _)) = ends_at(ln_width);
         TriangularEnds {
             below,
@@ -186,7 +207,7 @@ struct SolvedReach {
 impl TriangularSide<'_> {
     /// The `reach` at which the derivative of [`Self::log_likelihood`] is `pull`, and the derivative of that `reach` in
     /// `-ln(pull)`. With no value on this side, the end is the mode.
-    fn reach(&self, pull: f64) -> (f64, f64) {
+    fn reach(&self, precision: f64, pull: f64) -> (f64, f64) {
         if self.distances.is_empty() {
             return (0.0, 0.0);
         }
@@ -202,7 +223,7 @@ impl TriangularSide<'_> {
         let last = self.last.get();
         let seed = last.ln_reach + last.slope * (last.pull / pull).ln();
         let fall = Cell::new(1.0);
-        let ln_reach = bracketed_newton(seed, lo, hi, |ln_reach| {
+        let ln_reach = bracketed_newton_within(precision, seed, lo, hi, |ln_reach| {
             let (derivative, slope) = self.derivative(ln_reach.exp());
             fall.set(slope);
             ((pull / derivative).ln(), slope)

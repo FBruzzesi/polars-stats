@@ -197,6 +197,17 @@ const SETTLED_STEP_FRACTION: f64 = 1.0 / 1024.0;
 /// `NaN` residual or past [`MAX_NEWTON_STEPS`]; never an unconverged iterate.
 pub(crate) fn bracketed_newton(
     seed: f64,
+    lo: f64,
+    hi: f64,
+    residual_and_slope: impl Fn(f64) -> (f64, f64),
+) -> f64 {
+    bracketed_newton_within(f64::EPSILON, seed, lo, hi, residual_and_slope)
+}
+
+/// [`bracketed_newton`] to `precision`, absolute for a root below `1` and relative above.
+pub(crate) fn bracketed_newton_within(
+    precision: f64,
+    seed: f64,
     mut lo: f64,
     mut hi: f64,
     residual_and_slope: impl Fn(f64) -> (f64, f64),
@@ -218,7 +229,7 @@ pub(crate) fn bracketed_newton(
         }
         let newton = u - residual / slope;
         let step = (newton - u).abs();
-        let tolerance = f64::EPSILON * u.abs().max(1.0);
+        let tolerance = precision * u.abs().max(1.0);
         if step <= tolerance {
             return newton;
         }
