@@ -11,11 +11,12 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import fit_sample
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _LOG_FOUR_PI = math.log(4 * math.pi)
 """Added to `log(scale)` rather than multiplied into it: `log(4 pi scale)` overflows above `scale ~ 1.43e307`, where
@@ -47,6 +48,35 @@ class Cauchy(ContinuousDistribution):
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
+                group is empty, or one value makes up at least half of it, as in every group of one or two values.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a"] * 4 + ["b"] * 4, "reading": [1.0, 2.0, 4.0, 3.0, 10.0, 20.0, 80.0, 15.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Cauchy.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬───────────┬──────────┐
+            │ sensor ┆ loc       ┆ scale    │
+            │ ---    ┆ ---       ┆ ---      │
+            │ str    ┆ f64       ┆ f64      │
+            ╞════════╪═══════════╪══════════╡
+            │ a      ┆ 2.5       ┆ 0.866025 │
+            │ b      ┆ 15.384615 ┆ 4.985185 │
+            └────────┴───────────┴──────────┘
+        """
+        return fit_sample("cauchy", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

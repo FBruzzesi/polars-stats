@@ -11,11 +11,12 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import fit_sample
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 
 class Gumbel(ContinuousDistribution):
@@ -41,6 +42,36 @@ class Gumbel(ContinuousDistribution):
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``scale`` solves ``scale = mean(x) - sum(x * w) / sum(w)`` for ``w = exp(-x / scale)``, and ``loc`` is
+        ``-scale * log(mean(w))``.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving null
+                fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a"] * 3 + ["b"] * 3, "reading": [1.0, 2.0, 4.0, 10.0, 20.0, 80.0]})
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Gumbel.fit("reading")).unnest("reading")
+            shape: (2, 3)
+            ┌────────┬───────────┬───────────┐
+            │ sensor ┆ loc       ┆ scale     │
+            │ ---    ┆ ---       ┆ ---       │
+            │ str    ┆ f64       ┆ f64       │
+            ╞════════╪═══════════╪═══════════╡
+            │ a      ┆ 1.741099  ┆ 0.978183  │
+            │ b      ┆ 22.578963 ┆ 21.325125 │
+            └────────┴───────────┴───────────┘
+        """
+        return fit_sample("gumbel", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -14,9 +14,10 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import fit_sample
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 _MEAN_DEFINED_ABOVE = 1
 """The largest `dof` with no mean."""
@@ -62,6 +63,44 @@ class StudentsT(ContinuousDistribution):
         self._loc = coerce_float(loc, name="loc")
         self._scale = coerce_float(scale, name="scale")
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof), loc=scalar_float(loc), scale=scalar_float(scale))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        The likelihood has no global maximum: for a small enough ``dof``, it grows without bound as ``scale`` goes to
+        ``0`` around one value. The estimate is the best local maximum among all those with ``dof >= 1`` and the first
+        one below. Where the limit ``dof = inf`` is better, there is no estimate. This is common on data that looks
+        normal: use ``Normal.fit`` there.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates ``NaN``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields.
+                Besides the groups above, these are an empty group, one of two values, and one where a single value
+                makes up more than half.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {
+            ...         "sensor": ["a"] * 5 + ["b"] * 5,
+            ...         "reading": [1.0, 2.0, 1.5, 9.0, 1.2, 10.0, 12.0, 11.0, 60.0, 10.5],
+            ...     }
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.StudentsT.fit("reading")).unnest("reading")
+            shape: (2, 4)
+            ┌────────┬──────────┬───────────┬──────────┐
+            │ sensor ┆ dof      ┆ loc       ┆ scale    │
+            │ ---    ┆ ---      ┆ ---       ┆ ---      │
+            │ str    ┆ f64      ┆ f64       ┆ f64      │
+            ╞════════╪══════════╪═══════════╪══════════╡
+            │ a      ┆ 0.733906 ┆ 1.312464  ┆ 0.321317 │
+            │ b      ┆ 0.538226 ┆ 10.643648 ┆ 0.52266  │
+            └────────┴──────────┴───────────┴──────────┘
+        """
+        return fit_sample("studentst", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

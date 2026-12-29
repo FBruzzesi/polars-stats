@@ -3022,3 +3022,110 @@ def test_beta_fit_holds_where_few_values_carry_the_mean() -> None:
     x = pl.DataFrame({"x": [2.0**-20] * 19_999 + [0.5]})
     assert x.select(Beta.fit("x")).unnest("x").row(0) == pytest.approx((a, b), rel=1e-13, abs=0.0)
     assert x.select(Beta.fit(pl.col("x") * -1 + 1)).unnest("x").row(0) == pytest.approx((b, a), rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("fit", "x", "expected"),
+    [
+        (Gumbel.fit, [1.5, -0.25, 3.0, 2.0, 0.75], (0.8469847585354098, 1.021049224378468)),
+        (Gumbel.fit, [5 + 1e-12 * k for k in (0, 1, 3, 4, 9)], (5.000000000001977, 2.294118428493128e-12)),
+        (Weibull.fit, [1.5, 0.25, 3.0, 2.0, 0.75], (1.5221795875316955, 1.6602212755652999)),
+        (Weibull.fit, [1 + 1e-13 * k for k in (0, 1, 3, 4, 9)], (2979391898577.9375, 1.0000000000005076)),
+        (Weibull.fit, [1e-90, 1e-35, 1e-08, 0.02, 3.0], (0.020100147859842574, 7.243300099460584e-13)),
+        (Weibull.fit, [5e-324, 1.0, 1.7e308], (0.0019321049831896014, 4.683259455078011e122)),
+        (Weibull.fit, [1e-300] * 9 + [1e300], (0.00167990317433751, 2.7121133926175853e-132)),
+        (Cauchy.fit, [0.0, 0.0, 1.0, 2.0, 3.0], (0.8459188352949576, 0.8698734220095491)),
+        (Cauchy.fit, [0.0, 0.1, 0.2, 50.0, 50.1], (0.10068639652162106, 0.17320315397751535)),
+        (
+            Cauchy.fit,
+            [0.0] * 50 + [k / 10 for k in range(1, 52)],
+            (0.004305444566017054, 0.07223903088063692),
+        ),
+        (NegativeBinomial.fit, [0.0, 1.0, 9.0], (0.5146349075812615, 0.13374198417472952)),
+        (NegativeBinomial.fit, [0.0, 1.0, 9.0] * 4, (0.5146349075812615, 0.13374198417472952)),
+        (NegativeBinomial.fit, [1e15, 1.2e15, 3e14], (3.3173544694143646, 3.980825363297221e-15)),
+        (NegativeBinomial.fit, [23.0, 36.0, 37.0, 38.0, 39.0], (24624.397602489258, 0.9985968610501625)),
+        (
+            StudentsT.fit,
+            [0.0] * 5 + [1.0, 1.1, 0.9, 1.2, 4.0],
+            (2.420791301396231, 0.47615489791712234, 0.6260963944237024),
+        ),
+        (
+            StudentsT.fit,
+            [-3.0, -1.0, -0.3, 0.2, 0.9, 4.678437426564527],
+            (2.0, -0.12874308635341917, 1.3414631516418971),
+        ),
+        (StudentsT.fit, [-0.4, 0.0, 0.7, 3.4], (1.327399190725847, 0.1610228938993793, 0.6356357174837702)),
+        (StudentsT.fit, [-1.8, -0.3, -0.2, 0.9], (0.4979142571100431, -0.24742954212803117, 0.09910832002899511)),
+        (Triangular.fit, [1.5, -0.25, 3.0, 2.0, 0.75], (-1.3084343538704883, 3.0, 3.0)),
+        (Triangular.fit, [0.0, 3.0, 4.0, 4.5, 5.0, 5.2, 7.0, 9.0], (-1.377645694257668, 5.0, 10.331788786640267)),
+        (Triangular.fit, [1.0, 2.0, 2.5, 3.0, 3.2, 9.0], (1.0, 1.0, 10.558411733653605)),
+        (Triangular.fit, [0.0, 0.0, 1.0, 2.0, 2.0], (0.0, 0.0, 2.8944271909999157)),
+    ],
+)
+def test_a_fit_on_the_whole_sample_is_a_maximum(fit: Fit, x: list[float], expected: tuple[float, ...]) -> None:
+    """The count sample `23, ..., 39` has the smallest variance above its mean that five integers up to `39` can have.
+    Oracled by a 60-digit `mpmath` solve on these literals.
+    """
+    got = pl.DataFrame({"x": x}).select(fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("x", "expected", "rel"),
+    [
+        ([20.4, 20.3, 20.4, 1000000.7, 999999.7, 999998.0], (40598.6811603554124, 197309.064160049616), 1e-8),
+        ([0.0, 0.1, 999999999.9, 1000000000.0], (499999940.39536234, 499999999.94999645), 1e-5),
+        (
+            [0.25, -0.25, -0.75, -0.25, -1.0, 1e11, 99999999999.0, 99999999999.0, 100000000001.5, 1e11],
+            (32230721093.4950964, 46735989635.0416927),
+            1e-4,
+        ),
+    ],
+    ids=["1e6", "1e9", "1e11"],
+)
+def test_cauchy_fit_holds_on_two_distant_halves(x: list[float], expected: tuple[float, float], rel: float) -> None:
+    """The likelihood is nearly flat along an arc between the halves, and rounding moves the estimate along it.
+    Oracled by a 60-digit solve.
+    """
+    got = pl.DataFrame({"x": x}).select(Cauchy.fit("x")).unnest("x").row(0)
+    assert got == pytest.approx(expected, rel=rel, abs=0.0)
+
+
+def test_negative_binomial_fit_holds_where_the_first_score_is_zero() -> None:
+    """Oracled by a 50-digit solve."""
+    x = [99999989808789, 100000010191211]
+    r, _ = pl.DataFrame({"x": x}).select(NegativeBinomial.fit("x")).unnest("x").row(0)
+    assert r == pytest.approx(2590149072276869.5, rel=1e-10, abs=0.0)
+
+
+def test_negative_binomial_fit_holds_next_to_the_poisson_limit() -> None:
+    """At `r / mean = 1e4` the textbook score is a difference of sums that agree in 12 digits. Oracled by a 60-digit
+    solve.
+    """
+    x = [1_000_000 + sign * d for d in (1700, 1100, 900, 280, 110) for sign in (-1, 1)]
+    r, p = pl.DataFrame({"x": x}).select(NegativeBinomial.fit("x")).unnest("x").row(0)
+    assert r == pytest.approx(9999993332.4471, rel=1e-10, abs=0.0)
+    assert p == pytest.approx(0.999900009932338, rel=1e-15, abs=0.0)
+
+
+def test_students_t_fit_holds_on_both_sides_of_one_degree_of_freedom() -> None:
+    """The first sample is 50 draws at `dof = 0.5`, the second the 200 mid-point quantiles at `dof = 2`. Oracled by a
+    60-digit solve on the rounded values.
+    """
+    # fmt: off
+    heavy = [
+        0.864, 0.077, 1.225, -0.798, -20.19, -1.761, -4.161, 0.464, -0.879, -5.731, 1.115, -0.055, -6.077, 2.547, 1.008,
+        -0.704, -28.524, 6.542, -5.537, -2.779, 0.636, -2.784, 0.363, 0.746, 0.099, -1.841, -1.202, 3904.992, -0.127,
+        -1.271, 0.23, -2.74, -0.665, 0.336, 79.481, 3.062, 1.246, -0.789, -2.071, -1.639, 0.261, 3.817, -1.545, 0.21,
+        0.926, -0.409, -1.925, -15.875, 1.037, -0.667,
+    ]
+    # fmt: on
+    got = pl.DataFrame({"x": heavy}).select(StudentsT.fit("x")).unnest("x").row(0)
+    assert got == pytest.approx((0.785846414517489, -0.18302887445772464, 1.1667965289134214), rel=1e-12, abs=0.0)
+
+    levels = [(2 * i + 1) / 400 for i in range(200)]
+    quantiles = [round((2 * q - 1) * math.sqrt(2 / (4 * q * (1 - q))), 3) for q in levels]
+    dof, loc, scale = pl.DataFrame({"x": quantiles}).select(StudentsT.fit("x")).unnest("x").row(0)
+    assert (dof, scale) == pytest.approx((2.046541280272927, 1.007632637493308), rel=1e-12, abs=0.0)
+    assert loc == pytest.approx(0.0, abs=1e-14)
