@@ -114,7 +114,7 @@ integral diverges is **`+inf`**. Both still raise on an invalid parameter; see
 | `Uniform` | `min` and `max` of the sample |
 | `Weibull` | the `Gumbel` estimate of `-ln(x)`: `shape = 1 / scale` and `scale = exp(-loc)` |
 | `Bernoulli` | `p` is the mean |
-| `Binomial` | `p = mean / n`; `fit(value, n)` takes `n` as one integer and returns it as a field |
+| `Binomial` | `p = mean / n`; `fit(value, n)` takes `n`, an integer or a column that is constant within each group, and returns it as a field |
 | `DiscreteUniform` | `min` and `max` of the sample, as `Int64` |
 | `Geometric` | `p = 1 / mean` |
 | `NegativeBinomial` | `r` solves `mean(digamma(x + r)) - digamma(r) = ln(1 + mean / r)`, and `p = r / (r + mean)` |

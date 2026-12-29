@@ -219,11 +219,12 @@ are in [Design notes](../explanation/design.md#moments-that-are-undefined-return
 ## Fit
 
 [`fit`](index.md#fit) takes one numeric column, with the dtype rule of [Accepted inputs](#accepted-inputs).
-`DiscreteUniform.fit` needs an integer dtype. It drops nulls. For each group, the first case that applies decides the
-result:
+`DiscreteUniform.fit` needs an integer dtype. It drops nulls. `Binomial.fit` also takes [`n`](#the-n-of-binomialfit). For
+each group, the first case that applies decides the result:
 
 | Situation | Behaviour |
 |---|---|
+| An `n` of `Binomial` that is negative, not of an integer dtype, or not constant within the group | `ComputeError`, fails the whole evaluation |
 | A value outside the support, or an infinite value | `ComputeError`, fails the whole evaluation |
 | A `NaN` | `NaN` in every estimated field; the `n` of `Binomial` stays |
 | No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` (off by default, unlike in `cast`) |
@@ -245,7 +246,7 @@ These groups have no estimate:
     [the reference](index.md#fit-studentst-and-triangular);
 * a group whose `scale` would be within the rounding of `loc`, for `Cauchy` and `StudentsT`, as where several values
     differ from each other only by rounding;
-* every group, for `Binomial` with `n = 0`;
+* a group with `n = 0`, for `Binomial`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
@@ -254,8 +255,22 @@ These groups have no estimate:
 again at each read. The fields then describe different samples, or `Beta.fit` finds no solution and raises. Give the
 expression a seed, or put it in a column first.
 
-`Binomial.fit` checks `n` when you call it: `TypeError` for anything but one integer, and `ValueError` outside
-`[0, 2**63 - 1]`.
+### The `n` of `Binomial.fit`
+
+`n` is a count parameter, with the rules of [Accepted inputs](#accepted-inputs): one integer for every group, or a column
+or expression with the `n` of each group. Polars does not split a `pl.Series` by group, so use one in `select` only.
+
+A row where the value or `n` is null is dropped whole: its value is not compared with `n`, and its `n` can differ from
+that of the group. A negative `n` or a wrong dtype raises on such a row too. To fit a part of the rows, filter both
+inputs.
+
+`n` must be constant within a group, because the result has one `n`. Where each row has its own `n`, the estimate of a
+common `p` is the sum of the values divided by the sum of `n`, over the rows where neither is null:
+
+```python
+x, n = pl.col("x"), pl.col("n")
+p = x.filter(n.is_not_null()).sum() / n.filter(x.is_not_null()).sum()
+```
 
 ## Related
 
