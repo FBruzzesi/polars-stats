@@ -3092,6 +3092,21 @@ def test_cauchy_fit_holds_on_two_distant_halves(x: list[float], expected: tuple[
     assert got == pytest.approx(expected, rel=rel, abs=0.0)
 
 
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["tight-low", "tight-high"])
+@pytest.mark.parametrize(
+    ("x", "loc", "scale"),
+    [
+        ([0.0, 1e-15, 3.5, 4.0], 7.999999999999984622e-15, 1.6733200530681475753e-7),
+        ([100.0, 100.00000000000001, 300.0, 301.0], 100.0000000000028563818, 2.3901388234809798850e-5),
+    ],
+    ids=["near-zero", "away-from-zero"],
+)
+def test_cauchy_fit_keeps_a_tight_half(x: list[float], loc: float, scale: float, sign: float) -> None:
+    """Seen from the other half, the two close values round to one. Oracled by the closed form for four values."""
+    got = pl.DataFrame({"x": [sign * value for value in x]}).select(Cauchy.fit("x")).unnest("x").row(0)
+    assert got == pytest.approx((sign * loc, scale), rel=1e-13, abs=0.0)
+
+
 def test_negative_binomial_fit_holds_where_the_first_score_is_zero() -> None:
     """Oracled by a 50-digit solve."""
     x = [99999989808789, 100000010191211]

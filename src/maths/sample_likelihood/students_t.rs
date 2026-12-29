@@ -28,7 +28,7 @@ impl Standardised {
         if 2 * most_common > values.len() {
             return None;
         }
-        let median = values[values.len() / 2];
+        let median = tighter_median(&values);
         let mut deviations: Vec<f64> = values.iter().map(|x| (x - median).abs()).collect();
         let middle = deviations.len() / 2;
         let (_, &mut deviation, _) = deviations.select_nth_unstable_by(middle, f64::total_cmp);
@@ -55,6 +55,19 @@ impl Standardised {
             unstandardise(self.median, self.deviation, point.loc),
             self.deviation * point.ln_scale.exp(),
         ]
+    }
+}
+
+/// The median of the sorted `values`, and of the two middle ones that of the tighter half: seen from the other half, its
+/// values could round to one.
+fn tighter_median(values: &[f64]) -> f64 {
+    let middle = values.len() / 2;
+    let (lower, upper) = values.split_at(middle);
+    let span = |half: &[f64]| half[half.len() - 1] - half[0];
+    if lower.len() == upper.len() && span(lower) < span(upper) {
+        lower[middle - 1]
+    } else {
+        upper[0]
     }
 }
 
