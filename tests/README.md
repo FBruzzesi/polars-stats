@@ -24,8 +24,8 @@ One frozen `DistSpec` per distribution, holding its class, whether it is `contin
 constructor keyword, a column in the shared contract frame, and a type), a `hypothesis` strategy, one `example`
 parameterisation, the evaluation window, the support `bounds`, a discriminating `on_support_point`, the recorded
 `sample` dtype, the finite out-of-domain `invalid` table, and the family's mass field (`integration_bounds` for a
-continuous row, `support` for a discrete one). A class with a `fit` also has a `FitCase`: its samples with an estimate,
-with none, and outside the support.
+continuous row, `support` for a discrete one). Its `FitCase` holds samples with an estimate, with none, and outside the
+support.
 
 [`conftest.py`](conftest.py) delivers it: a test that requests the `spec` fixture runs once per distribution, and
 `dist` hangs off it. `contract_frame` and `single_row_frame` are standalone fixtures over the registry's own

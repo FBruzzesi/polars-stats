@@ -197,6 +197,17 @@ const SETTLED_STEP_FRACTION: f64 = 1.0 / 1024.0;
 /// `NaN` residual or past [`MAX_NEWTON_STEPS`]; never an unconverged iterate.
 pub(crate) fn bracketed_newton(
     seed: f64,
+    lo: f64,
+    hi: f64,
+    residual_and_slope: impl Fn(f64) -> (f64, f64),
+) -> f64 {
+    bracketed_newton_within(f64::EPSILON, seed, lo, hi, residual_and_slope)
+}
+
+/// [`bracketed_newton`] to `precision`, absolute for a root below `1` and relative above.
+pub(crate) fn bracketed_newton_within(
+    precision: f64,
+    seed: f64,
     mut lo: f64,
     mut hi: f64,
     residual_and_slope: impl Fn(f64) -> (f64, f64),
@@ -218,7 +229,7 @@ pub(crate) fn bracketed_newton(
         }
         let newton = u - residual / slope;
         let step = (newton - u).abs();
-        let tolerance = f64::EPSILON * u.abs().max(1.0);
+        let tolerance = precision * u.abs().max(1.0);
         if step <= tolerance {
             return newton;
         }
@@ -235,6 +246,64 @@ pub(crate) fn bracketed_newton(
         }
         u = newton;
         previous_step = step;
+    }
+    f64::NAN
+}
+
+const MAX_SECANT_STEPS: usize = 200;
+
+/// A point of a root search and the residual there.
+#[derive(Clone, Copy)]
+pub(crate) struct Evaluated {
+    pub(crate) at: f64,
+    pub(crate) residual: f64,
+}
+
+/// A sign change of `residual` between `lo` and `hi`, by the secant that halves the residual of an end it keeps twice
+/// (the Illinois rule). The last point evaluated is the one returned. `NaN` past [`MAX_SECANT_STEPS`] or on a `NaN`
+/// residual.
+pub(crate) fn bracketed_secant(
+    mut lo: Evaluated,
+    mut hi: Evaluated,
+    mut residual: impl FnMut(f64) -> f64,
+) -> f64 {
+    if let Some(root) = [lo, hi].into_iter().find(|end| end.residual == 0.0) {
+        return root.at;
+    }
+    let mut kept_lo = None;
+    for _ in 0..MAX_SECANT_STEPS {
+        let tolerance = f64::EPSILON * lo.at.abs().max(hi.at.abs()).max(1.0);
+        let secant = hi.at - hi.residual * (hi.at - lo.at) / (hi.residual - lo.residual);
+        let at = if secant > lo.at && secant < hi.at {
+            secant
+        } else {
+            0.5 * (lo.at + hi.at)
+        };
+        let next = Evaluated {
+            at,
+            residual: residual(at),
+        };
+        if next.residual.is_nan() {
+            return f64::NAN;
+        }
+        if next.residual == 0.0 || hi.at - lo.at <= 4.0 * tolerance {
+            return at;
+        }
+        let keeps_lo = (next.residual > 0.0) == (hi.residual > 0.0);
+        let (replaced, kept) = if keeps_lo {
+            (&mut hi, &mut lo)
+        } else {
+            (&mut lo, &mut hi)
+        };
+        let moved = (at - replaced.at).abs();
+        *replaced = next;
+        if kept_lo == Some(keeps_lo) {
+            kept.residual *= 0.5;
+        }
+        kept_lo = Some(keeps_lo);
+        if moved <= tolerance {
+            return at;
+        }
     }
     f64::NAN
 }

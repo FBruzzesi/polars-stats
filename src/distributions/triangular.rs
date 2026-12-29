@@ -63,7 +63,7 @@ fn build_dist(min: f64, mode: f64, max: f64) -> PolarsResult<Triangle> {
 }
 
 #[derive(serde::Deserialize)]
-struct TriangularParams {
+pub(crate) struct TriangularParams {
     min: f64,
     mode: f64,
     max: f64,

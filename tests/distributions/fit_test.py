@@ -14,13 +14,31 @@ import numpy as np
 import polars as pl
 import pytest
 
-from polars_stats import Bernoulli, Beta, Binomial, Chi, ChiSquared, DiscreteUniform, Gamma, InverseGamma, Normal
+from polars_stats import (
+    Bernoulli,
+    Beta,
+    Binomial,
+    Cauchy,
+    Chi,
+    ChiSquared,
+    DiscreteUniform,
+    Gamma,
+    Gumbel,
+    InverseGamma,
+    NegativeBinomial,
+    Normal,
+    StudentsT,
+    Triangular,
+    Weibull,
+)
 from polars_stats.distributions._fit import beta_equations, fit_struct
 from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
-from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase
+from tests._registry import FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from numpy.typing import NDArray
 
     from tests._registry import Fit
 
@@ -265,15 +283,8 @@ def test_the_estimate_builds_its_own_distribution(spec: DistSpec, case: FitCase)
     groups = {"good": case.sample, **{f"bad{i}": bad for i, bad in enumerate(case.no_estimate)}}
     fitted = _frame(case, **groups).group_by("g").agg(case.fit("x").alias("fit")).unnest("fit")
     dist = spec.cls(**{param.name: param.name for param in spec.parameters})
-    means = dict(fitted.select("g", mean=dist.mean()).rows())
-    assert [name for name, mean in means.items() if mean is not None] == ["good"]
-
-
-@pytest.mark.parametrize("cls", [spec.cls for spec in ALL_SPECS if spec.fit is None], ids=lambda cls: cls.__name__)
-def test_a_distribution_without_fit_says_so(cls: type) -> None:
-    fit = getattr(cls, "fit")  # noqa: B009  # type checkers see no `fit` here
-    with pytest.raises(NotImplementedError, match=f"{cls.__name__}.fit is not implemented"):
-        fit("x", strict=True)
+    medians = dict(fitted.select("g", median=dist.median()).rows())
+    assert [name for name, median in medians.items() if median is not None] == ["good"]
 
 
 # Facts of one distribution.
@@ -399,9 +410,10 @@ def test_nearly_constant_data_reads_its_deviations_once(fit: Fit) -> None:
 
 
 @pytest.mark.parametrize("unit", [1e-200, 1e200])
-def test_gamma_shape_does_not_depend_on_the_unit(unit: float) -> None:
+@pytest.mark.parametrize("fit", [Gamma.fit, Weibull.fit], ids=["Gamma", "Weibull"])
+def test_the_shape_does_not_depend_on_the_unit(fit: Fit, unit: float) -> None:
     frame = pl.DataFrame({"x": [1.5, 0.25, 3.0, 2.0]}).with_columns(scaled=pl.col("x") * unit)
-    shape, scaled = (frame.select(Gamma.fit(name)).unnest(name)["shape"].item() for name in ("x", "scaled"))
+    shape, scaled = (frame.select(fit(name)).unnest(name)["shape"].item() for name in ("x", "scaled"))
     assert scaled == pytest.approx(shape, rel=1e-13, abs=0.0)
 
 
@@ -435,6 +447,201 @@ def test_statistics_of_no_sample_raise_instead_of_giving_null() -> None:
     fit = fit_struct("Beta", pl.lit(0.5), equations, support="in [0, 1]", strict=False)
     with pytest.raises(pl.exceptions.ComputeError, match=r"Beta.fit: .*did not converge.*unseeded random input"):
         pl.select(fit)
+
+
+def _fit_row(fit: Fit, x: Sequence[float]) -> tuple[Any, ...]:
+    return pl.DataFrame({"x": x}, schema={"x": pl.Float64()}).select(fit("x")).unnest("x").row(0)
+
+
+def test_weibull_is_gumbel_on_the_negated_logarithms() -> None:
+    x = [1.5, 0.25, 3.0, 2.0, 0.75]
+    loc, scale = _fit_row(Gumbel.fit, [-math.log(value) for value in x])
+    assert _fit_row(Weibull.fit, x) == pytest.approx((1 / scale, math.exp(-loc)), rel=1e-13, abs=0.0)
+
+
+def test_cauchy_needs_every_value_to_be_rarer_than_half() -> None:
+    others = [k / 10 for k in range(1, 52)]
+    assert None not in _fit_row(Cauchy.fit, [0.0] * 50 + others)
+    assert _fit_row(Cauchy.fit, [0.0] * 50 + others[:50]) == (None, None)
+
+
+@pytest.mark.parametrize("distance", [1e6, 1e8])
+def test_cauchy_on_two_distant_halves_is_centred_between_them(distance: float) -> None:
+    """By symmetry. The likelihood is nearly flat along an arc from one half to the other."""
+    loc, scale = _fit_row(Cauchy.fit, [0.0, 1.0, distance, distance + 1])
+    assert loc == pytest.approx((distance + 1) / 2, rel=1e-8, abs=0.0)
+    assert scale == pytest.approx(distance / 2, rel=1e-8, abs=0.0)
+
+
+def test_students_t_on_two_distant_halves_has_no_estimate() -> None:
+    x = [0.1, -1.0, -2.7, 10000001.2, 10000002.1, 9999999.4]
+    assert _fit_row(StudentsT.fit, x) == (None, None, None)
+
+
+@pytest.mark.parametrize("fit", [Cauchy.fit, StudentsT.fit])
+def test_a_spread_past_float64_gives_null(fit: Fit) -> None:
+    assert set(_fit_row(fit, [-1.1e308, -1e308, 1e308, 1.1e308])) == {None}
+
+
+@pytest.mark.parametrize("outlier", [1e30, 1e129])
+def test_cauchy_does_not_move_with_a_distant_outlier(outlier: float) -> None:
+    x = [1.0, 2.0, 3.0, 4.5, 7.0]
+    near = _fit_row(Cauchy.fit, [*x, 1e20])
+    assert _fit_row(Cauchy.fit, [*x, outlier]) == pytest.approx(near, rel=1e-12, abs=0.0)
+    assert _fit_row(StudentsT.fit, [*x, outlier])[0] is None
+
+
+def test_negative_binomial_does_not_read_rounding_as_variance() -> None:
+    """The sum of these values leaves the exact integers, and their mean rounds."""
+    assert _fit_row(NegativeBinomial.fit, [1e300] * 7) == (None, None)
+    assert _fit_row(NegativeBinomial.fit, [1e19, 1e19 + 2048, 1e19 + 4096]) == (None, None)
+
+
+def test_students_t_accepts_a_value_that_is_half_of_the_group() -> None:
+    x = [0.0] * 5 + [1.0, 1.1, 0.9, 1.2, 4.0]
+    assert None not in _fit_row(StudentsT.fit, x)
+    assert _fit_row(StudentsT.fit, [*x, 0.0]) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    "x",
+    [[-13.0, 0.2, 0.5, 135.1], [-2.6, -0.6, -0.2, 0.0, 1.2]],
+    ids=["unbounded-below-one", "worse-local-maximum"],
+)
+def test_students_t_has_no_estimate_where_the_normal_limit_is_the_best(x: list[float]) -> None:
+    """The first sample has no local maximum. The second has one near `dof = 1.3`, less likely than the normal limit."""
+    assert _fit_row(StudentsT.fit, x) == (None, None, None)
+
+
+def test_students_t_does_not_raise_where_an_outlier_leaves_a_flat_likelihood() -> None:
+    """At `dof = 4` the outlier alone nearly solves the equation for `scale`, so the last Newton steps are rounding."""
+    assert _fit_row(StudentsT.fit, [-6.7, -0.2, -24.6, 1391509014.3, -1.1]) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        [0.0, 0.1 + 0.2 - 0.3, 0.3 - 0.2 - 0.1, 1.1e-16, 1.0, 2.0, 3.0, 4.0, 40.0],
+        [0.0, 2.0**-53, -3.5, -4.0],
+        [4.999999999999999, 5.000000000000003, 10.009217977137775, 11.096090392027133],
+    ],
+    ids=["nine", "half", "away-from-zero"],
+)
+def test_students_t_does_not_raise_on_values_that_differ_by_rounding(x: list[float]) -> None:
+    """Next to the other values they are a tie, around which the likelihood has no bound."""
+    assert _fit_row(StudentsT.fit, x) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("fit", "x"),
+    [(Cauchy.fit, [0.0, 0.5, 0.75, 4.0, 5.0]), (StudentsT.fit, [-2.0, -0.25, 0.0, 0.75, 9.0])],
+    ids=["Cauchy", "StudentsT"],
+)
+def test_a_location_and_scale_move_with_the_sample(fit: Fit, x: list[float]) -> None:
+    """The values are exact after the shift, and `loc` is compared on the scale of the spread."""
+    *dof, loc, scale = _fit_row(fit, x)
+    assert scale is not None
+    shifted = _fit_row(fit, [value + 1e6 for value in x])
+    assert shifted[-2] == pytest.approx(loc + 1e6, rel=0.0, abs=1e-9)
+    assert (*shifted[:-2], shifted[-1]) == pytest.approx((*dof, scale), rel=1e-12, abs=0.0)
+    for unit in (1e-200, 1e200):
+        scaled = _fit_row(fit, [value * unit for value in x])
+        assert scaled == pytest.approx((*dof, loc * unit, scale * unit), rel=1e-12, abs=0.0)
+
+
+def _best_mode(x: Sequence[float]) -> float:
+    """The lowest of the most likely modes, by solving for both ends at each of them.
+
+    At the best ends `a` and `b`, the derivative of each side's sum is `n / (b - a)`. Replacing the two ends in turn by
+    their solution at the last width never lowers the likelihood.
+    """
+    values = np.sort(np.asarray(x, dtype=float))
+    size, low, high = len(values), values[0], values[-1]
+
+    def reach(distances: NDArray[np.float64], to_mode: float, pull: float) -> float:
+        if not len(distances):
+            return 0.0
+        lo, hi = 1e-12, len(distances) / pull
+        for _ in range(100):
+            middle = math.sqrt(lo * hi)
+            derivative = np.sum(1 / (middle + distances) - 1 / (middle + to_mode))
+            lo, hi = (middle, hi) if derivative > pull else (lo, middle)
+        return lo
+
+    def likelihood(mode: float) -> float:
+        left, right = values[values < mode] - low, high - values[values > mode]
+        width, below, above = high - low, 0.0, 0.0
+        for _ in range(300):
+            below, above = reach(left, mode - low, size / width), reach(right, high - mode, size / width)
+            previous, width = width, high - low + below + above
+            if abs(width - previous) < 1e-12 * width:
+                break
+        sides = np.log((left + below) / (mode - low + below)).sum() if len(left) else 0.0
+        sides += np.log((right + above) / (high - mode + above)).sum() if len(right) else 0.0
+        return float(sides - size * math.log(width))
+
+    modes = np.unique(values)
+    scores = [likelihood(mode) for mode in modes]
+    return next(float(mode) for mode, score in zip(modes, scores, strict=True) if score > max(scores) - 1e-9)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_triangular_mode_is_the_best_of_every_mode(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    for size in (3, 5, 12, 40):
+        for x in (rng.uniform(size=size), rng.normal(size=size).round(1), rng.triangular(0, 0.2, 1, size=size)):
+            if x.min() < x.max():
+                assert _fit_row(Triangular.fit, x.tolist())[1] == _best_mode(x.tolist())
+
+
+@pytest.mark.parametrize(
+    ("x", "expected"),
+    [([0.0, 1.0], (0.0, 0.0, 1.5)), ([-1.0, 0.0], (-1.0, -1.0, 0.5))],
+    ids=["above-zero", "below-zero"],
+)
+def test_triangular_on_two_values_takes_the_lower_one_as_its_mode(
+    x: list[float], expected: tuple[float, float, float]
+) -> None:
+    assert _fit_row(Triangular.fit, x) == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    "half", [[0.5, 2.0], [0.25, 0.75, 3.0], [0.1, 0.4, 0.5, 1.5], [0.1, 0.2, 0.9, 1.0, 1.1]], ids=len
+)
+def test_triangular_takes_the_lower_of_two_modes_that_tie(half: list[float]) -> None:
+    """The mirror image of each mode is as likely, and rounding alone would decide."""
+    x = [*half, *(-value for value in half)]
+    low, mode, high = _fit_row(Triangular.fit, x)
+    assert mode == _best_mode(x) < 0
+    mirrored = _fit_row(Triangular.fit, [-value for value in x])
+    assert mirrored == (low, mode, high)
+
+
+def test_triangular_takes_the_lower_mode_of_a_large_symmetric_sample() -> None:
+    """On this one, the rounding of a plain sum of logarithms is larger than the tolerance of a tie."""
+    half = np.random.default_rng(9).uniform(size=5_000)
+    assert _fit_row(Triangular.fit, [*half, *-half])[1] < 0
+
+
+@pytest.mark.parametrize(
+    ("x", "expected"),
+    [
+        ([0.0, 5e-324, 1.0], (0.0, 0.0, 4 / 3)),
+        ([0.0, 1e-200, 1e200], (0.0, 0.0, 4e200 / 3)),
+        ([-1e200, -1e-200, 0.0], (-4e200 / 3, -1e-200, 0.0)),
+    ],
+    ids=["subnormal", "small", "negative"],
+)
+def test_triangular_takes_a_value_too_close_to_an_end_as_that_end(
+    x: list[float], expected: tuple[float, float, float]
+) -> None:
+    assert _fit_row(Triangular.fit, x) == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+def test_triangular_accepts_ties_at_both_ends() -> None:
+    low, mode, high = _fit_row(Triangular.fit, [0.0, 0.0, 1.0, 2.0, 2.0])
+    assert low == mode == 0.0
+    assert pl.select(Triangular(low, mode, high).pdf(1.0)).item() > 0
 
 
 def test_discrete_uniform_answers_int64_and_accepts_one_value() -> None:

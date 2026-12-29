@@ -227,10 +227,10 @@ class Fit(Protocol):
 
 @dataclass(frozen=True)
 class FitCase:
-    """What `fit` answers, for the distributions that have it.
+    """What `fit` answers.
 
     Arguments:
-        fit: The bound classmethod. Held here because type checkers see no `fit` on `DistSpec.cls`.
+        fit: The bound classmethod. `Binomial` binds its `n` too.
         sample: A sample with an estimate, holding no null.
         outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
         no_estimate: Non-empty samples inside the support with no usable estimate.
@@ -274,10 +274,10 @@ class DistSpec:
             `Boolean` and a Binomial one `UInt64`. Cross-checked against the real output by the guard,
             so the record cannot drift from the plugin.
         invalid: Finite out-of-domain parameterisations, every one of which must raise.
+        fit: The `fit` contract's data.
         integration_bounds: `(lo, hi)` over which the pdf integrates to ~1 (continuous only);
             the normal is truncated to a wide multiple of `std`. `None` for discrete.
         support: Finite list of mass points summing to ~1 (discrete only). `None` for continuous.
-        fit: The `fit` contract's data, `None` where `fit` raises `NotImplementedError`.
     """
 
     name: DistributionName
@@ -291,9 +291,9 @@ class DistSpec:
     on_support_point: float
     sample_dtype: PolarsDataType
     invalid: tuple[InvalidCase, ...]
+    fit: FitCase
     integration_bounds: Callable[[tuple[float, ...]], tuple[float, float]] | None = None
     support: Callable[[tuple[float, ...]], list[float]] | None = None
-    fit: FitCase | None = None
 
     def build(
         self,
@@ -511,6 +511,13 @@ _NEGATIVE_BINOMIAL = DistSpec(
         InvalidCase("p=1.5", (2.5, 1.5), "p must be in"),
     ),
     support=lambda p: [float(k) for k in range(negative_binomial_support_limit(p[0], p[1]) + 1)],
+    fit=FitCase(
+        NegativeBinomial.fit,
+        sample=(1, 9, 0, 14, 5),
+        outside=(-1.0, 1.5),
+        no_estimate=((4.0,), (0.0, 0.0), (1.0, 2.0, 3.0), (0.0, 2.0)),
+        rel=1e-13,
+    ),
 )
 
 _DISCRETE_UNIFORM = DistSpec(
@@ -574,6 +581,12 @@ _CAUCHY = DistSpec(
     # The trapezoid is spectrally accurate on a Lorentzian, so the whole error is the truncated tail
     # mass `2 / (pi k)`: `2.1e-4` at `k = 3000` against the `1e-3` tolerance, measured on the suite's grid.
     integration_bounds=lambda p: (p[0] - 3000.0 * p[1], p[0] + 3000.0 * p[1]),
+    fit=FitCase(
+        Cauchy.fit,
+        sample=(1.5, -0.25, 3.0, 2.0, 1.5, 0.5),
+        no_estimate=((2.0,), (0.0, 1.0), (0.0, 0.0, 1.0, 2.0), (0.0, 0.0, 0.0, 1.0, 2.0)),
+        rel=1e-13,
+    ),
 )
 
 
@@ -618,6 +631,12 @@ _GUMBEL = DistSpec(
     # The truncated tail masses are `exp(-exp(5)) ~ 1e-64` on the left and `~exp(-40)` on the right, far below the
     # `1e-3` tolerance.
     integration_bounds=lambda p: (p[0] - 5.0 * p[1], p[0] + 40.0 * p[1]),
+    fit=FitCase(
+        Gumbel.fit,
+        sample=(1.5, -0.25, 3.0, 2.0),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (-1e308, 1e308, 0.0)),
+        rel=1e-13,
+    ),
 )
 
 
@@ -654,6 +673,12 @@ _STUDENTS_T = DistSpec(
     ),
     # `2.5e-5` of the mass past each end, within `5%` at `dof = 3`, well below the mass tolerance.
     integration_bounds=lambda p: _students_t_tail_point(p, 2.5e-5),
+    fit=FitCase(
+        StudentsT.fit,
+        sample=(0.1, -0.2, 0.3, 6.0, 0.05, -4.0, 0.3),
+        no_estimate=((2.0,), (0.0, 1.0), (0.0, 0.0, 0.0, 1.0, 2.0), tuple(float(k) for k in range(10))),
+        rel=1e-12,
+    ),
 )
 
 _UNIFORM = DistSpec(
@@ -708,6 +733,12 @@ _TRIANGULAR = DistSpec(
         InvalidCase("width overflows", (-1e308, 0.0, 1e308), "max must be"),
     ),
     integration_bounds=lambda p: (p[0], p[2]),
+    fit=FitCase(
+        Triangular.fit,
+        sample=(1.5, -0.25, 3.0, 2.0),
+        no_estimate=((2.0,), (0.1, 0.1, 0.1), (-1.7e308, 1.7e308), (-0.8e308, 0.8e308)),
+        rel=1e-13,
+    ),
 )
 
 _LOGNORMAL = DistSpec(
@@ -814,6 +845,13 @@ _WEIBULL = DistSpec(
     ),
     # Out to `sf = 1 / 2000`, half the mass tolerance.
     integration_bounds=lambda p: (0.0, p[1] * log(2000.0) ** (1.0 / p[0])),
+    fit=FitCase(
+        Weibull.fit,
+        sample=(1.5, 0.25, 3.0, 2.0),
+        outside=(-1.0,),
+        no_estimate=((2.0, 2.0), (0.1, 0.1, 0.1), (0.0, 1.0)),
+        rel=1e-13,
+    ),
 )
 
 _GAMMA = DistSpec(
@@ -1051,8 +1089,7 @@ ALL_SPECS = [
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}
-FIT_SPECS = [(spec, spec.fit) for spec in ALL_SPECS if spec.fit is not None]
-"""Every row with a `fit`, beside its case so a test need not narrow it."""
+FIT_SPECS = [(spec, spec.fit) for spec in ALL_SPECS]
 CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 

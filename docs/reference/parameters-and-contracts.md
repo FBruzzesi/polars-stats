@@ -232,15 +232,25 @@ result:
 These groups have no estimate:
 
 * a group that is empty or all null;
-* a constant group, for `Beta`, `Gamma`, `InverseGamma`, `Laplace`, `LogNormal`, `Normal`, `Pareto` and `Uniform`;
+* a constant group, for every continuous distribution except `Chi`, `ChiSquared` and `Exponential`, and for
+    `NegativeBinomial`;
 * a group of zeros, for `Exponential` and `Poisson`;
-* a group that holds a `0`, for `Beta`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma` and `LogNormal`, or a `1`, for
-    `Beta`: the value does not raise, but its logarithm, or that of `1 - x`, is not finite;
+* a group that holds a `0`, for `Beta`, `Chi`, `ChiSquared`, `Gamma`, `InverseGamma`, `LogNormal` and `Weibull`, or a
+    `1`, for `Beta`: the value does not raise, but its logarithm, or that of `1 - x`, is not finite;
+* a group whose variance (dividing by its size) is at most its mean, for `NegativeBinomial`: the likelihood rises towards
+    its limit, a `Poisson` distribution;
+* a group in which one value makes up at least half of the values, for `Cauchy`, or more than half, for `StudentsT`;
+* a group of two values, for `Cauchy` and `StudentsT`;
+* a group whose likelihood has no local maximum, or none as likely as a normal distribution, for `StudentsT`: see
+    [the reference](index.md#fit-studentst-and-triangular);
+* a group whose `scale` would be within the rounding of `loc`, for `Cauchy` and `StudentsT`, as where several values
+    differ from each other only by rounding;
 * every group, for `Binomial` with `n = 0`;
 * a group whose estimate, or a step towards it such as the variance, overflows or underflows `Float64`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
-`fit` reads its input more than once. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
+`fit` reads its input more than once, except for `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and
+`Weibull`. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
 again at each read. The fields then describe different samples, or `Beta.fit` finds no solution and raises. Give the
 expression a seed, or put it in a column first.
 

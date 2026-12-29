@@ -11,7 +11,14 @@ from polars_stats.distributions._base import _LIB, as_expr
 if TYPE_CHECKING:
     from typing import TypedDict
 
-    from polars_stats._typing import EquationFamily, Estimates, FitFunction, IntoExprColumn, ParameterRule
+    from polars_stats._typing import (
+        EquationFamily,
+        Estimates,
+        FitFunction,
+        IntoExprColumn,
+        ParameterRule,
+        SampleFamily,
+    )
 
     class ParameterKwargs(TypedDict):
         name: str
@@ -25,6 +32,12 @@ if TYPE_CHECKING:
         strict: bool
         equations: EquationFamily | None
         parameters: list[ParameterKwargs]
+
+    class FitSampleKwargs(TypedDict):
+        """What crosses to the `fit_sample` plugin: the Rust `FitSampleKwargs`, field for field."""
+
+        distribution: SampleFamily
+        strict: bool
 
 
 def _row_plugin(function_name: FitFunction, *args: pl.Expr) -> pl.Expr:
@@ -138,5 +151,22 @@ def fit_struct(  # noqa: PLR0913
         kwargs=dict(kwargs),
         is_elementwise=True,
         # Before polars 1.18, `with_columns` broadcasts the struct of an ungrouped `fit` only with this flag.
+        returns_scalar=True,
+    )
+
+
+def fit_sample(distribution: SampleFamily, value: IntoExprColumn, *, strict: bool) -> pl.Expr:
+    """The result of a `fit` whose solve reads the whole sample at every step, with the contract of `fit_struct`.
+
+    The Rust `SampleFamily` holds the support and the parameters of each class.
+    """
+    kwargs: FitSampleKwargs = {"distribution": distribution, "strict": strict}
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name="fit_sample",
+        # The literal is not read: without it, an `agg` with no groups raises under `strict` on the in-memory engine.
+        args=(checked_float64(value), pl.lit(0)),
+        kwargs=dict(kwargs),
+        is_elementwise=False,
         returns_scalar=True,
     )

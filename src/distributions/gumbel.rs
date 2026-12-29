@@ -21,7 +21,7 @@ const E_ROUNDING_ERROR: f64 = 1.445_646_891_729_250_2e-16;
 
 /// Doubles as the sampler's per-row state.
 #[derive(serde::Deserialize)]
-struct GumbelParams {
+pub(crate) struct GumbelParams {
     loc: f64,
     scale: f64,
 }

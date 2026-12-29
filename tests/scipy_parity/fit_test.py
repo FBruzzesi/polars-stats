@@ -15,19 +15,25 @@ from polars_stats import (
     Bernoulli,
     Beta,
     Binomial,
+    Cauchy,
     Chi,
     ChiSquared,
     DiscreteUniform,
     Exponential,
     Gamma,
     Geometric,
+    Gumbel,
     InverseGamma,
     Laplace,
     LogNormal,
+    NegativeBinomial,
     Normal,
     Pareto,
     Poisson,
+    StudentsT,
+    Triangular,
     Uniform,
+    Weibull,
 )
 
 if TYPE_CHECKING:
@@ -83,6 +89,11 @@ def _gamma(x: NDArray[Any]) -> tuple[float, float]:
     return a, 1 / scale
 
 
+def _weibull(x: NDArray[Any]) -> tuple[float, float]:
+    c, _, scale = stats.weibull_min.fit(x, floc=0)
+    return c, scale
+
+
 class _Solved(NamedTuple):
     fit: Fit
     source: Any
@@ -98,6 +109,9 @@ _SOLVED = {
     "beta": _Solved(Beta.fit, stats.beta(2.0, 3.0), lambda x: stats.beta.fit(x, floc=0, fscale=1)[:2], 1e-9),
     "chisquared": _Solved(ChiSquared.fit, stats.chi2(4.0), lambda x: stats.chi2.fit(x, floc=0, fscale=1)[:1], 1e-4),
     "chi": _Solved(Chi.fit, stats.chi(4.0), lambda x: stats.chi.fit(x, floc=0, fscale=1)[:1], 1e-4),
+    "gumbel": _Solved(Gumbel.fit, stats.gumbel_r(3.0, 2.0), stats.gumbel_r.fit, 1e-12),
+    # `fmin`'s default tolerance.
+    "weibull": _Solved(Weibull.fit, stats.weibull_min(1.5, scale=4.0), _weibull, 1e-4),
 }
 
 
@@ -107,6 +121,39 @@ def test_a_solved_fit_matches_scipy(name: str, size: int) -> None:
     case = _SOLVED[name]
     x = case.source.rvs(size=size, random_state=size)
     assert _fit(case.fit("x"), x) == pytest.approx(case.oracle(x), rel=case.rel, abs=0.0)
+
+
+@pytest.mark.parametrize("size", [5, 200])
+def test_a_cauchy_fit_matches_scipy(size: int) -> None:
+    """Two values have no estimate here. The tolerance is that of `fmin`, which scipy's generic `fit` stops at."""
+    x = stats.cauchy(3.0, 2.0).rvs(size=size, random_state=size)
+    assert _fit(Cauchy.fit("x"), x) == pytest.approx(stats.cauchy.fit(x), rel=1e-4, abs=0.0)
+
+
+@pytest.mark.parametrize("size", [20, 200])
+@pytest.mark.parametrize("dof", [1.5, 3.0])
+def test_a_students_t_fit_is_as_likely_as_the_one_of_scipy(dof: float, size: int) -> None:
+    x = stats.t(dof, 3.0, 2.0).rvs(size=size, random_state=size)
+    best = np.sum(stats.t(*_fit(StudentsT.fit("x"), x)).logpdf(x))
+    assert best >= np.sum(stats.t(*stats.t.fit(x)).logpdf(x)) - 1e-9
+
+
+def test_a_students_t_fit_below_one_degree_of_freedom_matches_scipy() -> None:
+    """Both stop at the same local maximum. The tolerance is that of `fmin`."""
+    x = stats.t(0.5).rvs(size=50, random_state=0)
+    dof, loc, scale = _fit(StudentsT.fit("x"), x)
+    assert dof < 1
+    assert (dof, loc, scale) == pytest.approx(stats.t.fit(x), rel=1e-3, abs=1e-3)
+
+
+@pytest.mark.parametrize("size", [10, 200])
+def test_a_triangular_fit_is_as_likely_as_any_of_scipy(size: int) -> None:
+    """Not the parameters: scipy's answer follows the shape that its optimiser starts from."""
+    x = stats.triang(0.3, 1.0, 4.0).rvs(size=size, random_state=size)
+    low, mode, high = _fit(Triangular.fit("x"), x)
+    best = np.sum(stats.triang((mode - low) / (high - low), low, high - low).logpdf(x))
+    for start in (0.01, 0.5, 1.0):
+        assert best >= np.sum(stats.triang(*stats.triang.fit(x, start)).logpdf(x)) - 1e-9
 
 
 def test_chi_is_chi_squared_on_the_squares() -> None:
@@ -146,6 +193,18 @@ def test_a_discrete_fit_maximises_the_scipy_likelihood(name: str) -> None:
     best = math.fsum(case.logpmf(x, estimate))
     for factor in (1 - 1e-3, 1 + 1e-3):
         assert math.fsum(case.logpmf(x, estimate * factor)) < best
+
+
+def test_a_negative_binomial_fit_is_the_most_likely() -> None:
+    """scipy's `fit` function keeps `n` an integer, so its answer is a lower bound."""
+    x = stats.nbinom(3, 0.2).rvs(size=200, random_state=0)
+    r, p = _fit(NegativeBinomial.fit("x"), x)
+    best = np.sum(stats.nbinom.logpmf(x, r, p))
+    scipy_fit: Any = stats.fit(stats.nbinom, x, {"n": (1, 20), "p": (0.01, 0.99)})
+    assert best >= np.sum(stats.nbinom.logpmf(x, *scipy_fit.params))
+    for factor in (1 - 1e-2, 1 + 1e-2):
+        assert np.sum(stats.nbinom.logpmf(x, r * factor, p)) < best
+        assert np.sum(stats.nbinom.logpmf(x, r, p * factor)) < best
 
 
 def test_discrete_uniform_is_the_range_of_the_sample() -> None:

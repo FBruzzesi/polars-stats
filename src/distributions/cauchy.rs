@@ -23,7 +23,7 @@ fn build_dist(loc: f64, scale: f64) -> PolarsResult<Cauchy> {
 }
 
 #[derive(serde::Deserialize)]
-struct CauchyParams {
+pub(crate) struct CauchyParams {
     loc: f64,
     scale: f64,
 }

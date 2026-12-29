@@ -27,7 +27,7 @@ The build of this page runs the `polars-stats` snippets. It does not run the `sc
 | `entropy()` | `entropy()` | same, in nats |
 | `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
-| `fit(data)` | `fit(x)`, on [part of the catalogue](../reference/index.md#fit) | one struct per group; see [Port a per-group fit](#port-a-per-group-fit) |
+| `fit(data)` | [`fit(x)`](../reference/index.md#fit) | one struct per group; see [Port a per-group fit](#port-a-per-group-fit) |
 | `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
 
 ## Translate the parameters
@@ -142,8 +142,9 @@ print(
 Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There are three differences:
 
 * `scipy` also estimates `loc` and `scale`, unless you fix them. To estimate the same parameters as `polars-stats`, pass
-    `floc=0` for `lognorm`, `expon`, `pareto`, `gamma` and `invgamma`, and `floc=0, fscale=1` for `beta`, `chi2` and
-    `chi`. `gamma` returns a scale, which is `1 / rate`.
+    `floc=0` for `lognorm`, `expon`, `pareto`, `gamma`, `invgamma` and `weibull_min`, and `floc=0, fscale=1` for `beta`,
+    `chi2` and `chi`. `gamma` returns a scale, which is `1 / rate`. `triang` returns `c`, which is
+    `(mode - min) / (max - min)`.
 * `scipy`'s discrete distributions have no `fit`; the classes here do.
 * `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`.
 
@@ -167,8 +168,7 @@ Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There ar
 
 ## What has no equivalent
 
-* `fit` outside [the supported distributions](../reference/index.md#fit), and other estimators: compute them as Polars
-    expressions.
+* `fit(data, method="MM")` and other estimators: compute them as Polars expressions.
 * `moment(n)`, `stats(moments=...)`, `expect(...)`: not implemented.
 * `loc` / `scale` shifting of arbitrary distributions: shift the input instead.
 * Distributions outside the [catalogue](../reference/index.md#catalogue), which is short but growing.

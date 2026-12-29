@@ -12,9 +12,10 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
+from polars_stats.distributions._fit import fit_sample
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoFloatExpr
+    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
 
 # Multiplied by, never divided against: polars spells `column / 3` as a reciprocal multiply on some engine and
 # row-count combinations, which would make a moment depend on the frame's height.
@@ -58,6 +59,38 @@ class Triangular(ContinuousDistribution):
         self._mode = coerce_float(mode, name="mode")
         self._max = coerce_float(max, name="max")
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), mode=scalar_float(mode), max=scalar_float(max))
+
+    @classmethod
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct.
+
+        ``mode`` is always a value of the sample, and it can equal ``min`` or ``max``. Where two modes are equally
+        likely, as on some symmetric samples, it is the lower one. The time grows faster than the size of the group.
+
+        Arguments:
+            value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
+                the estimates ``NaN``.
+            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving null
+                fields.
+
+        Examples:
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame(
+            ...     {"sensor": ["a"] * 4 + ["b"] * 4, "reading": [1.0, 2.0, 4.0, 3.0, 10.0, 20.0, 80.0, 15.0]}
+            ... )
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Triangular.fit("reading")).unnest("reading")
+            shape: (2, 4)
+            ┌────────┬──────┬──────┬──────────┐
+            │ sensor ┆ min  ┆ mode ┆ max      │
+            │ ---    ┆ ---  ┆ ---  ┆ ---      │
+            │ str    ┆ f64  ┆ f64  ┆ f64      │
+            ╞════════╪══════╪══════╪══════════╡
+            │ a      ┆ 1.0  ┆ 1.0  ┆ 5.100736 │
+            │ b      ┆ 10.0 ┆ 10.0 ┆ 98.36111 │
+            └────────┴──────┴──────┴──────────┘
+        """
+        return fit_sample("Triangular", value, strict=strict)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

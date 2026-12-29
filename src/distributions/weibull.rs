@@ -26,7 +26,7 @@ fn build_dist(shape: f64, scale: f64) -> PolarsResult<Weibull> {
 }
 
 #[derive(serde::Deserialize)]
-struct WeibullParams {
+pub(crate) struct WeibullParams {
     shape: f64,
     scale: f64,
 }

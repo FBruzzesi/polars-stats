@@ -39,7 +39,7 @@ fn build_dist(dof: f64, loc: f64, scale: f64) -> PolarsResult<StudentsT> {
 }
 
 #[derive(serde::Deserialize)]
-struct StudentsTParams {
+pub(crate) struct StudentsTParams {
     dof: f64,
     loc: f64,
     scale: f64,
