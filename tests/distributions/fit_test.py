@@ -7,7 +7,9 @@ lazy `agg` followed by a field read fails for any struct.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import date
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -37,23 +39,31 @@ from tests._registry import FIT_SPECS, DistSpec, FitCase
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from typing import TypeAlias
 
     from numpy.typing import NDArray
 
     from tests._registry import Fit
 
+    Trial: TypeAlias = tuple[float | None, int | None]
+    """The `(x, n)` of one row."""
+
 _NAN = float("nan")
 _BINOMIAL_N = 10
 """The `n` that the `binomial` row of the registry fits with."""
 
-every_fit = pytest.mark.parametrize(("spec", "case"), FIT_SPECS, ids=[spec.name for spec, _ in FIT_SPECS])
-every_float_fit = pytest.mark.parametrize(
-    ("spec", "case"),
-    [(spec, case) for spec, case in FIT_SPECS if case.dtype == pl.Float64()],
-    ids=[spec.name for spec, case in FIT_SPECS if case.dtype == pl.Float64()],
+_FITS: dict[str, tuple[DistSpec, FitCase]] = {spec.name: (spec, case) for spec, case in FIT_SPECS}
+_BINOMIAL_SPEC, _BINOMIAL_CASE = _FITS["binomial"]
+_FITS["binomial-expression-n"] = (
+    _BINOMIAL_SPEC,
+    replace(_BINOMIAL_CASE, fit=partial(Binomial.fit, n=pl.lit(_BINOMIAL_N))),
 )
+_FLOAT_FITS = {name: (spec, case) for name, (spec, case) in _FITS.items() if case.dtype == pl.Float64()}
+every_fit = pytest.mark.parametrize(("spec", "case"), _FITS.values(), ids=_FITS)
+every_float_fit = pytest.mark.parametrize(("spec", "case"), _FLOAT_FITS.values(), ids=_FLOAT_FITS)
 either_strict = pytest.mark.parametrize("strict", [False, True], ids=["null", "strict"])
 either_engine = pytest.mark.parametrize("engine", ENGINES)
+agg_or_over = pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
 
 
 def _frame(case: FitCase, **groups: Sequence[float | None]) -> pl.DataFrame:
@@ -178,7 +188,7 @@ def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, e
 
 @every_fit
 @either_engine
-@pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
+@agg_or_over
 def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, window: bool) -> None:
     """Some polars versions ignore the filter in `agg` where a scalar is on the left of the column."""
     leaked = case.outside[0] if case.outside else max(case.sample) + 1
@@ -203,7 +213,7 @@ def test_nulls_are_dropped(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG0
 
 @every_fit
 @either_engine
-@pytest.mark.parametrize("window", [False, True], ids=["agg", "over"])
+@agg_or_over
 def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
     spec: DistSpec, case: FitCase, engine: Engine, *, window: bool
 ) -> None:
@@ -317,27 +327,181 @@ def test_binomial_n() -> None:
 
     with pytest.raises(pl.exceptions.ComputeError, match=r"integer in \[0, 3\]"):
         frame.select(Binomial.fit("x", 3))
-    for n in (-1, 2**63):
-        with pytest.raises(ValueError, match=rf"n must be in \[0, 2\*\*63\), got {n}"):
+    for n, message in ((-1, "n must be a non-negative integer, got -1"), (2**63, "n must be at most")):
+        with pytest.raises(ValueError, match=message):
             Binomial.fit("x", n)
-    for wrong in (10.0, True, pl.col("n"), "n"):
-        with pytest.raises(TypeError, match="n should be an int"):
+    for wrong in (10.0, True, None):
+        with pytest.raises(TypeError, match="n should be an int or IntoExprColumn"):
             Binomial.fit("x", wrong)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
 
 
 def test_binomial_p_never_rounds_above_one() -> None:
     """The sum of these equal counts rounds to one ulp above their number times `n`."""
-    n = 3_148_202_240_006_066_053
-    assert pl.DataFrame({"x": [n] * 3735}).select(Binomial.fit("x", n)).unnest("x").row(0) == (n, 1.0)
+    count = 3_148_202_240_006_066_053
+    frame = pl.DataFrame({"x": [count] * 3735})
+    for n in (count, "x"):
+        assert frame.select(Binomial.fit("x", n)).unnest("x").row(0) == (count, 1.0)
 
 
 @either_engine
 def test_binomial_p_is_one_where_every_trial_succeeds(engine: Engine) -> None:
     """`mean / 49` under `agg` is `49 * (1 / 49)`, one ulp below 1. Two groups, since one group divides exactly."""
     frame = pl.LazyFrame({"g": [0, 0, 1, 1], "x": [49] * 4})
-    expr = Binomial.fit("x", 49).alias("fit")
-    for query in (frame.group_by("g").agg(expr), frame.select("g", expr.over("g"))):
-        assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
+    for n in (49, "x"):
+        expr = Binomial.fit("x", n).alias("fit")
+        for query in (frame.group_by("g").agg(expr), frame.select("g", expr.over("g"))):
+            assert collect_on(query, engine).unnest("fit")["p"].unique().to_list() == [1.0]
+
+
+def _trials_frame(**groups: Sequence[Trial]) -> pl.DataFrame:
+    """One row per `(x, n)`, the groups interleaved as in `_frame`."""
+    rows = [(i, name, x, n) for name, pairs in groups.items() for i, (x, n) in enumerate(pairs)]
+    rows.sort(key=lambda row: row[0])
+    schema = {"g": pl.String(), "x": pl.Float64(), "n": pl.Int64()}
+    return pl.DataFrame([row[1:] for row in rows], schema=schema, orient="row")
+
+
+def _fit_per_group(frame: pl.DataFrame, expr: pl.Expr, engine: Engine, *, window: bool) -> pl.DataFrame:
+    query = frame.lazy()
+    fit = expr.alias("fit")
+    return collect_on(query.select("g", fit.over("g")) if window else query.group_by("g").agg(fit), engine)
+
+
+@either_engine
+@agg_or_over
+def test_binomial_reads_n_per_group(engine: Engine, *, window: bool) -> None:
+    groups: dict[str, tuple[list[Trial], tuple[int | None, float | None]]] = {
+        "two rows": ([(7, 10), (9, 10)], (10, 0.8)),
+        "one row": ([(2, 4)], (4, 0.5)),
+        "null n": ([(1, None), (2, 3)], (3, 2 / 3)),
+        "null x beside another n": ([(None, 5), (2, 4)], (4, 0.5)),
+        "null n beside a value outside every support": ([(math.inf, None), (-1, None), (1, 2)], (2, 0.5)),
+        "nan": ([(_NAN, 4), (1, 4)], (4, _NAN)),
+        "no trials": ([(0, 0)], (None, None)),
+        "no complete row": ([(None, 5), (2, None)], (None, None)),
+    }
+    frame = _trials_frame(**{name: pairs for name, (pairs, _) in groups.items()})
+    got = _fit_per_group(frame, Binomial.fit("x", "n"), engine, window=window).unnest("fit")
+    assert set(got["g"]) == set(groups)
+    for name, n, p in got.rows():
+        _, (expected_n, expected_p) = groups[name]
+        assert n == expected_n, name
+        assert p == (None if expected_p is None else pytest.approx(expected_p, rel=1e-15, abs=0.0, nan_ok=True)), name
+
+
+@either_engine
+@agg_or_over
+def test_binomial_n_per_group_gives_the_result_of_one_call_per_group(engine: Engine, *, window: bool) -> None:
+    rng = np.random.default_rng(0)
+    trials = {f"{i}": int(n) for i, n in enumerate(rng.integers(1, 1000, size=50))}
+    frame = _trials_frame(
+        **{g: [(int(x), n) for x in rng.integers(0, n + 1, rng.integers(1, 40))] for g, n in trials.items()}
+    )
+    got = _fit_per_group(frame, Binomial.fit("x", "n"), engine, window=window).unnest("fit")
+    expected = {
+        g: frame.filter(pl.col("g") == g).select(Binomial.fit("x", n)).unnest("x").row(0) for g, n in trials.items()
+    }
+    assert set(got["g"]) == set(expected)
+    for g, *estimate in got.rows():
+        assert tuple(estimate) == expected[g]
+
+
+@pytest.mark.parametrize("dtype", [pl.Int8(), pl.Int64(), pl.UInt8(), pl.UInt64()], ids=str)
+def test_binomial_n_is_a_uint64_field_for_every_spelling(dtype: pl.DataType) -> None:
+    frame = pl.DataFrame({"x": [7, 9], "n": [10, 10]}, schema_overrides={"n": dtype})
+    for n in ("n", pl.col("n"), pl.col("n").max(), frame["n"]):
+        got = frame.select(Binomial.fit("x", n))
+        assert got.schema == frame.lazy().select(Binomial.fit("x", n)).collect_schema()
+        assert got.unnest("x").schema == {"n": pl.UInt64(), "p": pl.Float64()}
+        assert got.unnest("x").row(0) == (10, 0.8)
+
+
+def test_binomial_n_keeps_every_digit() -> None:
+    n = 2**64 - 1
+    frame = pl.DataFrame({"x": [0], "n": [n]}, schema_overrides={"n": pl.UInt64()})
+    assert frame.select(Binomial.fit("x", "n")).unnest("x").row(0) == (n, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("bad", "dtype", "message"),
+    [
+        ([(1, 3), (2, 4)], pl.Int64(), "Binomial.fit: n must be constant within a group"),
+        ([(1, 2**60), (2, 2**60 + 1)], pl.Int64(), "Binomial.fit: n must be constant within a group"),
+        ([(0, -1)], pl.Int64(), "n must be a non-negative integer"),
+        ([(None, -1)], pl.Int64(), "n must be a non-negative integer"),
+        ([(5, 4)], pl.Int64(), r"Binomial.fit: every value must be an integer in \[0, n\]"),
+        ([(1, 1)], pl.Float64(), "n must be an integer column"),
+        ([(1, 1)], pl.String(), "n must be an integer column"),
+        ([(1, 1)], pl.Boolean(), "n must be an integer column"),
+    ],
+    ids=["varying", "varying-past-2**53", "negative", "negative-beside-null", "above", "Float64", "String", "Boolean"],
+)
+@either_strict
+@either_engine
+@agg_or_over
+def test_binomial_raises_on_a_bad_n_through_every_field(
+    bad: list[Trial],
+    dtype: pl.DataType,
+    message: str,
+    engine: Engine,
+    *,
+    strict: bool,
+    window: bool,
+) -> None:
+    frame = _trials_frame(good=[(7, 10), (9, 10)], bad=bad).with_columns(pl.col("n").cast(dtype))
+    fit = Binomial.fit("x", "n", strict=strict)
+    for part in (fit, fit.struct.field("n"), fit.struct.field("p")):
+        with pytest.raises(pl.exceptions.ComputeError, match=message):
+            _fit_per_group(frame, part, engine, window=window)
+
+
+@either_engine
+@agg_or_over
+def test_binomial_strict_raises_on_a_group_with_no_trials_frame(engine: Engine, *, window: bool) -> None:
+    frame = _trials_frame(good=[(7, 10), (9, 10)], bad=[(0, 0)])
+    with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+        _fit_per_group(frame, Binomial.fit("x", "n", strict=True), engine, window=window)
+
+
+@either_engine
+@either_strict
+def test_binomial_n_on_a_frame_with_no_rows(engine: Engine, *, strict: bool) -> None:
+    fit = Binomial.fit("x", "n", strict=strict)
+    for window in (False, True):
+        assert _fit_per_group(_trials_frame(), fit, engine, window=window).height == 0
+    query = _trials_frame().lazy().select(fit)
+    if strict:
+        with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
+            collect_on(query, engine)
+    else:
+        assert collect_on(query, engine).unnest("x").rows() == [(None, None)]
+
+
+@either_engine
+@agg_or_over
+def test_binomial_with_a_filter_on_both_inputs(engine: Engine, *, window: bool) -> None:
+    """Up to polars 1.31, an aggregate of a `when` over a filtered column mixes up the groups. Hence the many groups."""
+    expected = {f"{n}": (n, 1 / n) for n in range(2, 30)}
+    kept = {name: [(0, n), (2, n), (None, n + 1)] for name, (n, _) in expected.items()}
+    leaked = {name: [(50, 3), (-1, 5)] for name in (*kept, "emptied")}
+    frame = pl.concat(
+        [
+            _trials_frame(**leaked).with_columns(keep=pl.lit(value=False)),
+            _trials_frame(**kept, nan=[(_NAN, 7)]).with_columns(keep=pl.lit(value=True)),
+            _trials_frame(**leaked).with_columns(keep=pl.lit(value=False)),
+        ]
+    )
+    fit = Binomial.fit(pl.col("x").filter("keep"), pl.col("n").filter("keep"))
+    got = _fit_per_group(frame, fit, engine, window=window).unnest("fit")
+    assert dict(got.filter(pl.col("p").is_not_nan()).select("g", pl.struct("n", "p")).rows()) == {
+        name: {"n": n, "p": p} for name, (n, p) in expected.items()
+    }
+    assert set(got.filter(pl.col("p").is_nan())["g"]) == {"nan"}
+    assert set(got.filter(pl.col("p").is_null()).rows()) == {("emptied", None, None)}
+
+    one_above_n = frame.with_columns(x=pl.when(pl.col("g") == "9", pl.col("x") > 1).then(10.0).otherwise("x"))
+    with pytest.raises(pl.exceptions.ComputeError, match="every value must be"):
+        _fit_per_group(one_above_n, fit, engine, window=window)
 
 
 @pytest.mark.parametrize(
