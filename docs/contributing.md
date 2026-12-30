@@ -143,9 +143,13 @@ out-of-regime convention). Write the scipy-parity test first, and keep a pull re
       value-keyed drivers in `mod.rs` skip it when *every* parameter is length 1: they check the constant once and
       never expand it. Use those drivers; do not write that branch yourself.
     * **`is_elementwise=True`**, which the shared `register_plugin` shim fixes for you. A method gives one value per row,
-      so an aggregating plugin would break it under `over` and `group_by`. Only `fit_sample` aggregates.
+      so an aggregating plugin would break it under `over` and `group_by`. Only the plugins of `fit` that read a whole
+      sample aggregate: `fit_sample`, and `<name>_fit_diagnostics` on older polars versions.
     * **Null in, null out**: the drivers in `mod.rs` and `src/rng.rs` do this for you. A raw `.into_iter()` over chunks
       does not, and it looks like ordinary Rust, so do not use one.
+    * **`<name>_fit_diagnostics`**, for the `diagnostics` keyword of `fit`: one line over `fit_diagnostics` in
+      `src/fit.rs`, with the two functions that `<name>_ln_pdf` or `<name>_ln_pmf` gives its driver. Use `FittedGroups`
+      there for a parameter or a value that is not a `Float64`.
     * Always write the samplers in Rust. Every sampler is a one-line shell over a driver in `src/rng.rs`. No sampler
       resolves a seed, coerces an input or writes a row loop itself. This keeps seeding, `null` propagation (a `null` in
       any input nulls the row) and the invalid-parameter error contract in one place.

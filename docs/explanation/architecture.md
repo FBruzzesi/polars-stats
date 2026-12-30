@@ -119,7 +119,13 @@ Nine plugins belong to no distribution:
   cannot raise, so the plugin also applies the rules for bad data and for groups with no estimate.
 * `fit_sample` does the whole `fit` of `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and `Weibull`,
   under the same rules. No fixed set of statistics determines these estimates: every step of the solve reads the sample
-  again. So this plugin is the only one that aggregates: polars calls it once per group, with the values of that group.
+  again. So this plugin aggregates: polars calls it once per group, with the values of that group.
+
+One plugin per distribution, `<name>_fit_diagnostics`, serves `fit(..., diagnostics=True)`. It takes the sample and the
+struct that `fit` returned, and adds `n_obs` and `log_likelihood` to it. It mentions the fit once, so the fit runs once.
+The sample arrives as one list per group, so polars calls the plugin once for all groups. Older polars versions refuse
+that list, and there the plugin aggregates like `fit_sample`. The log density is that of the `<name>_ln_pdf` or
+`<name>_ln_pmf` plugin, with the distribution built once per group.
 
 ## Sampling
 

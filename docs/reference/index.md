@@ -96,8 +96,8 @@ integral diverges is **`+inf`**. Both still raise on an invalid parameter; see
 
 ## Fit
 
-`fit(value, *, strict=False)` is a classmethod that returns the maximum-likelihood estimate of a sample, as one
-`Struct` `pl.Expr` with a field per constructor parameter. It is an aggregation: one struct per group in
+`fit(value, *, strict=False, diagnostics=False)` is a classmethod that returns the maximum-likelihood estimate of a
+sample, as one `Struct` `pl.Expr` with a field per constructor parameter. It is an aggregation: one struct per group in
 `group_by().agg()` and `over()`, and one row in `select`. Every distribution has it:
 
 | Distribution | Estimate |
@@ -133,6 +133,16 @@ longer than in proportion to the size of a group.
 The struct has the name of its input, and an input of several columns, such as a selector, gives one struct each. What
 happens to nulls, `NaN` and a group with no estimate is in
 [Parameters and contracts](parameters-and-contracts.md#fit).
+
+With `diagnostics=True`, two fields follow the parameters:
+
+* `n_obs`, as `UInt32`: the number of values that `fit` read. Nulls are not counted, and a `NaN` is;
+* `log_likelihood`, as `Float64`: the sum of `log_pdf` or `log_pmf` over those values at the estimate.
+
+They are what an information criterion needs to
+[compare two distributions](../how-to/column-parameters.md#compare-two-distributions). To score parameters that do not
+come from a `fit`, use the method `log_likelihood`. On older Polars versions the keyword costs one plugin call per group,
+which is slow on many small groups.
 
 ### Fit `StudentsT` and `Triangular`
 

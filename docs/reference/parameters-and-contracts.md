@@ -235,6 +235,9 @@ each group, the first case that applies decides the result:
 | No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` (off by default, unlike in `cast`) |
 | Any other group | the estimates |
 
+With `diagnostics=True`, `n_obs` is never null: it is `0` for a group that is empty or all null. `log_likelihood` is `NaN`
+beside a `NaN`, and null in a group with no estimate, never `0.0`.
+
 These groups have no estimate:
 
 * a group that is empty or all null;
@@ -256,7 +259,7 @@ These groups have no estimate:
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
 `fit` reads its input more than once, except for `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and
-`Weibull`. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
+`Weibull` without `diagnostics=True`. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
 again at each read. The fields then describe different samples, or `Beta.fit` finds no solution and raises. Give the
 expression a seed, or put it in a column first.
 
@@ -266,8 +269,8 @@ expression a seed, or put it in a column first.
 or expression with the `n` of each group. Polars does not split a `pl.Series` by group, so use one in `select` only.
 
 A row where the value or `n` is null is dropped whole: its value is not compared with `n`, and its `n` can differ from
-that of the group. A negative `n` or a wrong dtype raises on such a row too. To fit a part of the rows, filter both
-inputs.
+that of the group. `n_obs` does not count it. A negative `n` or a wrong dtype raises on such a row too. To fit a part of
+the rows, filter both inputs.
 
 `n` must be constant within a group, because the result has one `n`. Where each row has its own `n`, the estimate of a
 common `p` is the sum of the values divided by the sum of `n`, over the rows where neither is null:

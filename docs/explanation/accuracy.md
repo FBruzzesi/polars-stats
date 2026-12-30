@@ -333,6 +333,11 @@ any inverse runs.
   `scale` that is tiny next to most of the values, whose rounding it then feels. On log-normal samples with `sigma = 16`,
   `loc` and `scale` were typically `4e-5` of the scale away from a 60-digit solve at the same `dof`, and at most `2e-2`.
 
+* **`fit` for `Triangular` on values that differ only in their last digits**: an end of the estimate can round onto a
+  value of the sample, where the density is `0`. The `log_likelihood` of `diagnostics=True` is then `-inf`. On random
+  groups of 2 to 8 values, this happened in 46% of those spread over 2 units in the last place, 0.2% over 64 units and 1
+  of 20,000 over 1,000 units.
+
 * **`fit` for `NegativeBinomial` next to its `Poisson` limit**: `r` depends on the small excess of the variance over the
   mean, so its relative error grows to about `3e-16 * r / mean`.
 
