@@ -520,6 +520,53 @@ class _UnivariateDistribution(ABC):
     def _log_sf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("ln_sf", value)
 
+    def log_likelihood(self, value: IntoFloatExpr) -> pl.Expr:
+        """Log-likelihood of a sample: the sum of `log_pdf` or `log_pmf`, one value per group in `agg` and `over`.
+
+        Null values are dropped and a `NaN` gives `NaN`. A value outside the support gives `-inf`, one with an infinite
+        density gives `inf`, and the two together give `NaN`.
+
+        The result is null for a sample with no values, and where a value has a null parameter, as in a group that
+        `fit` has no estimate for. A plain `.sum()` would give `0.0`.
+
+        To leave values out, filter the frame, not `value` alone: a single value left beside a column of parameters
+        can be scored once per row.
+
+        Examples:
+            Compare two distributions per sensor by their AIC, `2 * k - 2 * log_likelihood` for `k` fitted parameters.
+            Lower is better. Fit in a step of its own: inside the `agg`, `fit` would run again for each parameter.
+
+            >>> import polars as pl
+            >>> import polars_stats as ps
+            >>> df = pl.DataFrame({"sensor": ["a"] * 4 + ["b"], "x": [0.2, 0.5, 1.1, 4.0, 3.0]})
+            >>> fitted = df.with_columns(
+            ...     ps.Gamma.fit("x").over("sensor").alias("gamma"), ps.Normal.fit("x").over("sensor").alias("normal")
+            ... ).unnest("gamma", "normal")
+            >>> fitted.group_by("sensor", maintain_order=True).agg(
+            ...     gamma=2 * 2 - 2 * ps.Gamma("shape", "rate").log_likelihood("x"),
+            ...     normal=2 * 2 - 2 * ps.Normal("mu", "sigma").log_likelihood("x"),
+            ... )
+            shape: (2, 3)
+            ┌────────┬───────────┬──────────┐
+            │ sensor ┆ gamma     ┆ normal   │
+            │ ---    ┆ ---       ┆ ---      │
+            │ str    ┆ f64       ┆ f64      │
+            ╞════════╪═══════════╪══════════╡
+            │ a      ┆ 14.972507 ┆ 18.63503 │
+            │ b      ┆ null      ┆ null     │
+            └────────┴───────────┴──────────┘
+        """
+        value = as_expr(value)
+        has_value = value.is_not_null()
+        has_density = pl.all_horizontal(has_value, *(param.is_not_null() for param in self._param_exprs))
+        # Not read off the log densities: polars can run their plugin once per mention.
+        is_complete = ((has_value & ~has_density).sum() == 0) & (has_density.sum() > 0)
+        return pl.when(is_complete).then(self._log_density(value).sum())
+
+    @abstractmethod
+    def _log_density(self, value: pl.Expr) -> pl.Expr:
+        """`_log_pdf` or `_log_pmf`."""
+
     def ppf(self, quantile: IntoFloatExpr) -> pl.Expr:
         """Percent point function (inverse cdf).
 
@@ -703,6 +750,9 @@ class DiscreteDistribution(_UnivariateDistribution, ABC):
     def _log_pmf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("ln_pmf", value)
 
+    def _log_density(self, value: pl.Expr) -> pl.Expr:
+        return self._log_pmf(value)
+
 
 class ContinuousDistribution(_UnivariateDistribution, ABC):
     """Abstract base class for continuous univariate distributions."""
@@ -731,6 +781,9 @@ class ContinuousDistribution(_UnivariateDistribution, ABC):
 
     def _log_pdf(self, value: pl.Expr) -> pl.Expr:
         return self._value_plugin("ln_pdf", value)
+
+    def _log_density(self, value: pl.Expr) -> pl.Expr:
+        return self._log_pdf(value)
 
 
 def is_discrete(obj: object, /) -> TypeIs[DiscreteDistribution]:
