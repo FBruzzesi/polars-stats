@@ -200,6 +200,11 @@ The same rule applies to each bound of `Uniform`, although one bound can be enou
 `min` is null and whose `max` is `1.0`, `pdf(5.0)` and `cdf(5.0)` are both `null`, and so is every method at `0.5`. If
 either bound is null, both inverses are null at every quantile, in range and out.
 
+**`log_likelihood` aggregates, so one row with a null parameter nulls its whole group**: without that row, the sum would
+be partial and could compare as better than the full one. A row whose value is null is dropped, null parameter or not.
+A group with no values gives `null`, not `0.0`. A `NaN` value gives `NaN`. A value outside the support gives `-inf`, one
+with an infinite density gives `inf`, and the two together give `NaN`.
+
 **On a 0-row frame, a constant parameterisation is still checked and a parameter column is not**: a Python scalar and
 a length-1 expression (`pl.lit(5.0)`, `pl.col("x").min()`) are one parameterisation, validated once per call before any
 row is read. So `Uniform(5.0, 2.0)` and `Uniform(pl.lit(5.0), pl.lit(2.0))` both raise on an empty frame. A parameter
