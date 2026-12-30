@@ -34,8 +34,8 @@ from polars_stats import (
     Weibull,
 )
 from polars_stats.distributions._fit import beta_equations, fit_struct
-from tests._polars_compat import ENGINES, Engine, assert_series_equal, collect_on
-from tests._registry import FIT_SPECS, DistSpec, FitCase
+from tests._polars_compat import EMPTY_GROUPS_KEEP_THE_STRUCT, ENGINES, Engine, assert_series_equal, collect_on
+from tests._registry import FIT_SPECS, DistSpec, FitCase, log_density
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -61,8 +61,18 @@ _FITS["binomial-expression-n"] = (
     _BINOMIAL_SPEC,
     replace(_BINOMIAL_CASE, fit=partial(Binomial.fit, n=pl.lit(_BINOMIAL_N))),
 )
+_PLAIN_FITS = dict(_FITS)
+_DIAGNOSTIC_FIELDS = ("n_obs", "log_likelihood")
+
+_FITS.update(
+    {
+        f"{name}-diagnostics": (spec, replace(case, fit=partial(case.fit, diagnostics=True), diagnostics=True))
+        for name, (spec, case) in _PLAIN_FITS.items()
+    }
+)
 _FLOAT_FITS = {name: (spec, case) for name, (spec, case) in _FITS.items() if case.dtype == pl.Float64()}
 every_fit = pytest.mark.parametrize(("spec", "case"), _FITS.values(), ids=_FITS)
+every_plain_fit = pytest.mark.parametrize(("spec", "case"), _PLAIN_FITS.values(), ids=_PLAIN_FITS)
 every_float_fit = pytest.mark.parametrize(("spec", "case"), _FLOAT_FITS.values(), ids=_FLOAT_FITS)
 either_strict = pytest.mark.parametrize("strict", [False, True], ids=["null", "strict"])
 either_engine = pytest.mark.parametrize("engine", ENGINES)
@@ -86,15 +96,34 @@ def _estimate(case: FitCase, values: Sequence[float | None], *, strict: bool = F
     return _frame(case, a=values).select(case.fit("x", strict=strict).alias("fit")).unnest("fit").row(0)
 
 
+def _approx(row: Sequence[float | None], *, rel: float) -> list[Any]:
+    """`pytest.approx` of a row that can hold nulls."""
+    return [None if value is None else pytest.approx(value, rel=rel, abs=0.0, nan_ok=True) for value in row]
+
+
+def _field_names(spec: DistSpec, case: FitCase) -> list[str]:
+    parameters = [param.name for param in spec.parameters]
+    return [*parameters, *_DIAGNOSTIC_FIELDS] if case.diagnostics else parameters
+
+
+def _no_estimate_row(spec: DistSpec, case: FitCase, values: Sequence[float | None] = ()) -> tuple[int | None, ...]:
+    """The row of a sample with no estimate: null parameters, and a null log-likelihood beside its size."""
+    nulls = (None,) * len(spec.parameters)
+    size = sum(value is not None for value in values)
+    return (*nulls, size, None) if case.diagnostics else nulls
+
+
 @every_fit
-def test_the_result_is_a_struct_of_the_constructor_parameters(spec: DistSpec, case: FitCase) -> None:
+def test_the_result_is_a_struct_of_the_parameters_then_the_diagnostics(spec: DistSpec, case: FitCase) -> None:
     frame = _frame(case, a=case.sample)
     for expr in (case.fit("x"), case.fit(pl.col("x")), case.fit(pl.col("x") * 1), case.fit(frame["x"])):
         got = frame.select(expr)
         assert got.columns == ["x"]
         assert got.height == 1
         assert got.schema == frame.lazy().select(expr).collect_schema()
-        assert got.unnest("x").columns == [param.name for param in spec.parameters]
+        schema = got.unnest("x").schema
+        assert list(schema) == _field_names(spec, case)
+        assert [schema[name] for name in _DIAGNOSTIC_FIELDS if name in schema] in ([], [pl.UInt32, pl.Float64])
 
 
 @every_fit
@@ -141,9 +170,9 @@ def test_every_context_gives_the_same_estimate(spec: DistSpec, case: FitCase, en
 def test_a_group_with_no_estimate_is_null_and_leaves_the_others_alone(
     spec: DistSpec, case: FitCase, engine: Engine
 ) -> None:
-    nulls = (None,) * len(spec.parameters)
     good = _estimate(case, case.sample)
     for unusable in (*case.no_estimate, (None, None)):
+        nulls = _no_estimate_row(spec, case, unusable)
         assert _estimate(case, unusable) == nulls
         frame = _frame(case, good=case.sample, bad=unusable)
         assert _estimates_by_group(frame, case.fit("x"), engine) == {
@@ -158,7 +187,7 @@ def test_a_group_with_no_estimate_is_null_and_leaves_the_others_alone(
 def test_strict_raises_on_a_group_with_no_estimate_through_every_field(
     spec: DistSpec, case: FitCase, engine: Engine
 ) -> None:
-    fields = [case.fit("x", strict=True).struct.field(param.name) for param in spec.parameters]
+    fields = [case.fit("x", strict=True).struct.field(name) for name in _field_names(spec, case)]
     for unusable in (*case.no_estimate, (None, None)):
         query = _frame(case, good=case.sample, bad=unusable).lazy()
         for expr in (case.fit("x", strict=True), *fields):
@@ -175,7 +204,7 @@ def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> 
     for strict in (False, True):
         assert collect_on(empty.group_by("g").agg(case.fit("x", strict=strict)), engine).height == 0
         assert collect_on(empty.select(case.fit("x", strict=strict).over("g")), engine).height == 0
-    assert collect_on(empty.select(case.fit("x")), engine).unnest("x").rows() == [(None,) * len(spec.parameters)]
+    assert collect_on(empty.select(case.fit("x")), engine).unnest("x").rows() == [_no_estimate_row(spec, case)]
     with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
         collect_on(empty.select(case.fit("x", strict=True)), engine)
 
@@ -184,8 +213,10 @@ def test_a_frame_with_no_rows(spec: DistSpec, case: FitCase, engine: Engine) -> 
 @either_engine
 def test_a_column_with_no_dtype_has_no_estimate(spec: DistSpec, case: FitCase, engine: Engine) -> None:
     frame = pl.LazyFrame({"g": [0, 0], "x": [None, None]})
-    nulls = (None,) * len(spec.parameters)
+    nulls = _no_estimate_row(spec, case)
     assert collect_on(frame.select(case.fit("x")), engine).unnest("x").rows() == [nulls]
+    if case is _FITS["binomial-expression-n-diagnostics"][1] and not EMPTY_GROUPS_KEEP_THE_STRUCT:
+        return
     assert collect_on(frame.group_by("g").agg(case.fit("x")), engine).unnest("x").rows() == [(0, *nulls)]
 
 
@@ -201,7 +232,7 @@ def test_a_filtered_sample(spec: DistSpec, case: FitCase, engine: Engine, *, win
     fit = case.fit(pl.col("x").filter("keep")).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
     estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
-    expected = {"a": estimate, "b": estimate, "emptied": (None,) * len(spec.parameters)}
+    expected = {"a": estimate, "b": estimate, "emptied": _no_estimate_row(spec, case)}
     got = collect_on(query, engine).unnest("fit")
     assert set(got["g"]) == set(expected)
     for name, *params in got.rows():
@@ -232,7 +263,7 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
     fit = case.fit(pl.col("x").filter(pl.col("run") == pl.col("run").max())).alias("fit")
     query = frame.lazy().select("g", fit.over("g")) if window else frame.lazy().group_by("g").agg(fit)
     estimate = pytest.approx(_estimate(case, case.sample), rel=case.rel, abs=0.0)
-    expected = {"a": estimate, "b": estimate, "empty": (None,) * len(spec.parameters)}
+    expected = {"a": estimate, "b": estimate, "empty": _no_estimate_row(spec, case)}
     got = collect_on(query, engine).unnest("fit")
     assert set(got["g"]) == set(expected)
     for name, *params in got.rows():
@@ -248,16 +279,18 @@ def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: E
     got = _estimates_by_group(frame, case.fit("x", strict=strict), engine)
 
     assert got["good"] == pytest.approx(good, rel=case.rel, abs=0.0)
-    for name in ("bad", "alone"):
-        for param, value in zip(spec.parameters, got[name], strict=True):
-            assert value == _BINOMIAL_N if param.integer else math.isnan(value)
+    for name, size in (("bad", len(case.sample) + 1), ("alone", 1)):
+        fields = dict(zip(_field_names(spec, case), got[name], strict=True))
+        assert fields.pop("n_obs", size) == size
+        assert fields.pop("n", _BINOMIAL_N) == _BINOMIAL_N
+        assert all(math.isnan(value) for value in fields.values())
 
 
 @every_float_fit
 @either_strict
 def test_a_value_outside_the_support_raises_through_every_field(spec: DistSpec, case: FitCase, *, strict: bool) -> None:
     expr = case.fit("x", strict=strict)
-    fields = [expr.struct.field(param.name) for param in spec.parameters]
+    fields = [expr.struct.field(name) for name in _field_names(spec, case)]
     for value in (*case.outside, math.inf, -math.inf):
         for bad in ((value,), (*case.sample, value), (value, _NAN)):
             frame = _frame(case, good=case.sample, bad=bad)
@@ -270,17 +303,17 @@ def test_a_value_outside_the_support_raises_through_every_field(spec: DistSpec, 
 
 @every_float_fit
 @pytest.mark.parametrize("dtype", [pl.Int64(), pl.UInt32(), pl.Decimal(10, 2), pl.Float32()], ids=str)
-def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtype: pl.DataType) -> None:  # noqa: ARG001
+def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtype: pl.DataType) -> None:
     """Values that every dtype holds exactly. The only integers in the support of `Beta` have no estimate."""
     values = [1.0, 2.0, 4.0]
-    if case.fit == Bernoulli.fit:
+    if spec.cls is Bernoulli:
         values = [1.0, 1.0, 1.0]
-    elif case.fit == Beta.fit:
+    elif spec.cls is Beta:
         values = [0.0, 1.0, 1.0] if dtype.is_integer() else [0.25, 0.5, 0.75]
     sample = pl.DataFrame({"x": values})
     got = sample.select(pl.col("x").cast(dtype)).select(case.fit("x")).unnest("x").row(0)
     expected = sample.select(case.fit("x")).unnest("x").row(0)
-    assert got == (expected if None in expected else pytest.approx(expected, rel=case.rel, abs=0.0))
+    assert list(got) == _approx(expected, rel=case.rel)
 
 
 @every_fit
@@ -298,6 +331,58 @@ def test_the_estimate_builds_its_own_distribution(spec: DistSpec, case: FitCase)
     dist = spec.cls(**{param.name: param.name for param in spec.parameters})
     medians = dict(fitted.select("g", median=dist.median()).rows())
     assert [name for name, median in medians.items() if median is not None] == ["good"]
+
+
+@every_plain_fit
+def test_diagnostics_leave_the_parameters_alone(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    """Not bit for bit: on some polars versions, two calls of one `fit` can differ in the last digit of a mean."""
+    groups = {"good": case.sample, **{f"bad{i}": bad for i, bad in enumerate(case.no_estimate)}}
+    frame = _frame(case, **groups)
+    plain = _estimates_by_group(frame, case.fit("x"))
+    with_diagnostics = _estimates_by_group(frame, case.fit("x", diagnostics=True))
+    for name, parameters in plain.items():
+        assert list(with_diagnostics[name][: len(parameters)]) == _approx(parameters, rel=case.rel)
+
+
+@every_plain_fit
+def test_no_diagnostics_is_the_default(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    assert case.fit("x").meta.eq(case.fit("x", diagnostics=False))
+    assert not case.fit("x").meta.eq(case.fit("x", diagnostics=True))
+
+
+class _ChildOfNormal(Normal): ...
+
+
+class _ChildOfGumbel(Gumbel): ...
+
+
+@pytest.mark.parametrize(
+    ("child", "parent"), [(_ChildOfNormal, Normal), (_ChildOfGumbel, Gumbel)], ids=["statistics", "whole-sample"]
+)
+def test_a_subclass_gives_the_diagnostics_of_its_parent(
+    child: type[Normal | Gumbel], parent: type[Normal | Gumbel]
+) -> None:
+    x = [0.3, 1.7, -0.4, 2.2]
+    assert _fit_row(partial(child.fit, diagnostics=True), x) == _fit_row(partial(parent.fit, diagnostics=True), x)
+
+
+@every_plain_fit
+def test_the_log_likelihood_is_the_sum_of_the_log_densities_at_the_estimate(spec: DistSpec, case: FitCase) -> None:
+    """Also on nearly constant values, where rounding could put one outside the support of its own estimate."""
+    near = max(case.sample)
+    nearly_constant = (near, math.nextafter(near, 0.0), near * (1 - 1e-15), near * (1 - 1e-9))
+    for sample in (case.sample, nearly_constant) if spec.continuous else (case.sample,):
+        *parameters, n_obs, log_likelihood = (
+            _frame(case, a=sample).select(case.fit("x", diagnostics=True)).item().values()
+        )
+        assert n_obs == len(sample)
+        if None in parameters:
+            assert sample is nearly_constant
+            assert log_likelihood is None
+            continue
+        densities = _frame(case, a=sample).select(log_density(spec.cls(*parameters), pl.col("x")))["x"]
+        assert math.isfinite(log_likelihood)
+        assert log_likelihood == pytest.approx(math.fsum(densities), rel=1e-14, abs=0.0)
 
 
 # Facts of one distribution.
@@ -621,7 +706,7 @@ def test_statistics_of_no_sample_raise_instead_of_giving_null() -> None:
     equations = beta_equations(
         mean=pl.lit(0.45), complement_mean=pl.lit(0.86), gap=pl.lit(-1.16), complement_gap=pl.lit(0.61)
     )
-    fit = fit_struct("Beta", pl.lit(0.5), equations, support="in [0, 1]", strict=False)
+    fit = fit_struct(Beta, pl.lit(0.5), equations, support="in [0, 1]", strict=False, diagnostics=False)
     with pytest.raises(pl.exceptions.ComputeError, match=r"Beta.fit: .*did not converge.*unseeded random input"):
         pl.select(fit)
 
@@ -867,3 +952,95 @@ def test_discrete_uniform_refuses_a_value_outside_int64_through_every_field(engi
         for query in (frame.group_by("g").agg(part.alias("fit")), frame.select(part.over("g").alias("fit"))):
             with pytest.raises(pl.exceptions.ComputeError, match="'x' must hold integers that fit in i64"):
                 collect_on(query, engine)
+
+
+# `diagnostics=True`.
+
+_NORMAL_DIAGNOSTICS: dict[str, tuple[list[float | None], tuple[float | None, ...]]] = {
+    "estimate": ([1.0, 2.0, 3.0, None], (2.0, math.sqrt(2 / 3), 3, -3.648617937451771)),
+    "nan": ([1.0, _NAN], (_NAN, _NAN, 2, _NAN)),
+    "no estimate": ([5.0, 5.0], (None, None, 2, None)),
+    "only nulls": ([None, None], (None, None, 0, None)),
+}
+
+
+@either_engine
+@agg_or_over
+def test_diagnostics_of_a_normal(engine: Engine, *, window: bool) -> None:
+    rows = [(name, value) for name, (values, _) in _NORMAL_DIAGNOSTICS.items() for value in values]
+    frame = pl.DataFrame(rows, schema={"g": pl.String(), "x": pl.Float64()}, orient="row")
+    expr = Normal.fit("x", diagnostics=True)
+    got = _fit_per_group(frame, expr, engine, window=window).unnest("fit")
+    assert got.schema == {
+        "g": pl.String,
+        "mu": pl.Float64,
+        "sigma": pl.Float64,
+        "n_obs": pl.UInt32,
+        "log_likelihood": pl.Float64,
+    }
+    for name, *fields in got.rows():
+        assert fields == _approx(_NORMAL_DIAGNOSTICS[name][1], rel=1e-15), name
+    for name, (_, expected) in _NORMAL_DIAGNOSTICS.items():
+        alone = collect_on(frame.lazy().filter(pl.col("g") == name).select(expr), engine).unnest("x")
+        assert list(alone.row(0)) == _approx(expected, rel=1e-15), name
+
+
+@either_engine
+@agg_or_over
+@pytest.mark.parametrize("cls", [Normal, Gamma, StudentsT])
+def test_diagnostics_belong_to_their_group(
+    cls: type[Normal | Gamma | StudentsT], engine: Engine, *, window: bool
+) -> None:
+    rng = np.random.default_rng(0)
+    samples = {f"{i}": (rng.standard_t(3, size=i % 40 + 1) + i).__abs__().tolist() for i in range(300)}
+    rows = [(i, name, x) for name, values in samples.items() for i, x in enumerate(values)]
+    frame = pl.DataFrame([row[1:] for row in sorted(rows)], schema={"g": pl.String(), "x": pl.Float64()}, orient="row")
+    got = _fit_per_group(frame, cls.fit("x", diagnostics=True), engine, window=window).unnest("fit").unique()
+    assert got.height == len(samples)
+    for name, *parameters, n_obs, log_likelihood in got.rows():
+        assert n_obs == len(samples[name])
+        if None in parameters:
+            assert log_likelihood is None
+        else:
+            log_densities = frame.filter(pl.col("g") == name).select(cls(*parameters).log_pdf("x"))["x"]
+            assert log_likelihood == pytest.approx(math.fsum(log_densities), rel=1e-14, abs=0.0)
+
+
+@either_engine
+@agg_or_over
+def test_binomial_diagnostics_read_the_rows_where_neither_is_null(engine: Engine, *, window: bool) -> None:
+    kept = _trials_frame(a=[(1, 4), (None, 4), (2, None)], b=[(3, 5), (2, 5), (None, 6)], c=[(None, 5), (2, None)])
+    expected = {"a": (4, 0.25, 1, math.log(4 * 0.25 * 0.75**3)), "b": (5, 0.5, 2, 2 * math.log(10 * 0.5**5))}
+    dropped = _trials_frame(a=[(9, 3)], b=[(1, 1)])
+    frame = pl.concat([kept.with_columns(keep=pl.lit(value=True)), dropped.with_columns(keep=pl.lit(value=False))])
+    fit = Binomial.fit(pl.col("x").filter("keep"), pl.col("n").filter("keep"), diagnostics=True)
+    got = {name: fields for name, *fields in _fit_per_group(frame, fit, engine, window=window).unnest("fit").rows()}
+    assert got == {
+        name: _approx(fields, rel=1e-14) for name, fields in {**expected, "c": (None, None, 0, None)}.items()
+    }
+
+    literal_n = frame.head(1).select(Binomial.fit("x", 4, diagnostics=True)).unnest("x").row(0)
+    assert list(literal_n) == _approx(expected["a"], rel=1e-14)
+
+
+def test_diagnostics_of_a_discrete_uniform_past_the_integers_of_float64() -> None:
+    low = 2**62
+    frame = pl.DataFrame({"x": [low, low + 1, low + 2]})
+    got = frame.select(DiscreteUniform.fit("x", diagnostics=True)).unnest("x").row(0)
+    assert got == (low, low + 2, 3, pytest.approx(-3 * math.log(3), rel=1e-15, abs=0.0))
+
+
+@either_engine
+def test_diagnostics_of_a_sample_scored_in_parallel(engine: Engine) -> None:
+    """A large sample is split over the thread pool. Here it has nulls and starts past the first row."""
+    sizes = [100, 50_000, 100]
+    x = np.random.default_rng(0).normal(size=sum(sizes))
+    frame = pl.DataFrame({"g": np.repeat(np.arange(len(sizes)), sizes), "x": x}).with_columns(
+        pl.when(pl.int_range(pl.len()) % 7 != 0).then("x").alias("x")
+    )
+    got = collect_on(frame.lazy().group_by("g").agg(Normal.fit("x", diagnostics=True).alias("fit")), engine)
+    assert got.height == len(sizes)
+    for g, mu, sigma, n_obs, log_likelihood in got.unnest("fit").rows():
+        densities = frame.filter(pl.col("g") == g).select(Normal(mu, sigma).log_pdf("x")).drop_nulls()["x"]
+        assert n_obs == len(densities)
+        assert log_likelihood == pytest.approx(math.fsum(densities), rel=1e-14, abs=0.0)

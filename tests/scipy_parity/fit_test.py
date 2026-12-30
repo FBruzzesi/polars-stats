@@ -222,3 +222,24 @@ def test_a_negative_binomial_fit_is_the_most_likely() -> None:
 def test_discrete_uniform_is_the_range_of_the_sample() -> None:
     x = np.random.default_rng(0).integers(-20, 30, size=50)
     assert _fit(DiscreteUniform.fit("x"), x) == (x.min(), x.max())
+
+
+@pytest.mark.parametrize(
+    ("fit", "source", "log_density"),
+    [
+        (Normal.fit, stats.norm(3.0, 2.0), stats.norm.logpdf),
+        (Gamma.fit, stats.gamma(2.5, scale=0.5), lambda x, shape, rate: stats.gamma.logpdf(x, shape, scale=1 / rate)),
+        (StudentsT.fit, stats.t(3.0, 3.0, 2.0), stats.t.logpdf),
+        (partial(Binomial.fit, n=10), stats.binom(10, 0.3), stats.binom.logpmf),
+    ],
+    ids=["normal", "gamma", "studentst", "binomial"],
+)
+def test_the_diagnostics_match_scipy(
+    fit: Fit,
+    source: Any,  # noqa: ANN401
+    log_density: Callable[..., NDArray[Any]],
+) -> None:
+    x = source.rvs(size=200, random_state=0)
+    *parameters, n_obs, log_likelihood = _fit(fit("x", diagnostics=True), x)
+    assert n_obs == len(x)
+    assert log_likelihood == pytest.approx(math.fsum(log_density(x, *parameters)), rel=1e-12, abs=0.0)

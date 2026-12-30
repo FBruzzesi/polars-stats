@@ -75,7 +75,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |
 | `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check; `sample_series` length, name and dtype at `size` 0 and 1, and one draw per position rather than one draw repeated |
 | `seeded_draws_test.py` | seeded `sample` / `samples` output matches the committed `seeded_draws.txt` (integers exactly, floats to a relative `1e-12` for libm rounding); regenerating it to change an existing line is a breaking change, adding a new distribution's lines is not |
-| `fit_test.py` | `fit` gives one struct per group in every context; bad data raises, a `NaN` gives `NaN`, and a group with no estimate is null or raises under `strict` |
+| `fit_test.py` | `fit` gives one struct per group in every context; bad data raises, a `NaN` gives `NaN`, and a group with no estimate is null or raises under `strict`; the same with `diagnostics=True`, whose `log_likelihood` is the sum of the log densities at the estimate |
 | `log_likelihood_test.py` | `log_likelihood` is the sum of the log densities in every context; null for a sample with no values or with a null parameter beside a value, never `0.0` or a partial sum |
 | `broadcast_test.py` | length-1 and over-long inputs, in `select` and in partition contexts |
 | `identities_test.py` | algebraic reductions between distributions, and a distribution's own symmetry |

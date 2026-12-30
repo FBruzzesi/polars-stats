@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from polars import DataFrame, LazyFrame, Series
 
 __all__ = (
+    "EMPTY_GROUPS_KEEP_THE_STRUCT",
     "ENGINES",
     "LITERAL_DISPLAYS_AS_VALUE",
     "PARTITIONED_BROADCAST_AVAILABLE",
@@ -68,6 +69,13 @@ upstream defects are the reason the partition suites are gated rather than the b
 Both are polars defects, not plugin defects: the same expressions are correct on 1.34 and above with
 an unchanged plugin. Documented for users in `docs/reference/parameters-and-contracts.md`.
 When the polars floor reaches 1.34 this constant and every gate on it can be deleted.
+"""
+
+
+EMPTY_GROUPS_KEEP_THE_STRUCT = Version("1.32.3") <= PL_VERSION
+"""Whether an aggregating plugin gives a struct in an `agg` where every group of a column with no dtype is empty.
+
+Below this, polars does not call the plugin there, and answers a column with no dtype too.
 """
 
 
