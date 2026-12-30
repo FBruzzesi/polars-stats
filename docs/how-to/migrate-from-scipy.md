@@ -146,7 +146,8 @@ Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There ar
     `chi2` and `chi`. `gamma` returns a scale, which is `1 / rate`. `triang` returns `c`, which is
     `(mode - min) / (max - min)`.
 * `scipy`'s discrete distributions have no `fit`; the classes here do.
-* `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`.
+* `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`. `n` can
+    be a column, so groups with a different `n` still need only one call.
 
 ## Behaviour differences to expect
 

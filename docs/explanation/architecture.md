@@ -104,13 +104,14 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
-Seven plugins belong to no distribution:
+Nine plugins belong to no distribution:
 
 * `interval_tail` takes a `confidence` column. It raises outside `[0, 1]` and returns the tail mass that `interval`
   passes to `_ppf` and `_isf`.
 * `bounds_struct` joins two bounds into the struct that `interval` and `support` return with `as_struct=True`.
 * `checked_f64` and `checked_i64` cast the sample that `fit` reads, and raise on a dtype that is not numeric or not
-  integer.
+  integer. `checked_u64` does the same for the `n` of `Binomial.fit`, and also raises on a negative value.
+* `constant_n` returns the `n` of each group in `Binomial.fit`, and raises where it varies.
 * `log_gap_term` is the row-level term of a statistic that `Beta`, `Gamma` and `InverseGamma` fit from. It keeps its
   digits on nearly constant data.
 * `fit_struct` turns one row per group into the struct that `fit` returns. Polars aggregations compute the estimates, or

@@ -195,6 +195,18 @@ def test_a_discrete_fit_maximises_the_scipy_likelihood(name: str) -> None:
         assert math.fsum(case.logpmf(x, estimate * factor)) < best
 
 
+def test_a_binomial_fit_with_an_n_per_group_maximises_the_scipy_likelihood() -> None:
+    samples = {n: stats.binom(n, 0.3).rvs(size=50, random_state=n) for n in (5, 12, 40)}
+    frame = pl.concat([pl.DataFrame({"n": n, "x": x}) for n, x in samples.items()])
+    fitted = frame.group_by(batch="n").agg(Binomial.fit("x", "n").alias("fit")).unnest("fit")
+    assert fitted.height == len(samples)
+    for batch, n, p in fitted.rows():
+        assert n == batch
+        best = np.sum(stats.binom.logpmf(samples[batch], n, p))
+        for factor in (1 - 1e-3, 1 + 1e-3):
+            assert np.sum(stats.binom.logpmf(samples[batch], n, p * factor)) < best
+
+
 def test_a_negative_binomial_fit_is_the_most_likely() -> None:
     """scipy's `fit` function keeps `n` an integer, so its answer is a lower bound."""
     x = stats.nbinom(3, 0.2).rvs(size=200, random_state=0)

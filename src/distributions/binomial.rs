@@ -166,7 +166,7 @@ fn build_sampler(n: u64, p: f64) -> PolarsResult<BinomialSampler> {
 ///
 /// A `Null`-dtype column widens to all-null so null-in-null-out holds; the dtype gate stays
 /// column-level, so a float column is refused even when every value in it is null.
-fn coerce_n(n: &Series) -> PolarsResult<UInt64Chunked> {
+pub(crate) fn coerce_n(n: &Series) -> PolarsResult<UInt64Chunked> {
     let dtype = n.dtype();
     if dtype == &DataType::Null {
         return Ok(n.cast(&DataType::UInt64)?.u64()?.clone());

@@ -75,8 +75,8 @@ if TYPE_CHECKING:
 
     PluginFunction: TypeAlias = ValueFunction | SamplerFunction | ParamFunction
 
-    FitFunction: TypeAlias = Literal["checked_f64", "checked_i64", "log_gap_term"]
-    """Row-level plugins that only `fit` calls, with no distribution prefix."""
+    FitFunction: TypeAlias = Literal["checked_f64", "checked_i64", "checked_u64", "constant_n", "log_gap_term"]
+    """Elementwise plugins that only `fit` calls, with no distribution prefix."""
 
     ParameterRule: TypeAlias = Literal["finite", "positive", "probability", "positive_probability"]
     """What a constructor accepts for one float parameter, named as the Rust `Rule`."""
