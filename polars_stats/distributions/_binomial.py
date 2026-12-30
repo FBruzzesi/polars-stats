@@ -20,10 +20,6 @@ if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr, IntoIntExpr
 
 
-def _outside_support(x: pl.Expr, n: float | pl.Expr) -> pl.Expr:
-    return (x < 0) | (x > n) | (x != x.floor())
-
-
 class Binomial(DiscreteDistribution):
     """Binomial distribution: number of successes in ``n`` trials, each with success probability ``p``.
 
@@ -66,7 +62,7 @@ class Binomial(DiscreteDistribution):
                 makes ``p`` ``NaN``.
             n: Number of trials: an integer in ``[0, 2**63 - 1]``, or an ``IntoExprColumn`` of integer dtype. A column
                 that is negative or varies within a group raises ``ComputeError``. A ``pl.Series`` works under
-                ``select`` only, because Polars does not split it by group.
+                ``select`` only.
             strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or any at ``n = 0``) instead
                 of giving null fields.
 
@@ -85,34 +81,34 @@ class Binomial(DiscreteDistribution):
             │ b     ┆ 4   ┆ 0.5 │
             └───────┴─────┴─────┘
         """
-        x, n_field = checked_float64(value), coerce_count(n, name="n")
-        n_float: float | pl.Expr
-        if (constant := scalar_int(n)) is not None:
-            n_label, n_float = str(constant), float(constant)
-            outside_support = _outside_support(x, n_float)
+        n_expr = coerce_count(n, name="n")
+        row_n: float | pl.Expr
+        group_n: float | pl.Expr
+        if (fixed_n := scalar_int(n)) is not None:
+            x = checked_float64(value)
+            n_label, row_n, group_n = str(fixed_n), float(fixed_n), float(fixed_n)
         else:
-            n_label = "n"
-            # From the raw inputs: polars runs a plugin again at each mention.
-            is_complete = as_expr(value).is_not_null() & n_field.is_not_null()
-            x = pl.when(is_complete).then(x)
-            trials: pl.Expr = pl.when(is_complete).then(checked_uint64(n_field))
+            sample = as_expr(value)
+            # The check is in the predicate, which reads every row: the streaming engine skips dropped rows in `then`.
+            is_complete = sample.is_not_null() & checked_uint64(n_expr).is_not_null()
             # Up to polars 1.31, an aggregate of a `when` over a filtered column mixes up the groups without a
-            # `drop_nulls` between them. Compare before it: up to 1.24, its empty result loses the dtype.
-            outside_support = _outside_support(x, trials.cast(pl.Float64())).drop_nulls()
-            x, trials = x.drop_nulls(), trials.drop_nulls()
-            n_float = trials.max().cast(pl.Float64())
-            n_field = constant_n(trials)
+            # `drop_nulls` between them. The check goes around it, because its empty result can lose the dtype.
+            x = checked_float64(pl.when(is_complete).then(sample).drop_nulls())
+            trials = checked_uint64(pl.when(is_complete).then(n_expr).drop_nulls())
+            n_label, row_n, group_n = "n", trials.cast(pl.Float64()), trials.max().cast(pl.Float64())
+            n_expr = constant_n(trials)
         successes = x.drop_nulls()
         # Not `mean / n`: polars multiplies by `1 / n`, which gives less than 1 for 49 successes of 49.
         # `len`, not `count`: up to polars 1.30, `count` includes the nulls of a column filtered on an aggregate.
-        p = successes.sum() / (successes.len() * n_float)
+        p = successes.sum() / (successes.len() * group_n)
         p = p.clip(upper_bound=1.0)  # A sum of large counts can round above `len * n`.
         return fit_struct(
             cls.__name__,
             x,
-            {"n": (n_field, None), "p": (p, "probability")},
+            {"n": (n_expr, None), "p": (p, "probability")},
             support=f"an integer in [0, {n_label}]",
-            outside_support=outside_support,
+            # `abs`, not `x < 0`: up to polars 1.30, a literal beside an empty column gives a comparison with no dtype.
+            outside_support=(x.abs().floor() != x) | (x > row_n),
             strict=strict,
         )
 

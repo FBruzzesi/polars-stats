@@ -55,7 +55,7 @@ def checked_int64(value: IntoExprColumn) -> pl.Expr:
 
 
 def checked_uint64(n: pl.Expr) -> pl.Expr:
-    """The `n` of `Binomial` as `UInt64`, raising `ComputeError` on a non-integer dtype and on a negative value."""
+    """The `n` of `Binomial` as `UInt64`, raising `ComputeError` on a non-integer dtype or a negative value."""
     return _row_plugin("checked_u64", n)
 
 

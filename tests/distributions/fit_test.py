@@ -48,6 +48,9 @@ if TYPE_CHECKING:
     Trial: TypeAlias = tuple[float | None, int | None]
     """The `(x, n)` of one row."""
 
+    Estimate: TypeAlias = tuple[int | None, float | None]
+    """The `(n, p)` of one group."""
+
 _NAN = float("nan")
 _BINOMIAL_N = 10
 """The `n` that the `binomial` row of the registry fits with."""
@@ -370,7 +373,7 @@ def _fit_per_group(frame: pl.DataFrame, expr: pl.Expr, engine: Engine, *, window
 @either_engine
 @agg_or_over
 def test_binomial_reads_n_per_group(engine: Engine, *, window: bool) -> None:
-    groups: dict[str, tuple[list[Trial], tuple[int | None, float | None]]] = {
+    groups: dict[str, tuple[list[Trial], Estimate]] = {
         "two rows": ([(7, 10), (9, 10)], (10, 0.8)),
         "one row": ([(2, 4)], (4, 0.5)),
         "null n": ([(1, None), (2, 3)], (3, 2 / 3)),
@@ -456,8 +459,18 @@ def test_binomial_raises_on_a_bad_n_through_every_field(
 
 
 @either_engine
+def test_binomial_raises_on_a_negative_n_beside_a_null_without_groups(engine: Engine) -> None:
+    """The streaming engine does not evaluate a `when` arm on the rows that its predicate drops."""
+    query = _trials_frame(a=[(None, -1), (1, 5)]).lazy()
+    fit = Binomial.fit("x", "n").alias("fit")
+    for ungrouped in (query.select(fit), query.with_columns(fit)):
+        with pytest.raises(pl.exceptions.ComputeError, match="n must be a non-negative integer"):
+            collect_on(ungrouped, engine)
+
+
+@either_engine
 @agg_or_over
-def test_binomial_strict_raises_on_a_group_with_no_trials_frame(engine: Engine, *, window: bool) -> None:
+def test_binomial_strict_raises_on_a_group_with_no_trials(engine: Engine, *, window: bool) -> None:
     frame = _trials_frame(good=[(7, 10), (9, 10)], bad=[(0, 0)])
     with pytest.raises(pl.exceptions.ComputeError, match="no maximum-likelihood estimate"):
         _fit_per_group(frame, Binomial.fit("x", "n", strict=True), engine, window=window)
