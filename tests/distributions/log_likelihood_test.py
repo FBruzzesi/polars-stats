@@ -40,10 +40,10 @@ def _frame(spec: DistSpec, groups: Mapping[str, Sequence[Row]]) -> pl.DataFrame:
     """One row per value beside the `example` parameters, the groups interleaved so that none is contiguous."""
     rows = [(i, name, *row) for name, values in groups.items() for i, row in enumerate(values)]
     rows.sort(key=lambda row: row[0])
-    schema = {"g": pl.String(), "x": pl.Float64(), "present": pl.Boolean()}
+    schema = {"g": pl.String(), "x": pl.Float64(), "has_param": pl.Boolean()}
     first, *others = (pl.lit(value, dtype=param.dtype).alias(param.column) for param, value in spec.pairs())
     return pl.DataFrame([row[1:] for row in rows], schema=schema, orient="row").with_columns(
-        pl.when("present").then(first).alias(spec.parameters[0].column), *others
+        pl.when("has_param").then(first).alias(spec.parameters[0].column), *others
     )
 
 
@@ -185,9 +185,9 @@ def test_an_invalid_parameter_raises(spec: DistSpec, engine: Engine) -> None:
         frame = pl.concat([good.filter(pl.col("g") == "a"), good.filter(pl.col("g") == "b").with_columns(spelled)])
         for expr in (spec.build("name").log_likelihood("x"), spec.build("scalar", params).log_likelihood("x")):
             query = frame.lazy()
-            for bad in (query.select(expr), query.group_by("g").agg(expr), query.select(expr.over("g"))):
+            for scored in (query.select(expr), query.group_by("g").agg(expr), query.select(expr.over("g"))):
                 with pytest.raises(pl.exceptions.ComputeError, match=match):
-                    collect_on(bad, engine)
+                    collect_on(scored, engine)
 
 
 def test_a_value_outside_the_support_gives_minus_infinity(spec: DistSpec) -> None:
@@ -215,14 +215,15 @@ def test_a_frame_with_no_rows(spec: DistSpec, regime: Regime, engine: Engine) ->
 
 
 @constant_or_column
-def test_the_output_is_named_after_the_value(spec: DistSpec, regime: Regime) -> None:
+def test_each_value_column_keeps_its_name_and_its_own_nulls(spec: DistSpec, regime: Regime) -> None:
     sample = _sample(spec)
-    frame = _frame(spec, {"a": _rows(sample)}).with_columns(y=pl.lit(sample[0]))
+    frame = _frame(spec, {"a": _rows([None, *sample])}).with_columns(y=pl.lit(sample[0]))
     dist = spec.build(regime)
     assert frame.select(dist.log_likelihood("x")).columns == ["x"]
     both = frame.select(dist.log_likelihood(pl.col("x", "y")))
     assert both.columns == ["x", "y"]
     alone = frame.select(dist.log_likelihood("x"), dist.log_likelihood("y"))
+    assert None not in alone.row(0)
     assert both.row(0) == pytest.approx(alone.row(0), rel=1e-14, abs=0.0)
 
 

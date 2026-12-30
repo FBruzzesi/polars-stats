@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import operator
 from abc import ABC, abstractmethod
+from functools import reduce
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, overload
@@ -521,20 +522,20 @@ class _UnivariateDistribution(ABC):
         return self._value_plugin("ln_sf", value)
 
     def log_likelihood(self, value: IntoFloatExpr) -> pl.Expr:
-        """Log-likelihood of a sample: the sum of `log_pdf` or `log_pmf`, one value per group in `agg` and `over`.
+        """Sum of `log_pdf` or `log_pmf` over a sample: one value per group in `agg` and `over`.
 
         Null values are dropped and a `NaN` gives `NaN`. A value outside the support gives `-inf`, one with an infinite
         density gives `inf`, and the two together give `NaN`.
 
-        The result is null for a sample with no values, and where a value has a null parameter, as in a group that
-        `fit` has no estimate for. A plain `.sum()` would give `0.0`.
+        Null for a sample with no values, and where a value has a null parameter, as in a group that `fit` has no
+        estimate for.
 
         To leave values out, filter the frame, not `value` alone: a single value left beside a column of parameters
         can be scored once per row.
 
         Examples:
-            Compare two distributions per sensor by their AIC, `2 * k - 2 * log_likelihood` for `k` fitted parameters.
-            Lower is better. Fit in a step of its own: inside the `agg`, `fit` would run again for each parameter.
+            Compare two distributions by AIC, `2 * k - 2 * log_likelihood` for `k` fitted parameters: lower is better.
+            Fit in a step of its own, since a `fit` inside the `agg` runs again for each parameter.
 
             >>> import polars as pl
             >>> import polars_stats as ps
@@ -558,9 +559,12 @@ class _UnivariateDistribution(ABC):
         """
         value = as_expr(value)
         has_value = value.is_not_null()
-        has_density = pl.all_horizontal(has_value, *(param.is_not_null() for param in self._param_exprs))
+        # `all_horizontal` would merge the columns of a multi-column `value`, and older polars panics on a condition
+        # over constant parameters alone: fold from `has_value`.
+        is_scored = reduce(operator.and_, (param.is_not_null() for param in self._param_exprs), has_value)
+        lacks_parameter = has_value & ~is_scored
         # Not read off the log densities: polars can run their plugin once per mention.
-        is_complete = ((has_value & ~has_density).sum() == 0) & (has_density.sum() > 0)
+        is_complete = (lacks_parameter.sum() == 0) & (is_scored.sum() > 0)
         return pl.when(is_complete).then(self._log_density(value).sum())
 
     @abstractmethod
