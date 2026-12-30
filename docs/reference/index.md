@@ -64,6 +64,7 @@ Every distribution has the same methods, defined on the base classes. Value-keye
 | `interval(confidence, *, as_struct=False)` | yes | yes | `(lower, upper)`, the equal-tailed interval holding `confidence` of the mass, or at least that much for a discrete distribution |
 | `log_cdf(x)` | yes | yes | log cdf |
 | `log_sf(x)` | yes | yes | log survival |
+| `log_likelihood(x)` | yes | yes | sum of `log_pdf(x)` or `log_pmf(x)` over a sample, one value per group |
 | `mean()` | yes | yes | `E[X]` |
 | `variance()` / `std()` | yes | yes | variance and its square root |
 | `median()` | yes | yes | `ppf(0.5)`, or a closed form when available |
@@ -76,6 +77,10 @@ Every distribution has the same methods, defined on the base classes. Value-keye
 Every value-keyed method runs in Rust. `median` is `ppf(0.5)` unless a closed form exists. `std` is `sqrt(variance)`
 unless a different form has a wider representable range. `interval` is `(ppf(tail), isf(tail))` with
 `tail = (1 - confidence) / 2`, two expressions named `interval_lower` and `interval_upper`.
+
+`log_likelihood` is the only method in this table that aggregates: it gives one value per group in `group_by().agg()`
+and `over()`, and one row in `select`. To choose between two distributions with it, see
+[Compare two distributions](../how-to/column-parameters.md#compare-two-distributions).
 
 With `as_struct=True`, `interval` and `support` return one struct named after the method, with fields `lower` and
 `upper`. You can then put several confidence levels in one call, where the fixed names of the pairs would clash:
