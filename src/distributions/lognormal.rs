@@ -8,6 +8,7 @@ use crate::distributions::{
     coerce_f64, normal, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair,
     ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,
@@ -179,6 +180,11 @@ fn lognormal_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn lognormal_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     LogNormalParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn lognormal_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[mu, sigma]| derive_ln_pdf(mu, sigma), on_the_line)
 }
 
 #[polars_expr(output_type=Float64)]

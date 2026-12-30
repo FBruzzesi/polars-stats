@@ -18,6 +18,7 @@ use crate::distributions::{
     cauchy, coerce_f64, on_unit_interval, single_param_moment, validated_triple,
     value_keyed_quaternary, ParamDomain, ParamTriple, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::{
     bracketed_newton, ln_abs_expm1, polynomial, scale_exp, unstandardise, UndividedZ,
 };
@@ -518,6 +519,15 @@ fn studentst_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn studentst_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed(inputs, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn studentst_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[dof, loc, scale]| ScaledT::new(dof, loc, scale),
+        ln_pdf_value,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

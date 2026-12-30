@@ -53,7 +53,7 @@ class Beta(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(a=scalar_float(a), b=scalar_float(b))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``a`` and ``b`` solve ``digamma(a) - digamma(a + b) = mean(log(x))`` and
@@ -64,6 +64,7 @@ class Beta(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0`` or a ``1``) raises
                 ``ComputeError`` instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -92,13 +93,14 @@ class Beta(ContinuousDistribution):
         # Not `-deviation`, which raises in an empty `group_by`.
         complement_gap = log_gap(deviation * -1.0 / complement_mean, complement / complement_mean)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             beta_equations(mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap),
             support="in [0, 1]",
             outside_support=(x < 0) | (x > 1),
             usable=x.min() < x.max(),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

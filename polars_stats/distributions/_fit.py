@@ -6,19 +6,20 @@ from typing import TYPE_CHECKING, NamedTuple
 import polars as pl
 from polars.plugins import register_plugin_function
 
-from polars_stats.distributions._base import _LIB, as_expr
+from polars_stats.distributions._base import _LIB, _POLARS_VERSION, as_expr
 
 if TYPE_CHECKING:
     from typing import TypedDict
 
     from polars_stats._typing import (
+        DistributionName,
         EquationFamily,
         Estimates,
         FitFunction,
         IntoExprColumn,
         ParameterRule,
-        SampleFamily,
     )
+    from polars_stats.distributions._base import _UnivariateDistribution
 
     class ParameterKwargs(TypedDict):
         name: str
@@ -36,8 +37,12 @@ if TYPE_CHECKING:
     class FitSampleKwargs(TypedDict):
         """What crosses to the `fit_sample` plugin: the Rust `FitSampleKwargs`, field for field."""
 
-        distribution: SampleFamily
+        distribution: DistributionName
         strict: bool
+
+
+_CAN_AGGREGATE_LISTS = _POLARS_VERSION >= (1, 36)
+"""Whether polars accepts an aggregation of `implode()`."""
 
 
 def _row_plugin(function_name: FitFunction, *args: pl.Expr) -> pl.Expr:
@@ -111,8 +116,24 @@ def beta_equations(
     return LikelihoodEquations("beta", ("a", "b"), (mean, complement_mean, gap, complement_gap))
 
 
+def _with_diagnostics(distribution: DistributionName, x: pl.Expr, fit: pl.Expr) -> pl.Expr:
+    """The struct `fit` of the sample `x`, with `n_obs` and `log_likelihood` added.
+
+    A plugin, because polars runs the fit again at each mention of it.
+    """
+    # `first()` does not change the list. Without it, polars calls the plugin once per group.
+    samples = x.implode().first() if _CAN_AGGREGATE_LISTS else x
+    return register_plugin_function(
+        plugin_path=_LIB,
+        function_name=f"{distribution}_fit_diagnostics",
+        args=(samples, fit),
+        is_elementwise=_CAN_AGGREGATE_LISTS,
+        returns_scalar=True,
+    )
+
+
 def fit_struct(  # noqa: PLR0913
-    distribution: str,
+    distribution: type[_UnivariateDistribution],
     x: pl.Expr,
     estimates: Estimates | LikelihoodEquations,
     *,
@@ -120,17 +141,19 @@ def fit_struct(  # noqa: PLR0913
     outside_support: pl.Expr | None = None,
     usable: pl.Expr | None = None,
     strict: bool,
+    diagnostics: bool,
 ) -> pl.Expr:
     """The result of a `fit`: one struct of parameters per group, named after `x`.
 
     Arguments:
-        distribution: The class name, for the messages.
+        distribution: The class, or a subclass of it. The messages show its name.
         x: The sample, through `checked_float64` or `checked_int64`. It may hold nulls.
         estimates: One per constructor parameter, or the equations to solve for them.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
         usable: What a group needs besides estimates that pass their rules.
         strict: Whether a group with no estimate raises.
+        diagnostics: Whether `n_obs` and `log_likelihood` follow the parameters.
     """
     is_outside = x.is_infinite()
     if outside_support is not None:
@@ -143,13 +166,13 @@ def fit_struct(  # noqa: PLR0913
         family, inputs = None, tuple(estimate for estimate, _ in estimates.values())
         parameters = [{"name": name, "rule": rule} for name, (_, rule) in estimates.items()]
     kwargs: FitKwargs = {
-        "distribution": distribution,
+        "distribution": distribution.__name__,
         "support": support,
         "strict": strict,
         "equations": family,
         "parameters": parameters,
     }
-    return register_plugin_function(
+    fit = register_plugin_function(
         plugin_path=_LIB,
         function_name="fit_struct",
         args=(
@@ -164,20 +187,26 @@ def fit_struct(  # noqa: PLR0913
         # Before polars 1.18, `with_columns` broadcasts the struct of an ungrouped `fit` only with this flag.
         returns_scalar=True,
     )
+    return _with_diagnostics(distribution._distribution_name, x, fit) if diagnostics else fit  # noqa: SLF001
 
 
-def fit_sample(distribution: SampleFamily, value: IntoExprColumn, *, strict: bool) -> pl.Expr:
+def fit_sample(
+    distribution: type[_UnivariateDistribution], value: IntoExprColumn, *, strict: bool, diagnostics: bool
+) -> pl.Expr:
     """The result of a `fit` whose solve reads the whole sample at every step, with the contract of `fit_struct`.
 
     The Rust `SampleFamily` holds the support and the parameters of each class.
     """
-    kwargs: FitSampleKwargs = {"distribution": distribution, "strict": strict}
-    return register_plugin_function(
+    x = checked_float64(value)
+    name = distribution._distribution_name  # noqa: SLF001
+    kwargs: FitSampleKwargs = {"distribution": name, "strict": strict}
+    fit = register_plugin_function(
         plugin_path=_LIB,
         function_name="fit_sample",
         # The literal is not read: without it, an `agg` with no groups raises under `strict` on the in-memory engine.
-        args=(checked_float64(value), pl.lit(0)),
+        args=(x, pl.lit(0)),
         kwargs=dict(kwargs),
         is_elementwise=False,
         returns_scalar=True,
     )
+    return _with_diagnostics(name, x, fit) if diagnostics else fit

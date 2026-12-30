@@ -43,7 +43,7 @@ class NegativeBinomial(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(r=scalar_float(r), p=scalar_float(p))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``r`` is solved numerically, and ``p`` is ``r / (r + mean(x))``.
@@ -54,6 +54,7 @@ class NegativeBinomial(DiscreteDistribution):
             strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
                 group is empty, or its variance (dividing by its size) is at most its mean. There the likelihood rises
                 towards its limit, ``Poisson``.
+            diagnostics: Whether to add ``n_obs``, the count of rows kept, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -70,7 +71,7 @@ class NegativeBinomial(DiscreteDistribution):
             │ b      ┆ 0.536961 ┆ 0.086556 │
             └────────┴──────────┴──────────┘
         """
-        return fit_sample("NegativeBinomial", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

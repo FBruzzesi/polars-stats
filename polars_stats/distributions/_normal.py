@@ -48,7 +48,7 @@ class Normal(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``mu`` is the mean, ``sigma`` the ``ddof=0`` standard deviation.
@@ -58,6 +58,7 @@ class Normal(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -80,13 +81,14 @@ class Normal(ContinuousDistribution):
         mu = x.drop_nulls().mean()
         sigma = deviations(x, mu).std(ddof=0)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
             support="finite",
             # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
             usable=sigma >= 2.0**-511,
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

@@ -31,7 +31,9 @@ if TYPE_CHECKING:
         ValueFunction,
     )
 
-_LITERAL_LEN_IN_AGG = tuple(int(part) for part in pl.__version__.split(".", 2)[:2]) >= (1, 35)
+_POLARS_VERSION = tuple(int(part) for part in pl.__version__.split(".", 2)[:2])
+
+_LITERAL_LEN_IN_AGG = _POLARS_VERSION >= (1, 35)
 """Whether `pl.lit(...).len()` survives inside `over` / `group_by().agg()`."""
 
 _LIB = Path(__file__).parents[1]
@@ -765,12 +767,13 @@ class ContinuousDistribution(_UnivariateDistribution, ABC):
     # Not on `DiscreteDistribution`: `Binomial.fit` also takes `n`.
     @classmethod
     @abstractmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct of the constructor's parameters.
 
         Arguments:
             value: A numeric column. Nulls are dropped.
             strict: Whether a group with no estimate raises ``ComputeError`` instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
         """
 
     def pdf(self, value: IntoFloatExpr) -> pl.Expr:

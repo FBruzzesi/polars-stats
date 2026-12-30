@@ -38,7 +38,7 @@ class Poisson(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(rate=scalar_float(rate))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``rate`` is the mean.
 
         Arguments:
@@ -46,6 +46,7 @@ class Poisson(DiscreteDistribution):
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one of zeros,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -64,12 +65,13 @@ class Poisson(DiscreteDistribution):
         """
         x = checked_float64(value)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"rate": (x.drop_nulls().mean(), "positive")},
             support="an integer >= 0",
             outside_support=(x < 0) | (x != x.floor()),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

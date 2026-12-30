@@ -5,6 +5,7 @@ use rand::distr::{Distribution, StandardUniform};
 use crate::distributions::{
     coerce_f64, on_unit_interval, param_keyed, PairDomain, ParamDomain, ParamPair, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,
@@ -231,6 +232,11 @@ fn uniform_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn uniform_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     UniformParams::value_keyed_columns(inputs, Density::ln_pdf, Density::at)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn uniform_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[min, max]| Density::ln_pdf(min, max), Density::at)
 }
 
 #[polars_expr(output_type=Float64)]

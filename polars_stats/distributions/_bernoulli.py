@@ -33,13 +33,14 @@ class Bernoulli(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(p=scalar_float(p))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``p`` is the mean.
 
         Arguments:
             value: A numeric column; cast a ``Boolean`` one first. Nulls are dropped, and a value other than ``0``
                 and ``1`` raises ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on an empty group instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -60,12 +61,13 @@ class Bernoulli(DiscreteDistribution):
         """
         x = checked_float64(value)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"p": (x.drop_nulls().mean(), "probability")},
             support="0 or 1",
             outside_support=(x != 0) & (x != 1),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

@@ -44,7 +44,7 @@ class Gumbel(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``scale`` solves ``scale = mean(x) - sum(x * w) / sum(w)`` for ``w = exp(-x / scale)``, and ``loc`` is
@@ -55,6 +55,7 @@ class Gumbel(ContinuousDistribution):
                 the estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving null
                 fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -71,7 +72,7 @@ class Gumbel(ContinuousDistribution):
             │ b      ┆ 22.578963 ┆ 21.325125 │
             └────────┴───────────┴───────────┘
         """
-        return fit_sample("Gumbel", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

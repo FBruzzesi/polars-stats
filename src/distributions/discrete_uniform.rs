@@ -10,6 +10,7 @@ use crate::distributions::{
     align_inputs, coerce_f64, coerce_i64, param_keyed, params_are_constant, value_keyed_scalar,
     value_keyed_ternary, PairDomain,
 };
+use crate::fit::{fit_diagnostics_output, FittedGroups};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_i64_output,
     samples_per_row_ternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,
@@ -391,6 +392,16 @@ fn discreteuniform_pmf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn discreteuniform_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
     point_keyed(inputs, ln_pmf_point)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn discreteuniform_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    let groups = FittedGroups::new(inputs)?;
+    let (min, max) = (groups.parameter(0).i64()?, groups.parameter(1).i64()?);
+    groups.with_diagnostics::<Int64Type, _>(
+        |group| Some(Support::new(min.get(group)?, max.get(group)?)),
+        |support, x| ln_pmf_point(support, Point::Int(x.into())),
+    )
 }
 
 #[polars_expr(output_type=Float64)]

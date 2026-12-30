@@ -1,4 +1,5 @@
 use std::array;
+use std::ops::Range;
 
 use polars::prelude::arity::{binary_elementwise_values, unary_elementwise};
 use polars::prelude::*;
@@ -276,9 +277,9 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     Ok(StructChunked::from_series(name, is_answered.len(), fields.iter())?.into_series())
 }
 
-/// The distributions whose likelihood reads the whole sample at every step of its solve, by the name of their class.
-/// Mirrored by `SampleFamily` in `_typing.py`.
+/// The distributions whose likelihood reads the whole sample at every step of its solve, by their `_distribution_name`.
 #[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum SampleFamily {
     Cauchy,
     Gumbel,
@@ -422,4 +423,170 @@ fn fit_sample(inputs: &[Series], kwargs: FitSampleKwargs) -> PolarsResult<Series
         })
         .collect();
     Ok(StructChunked::from_series(inputs[0].name().clone(), 1, fields.iter())?.into_series())
+}
+
+const N_OBS: &str = "n_obs";
+const LOG_LIKELIHOOD: &str = "log_likelihood";
+
+/// The fields of the fitted struct, then `n_obs` and `log_likelihood`.
+pub(crate) fn fit_diagnostics_output(inputs: &[Field]) -> PolarsResult<Field> {
+    let DataType::Struct(parameters) = inputs[1].dtype() else {
+        polars_bail!(ComputeError: "expected the struct of a fit, got {}", inputs[1].dtype());
+    };
+    let mut fields = parameters.clone();
+    fields.push(Field::new(N_OBS.into(), DataType::UInt32));
+    fields.push(Field::new(LOG_LIKELIHOOD.into(), DataType::Float64));
+    Ok(Field::new(
+        inputs[0].name().clone(),
+        DataType::Struct(fields),
+    ))
+}
+
+/// How many log densities are worth one task of the thread pool.
+const VALUES_PER_TASK: usize = 16_384;
+
+/// Each run of this many values is summed alone, which keeps the rounding error of a large sum small.
+const VALUES_PER_RUN: usize = 128;
+
+/// The inputs `(samples, fit)` of a `<name>_fit_diagnostics` plugin: one sample and one fitted struct per group.
+///
+/// `samples` is a list per group, so that polars calls the plugin once for all groups. Where polars cannot build that
+/// list (see `_with_diagnostics` in `_fit.py`), the plugin aggregates, and `samples` is the values of one group.
+pub(crate) struct FittedGroups {
+    name: PlSmallStr,
+    /// The samples end to end, with their nulls.
+    values: Series,
+    /// Where the sample of each group is in `values`.
+    ranges: Vec<Range<usize>>,
+    /// One column per parameter, with one value per group.
+    parameters: Vec<Series>,
+}
+
+impl FittedGroups {
+    pub(crate) fn new(inputs: &[Series]) -> PolarsResult<Self> {
+        let samples = match inputs[0].dtype() {
+            DataType::List(_) => inputs[0].clone(),
+            _ => inputs[0].implode()?.into_series(),
+        };
+        let inputs = [samples, inputs[1].clone()];
+        let inputs = align_inputs(&inputs)?;
+        let samples = inputs[0].list()?.rechunk();
+        let offsets = samples.downcast_as_array().offsets();
+        Ok(Self {
+            name: inputs[0].name().clone(),
+            values: samples.get_inner().rechunk(),
+            ranges: offsets
+                .windows(2)
+                .map(|ends| ends[0] as usize..ends[1] as usize)
+                .collect(),
+            parameters: inputs[1].struct_()?.fields_as_series(),
+        })
+    }
+
+    pub(crate) fn parameter(&self, index: usize) -> &Series {
+        &self.parameters[index]
+    }
+
+    /// The fitted structs with `n_obs` and `log_likelihood` added.
+    ///
+    /// `density` builds the distribution of a group, `None` where it has no estimate. It never sees a `NaN` estimate.
+    pub(crate) fn with_diagnostics<T, Density>(
+        &self,
+        density: impl Fn(usize) -> Option<Density> + Sync,
+        ln_density: impl Fn(&Density, T::Native) -> Option<f64> + Sync,
+    ) -> PolarsResult<Series>
+    where
+        T: PolarsNumericType,
+    {
+        let values = self.values.unpack::<T>()?.downcast_as_array();
+        let validity = values.validity().filter(|valid| valid.unset_bits() > 0);
+        let present = |range: Range<usize>| {
+            range.filter(|&i| validity.is_none_or(|validity| validity.get_bit(i)))
+        };
+        let values = values.values().as_slice();
+        let estimates: Vec<&Float64Chunked> = self
+            .parameters
+            .iter()
+            .filter_map(|parameter| parameter.f64().ok())
+            .collect();
+        let has_nan = |group: usize| {
+            estimates
+                .iter()
+                .any(|estimate| estimate.get(group).is_some_and(f64::is_nan))
+        };
+
+        let sum_of_task = |group: usize, task: Range<usize>| -> Option<f64> {
+            let density = density(group)?;
+            let runs = task.clone().step_by(VALUES_PER_RUN).map(|start| {
+                present(start..task.end.min(start + VALUES_PER_RUN))
+                    .map(|i| ln_density(&density, values[i]).unwrap_or(f64::NAN))
+                    .sum::<f64>()
+            });
+            Some(runs.sum())
+        };
+        let log_likelihood = |group: usize| -> Option<f64> {
+            if has_nan(group) {
+                return Some(f64::NAN);
+            }
+            let sample = self.ranges[group].clone();
+            if sample.len() <= VALUES_PER_TASK {
+                return sum_of_task(group, sample);
+            }
+            // Collected, because the order in which rayon would add the parts up varies from call to call.
+            let parts: Option<Vec<f64>> = sample
+                .clone()
+                .into_par_iter()
+                .step_by(VALUES_PER_TASK)
+                .map(|start| sum_of_task(group, start..sample.end.min(start + VALUES_PER_TASK)))
+                .collect();
+            Some(parts?.iter().sum())
+        };
+        let groups = 0..self.ranges.len();
+        let log_likelihoods: Vec<Option<f64>> = if values.len() <= VALUES_PER_TASK {
+            groups.map(log_likelihood).collect()
+        } else {
+            RAYON.install(|| groups.into_par_iter().map(log_likelihood).collect())
+        };
+        let sizes: Vec<u32> = self
+            .ranges
+            .iter()
+            .map(|range| {
+                let nulls = validity.map_or(0, |validity| {
+                    validity.null_count_range(range.start, range.len())
+                });
+                (range.len() - nulls) as u32
+            })
+            .collect();
+
+        let mut fields = self.parameters.clone();
+        fields.push(Series::new(N_OBS.into(), sizes));
+        fields.push(Series::new(LOG_LIKELIHOOD.into(), log_likelihoods));
+        let structs =
+            StructChunked::from_series(self.name.clone(), self.ranges.len(), fields.iter())?;
+        Ok(structs.into_series())
+    }
+}
+
+/// The `<name>_fit_diagnostics` plugin of a distribution with `N` float parameters: `density` and `ln_density` are the two
+/// halves of its `<name>_ln_pdf` plugin. `density` runs once per group.
+pub(crate) fn fit_diagnostics<const N: usize, Density>(
+    inputs: &[Series],
+    density: impl Fn([f64; N]) -> Density + Sync,
+    ln_density: impl Fn(&Density, f64) -> Option<f64> + Sync,
+) -> PolarsResult<Series> {
+    let groups = FittedGroups::new(inputs)?;
+    let mut columns = Vec::with_capacity(N);
+    for index in 0..N {
+        columns.push(groups.parameter(index).f64()?);
+    }
+    groups.with_diagnostics::<Float64Type, _>(
+        |group| {
+            let mut parameters = [0.0; N];
+            for (parameter, column) in parameters.iter_mut().zip(&columns) {
+                *parameter = column.get(group)?;
+            }
+            Some(density(parameters))
+        },
+        ln_density,
+    )
 }

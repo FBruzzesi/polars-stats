@@ -19,6 +19,7 @@ use crate::distributions::tail_methods::{
 use crate::distributions::{
     coerce_f64, moment, validated_pair, ParamDomain, ParamPair, Rule, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::incomplete_beta::{ln_complements, IncompleteBeta};
 use crate::maths::tails::{discrete_quantile, Tail, Tails};
 use crate::rng::{
@@ -141,6 +142,15 @@ fn negativebinomial_pmf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn negativebinomial_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
     NegativeBinomialParams::value_keyed_columns(inputs, NegativeBinomial::new, discrete_ln_pmf)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn negativebinomial_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[r, p]| NegativeBinomial::new(r, p),
+        discrete_ln_pmf,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

@@ -50,7 +50,7 @@ class Cauchy(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         Arguments:
@@ -58,6 +58,7 @@ class Cauchy(ContinuousDistribution):
                 the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
                 group is empty, or one value makes up at least half of it, as in any group of one or two values.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -76,7 +77,7 @@ class Cauchy(ContinuousDistribution):
             │ b      ┆ 15.384615 ┆ 4.985185 │
             └────────┴───────────┴──────────┘
         """
-        return fit_sample("Cauchy", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

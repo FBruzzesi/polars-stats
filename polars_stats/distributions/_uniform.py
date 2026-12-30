@@ -49,7 +49,7 @@ class Uniform(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
 
         Arguments:
@@ -57,6 +57,7 @@ class Uniform(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -76,12 +77,13 @@ class Uniform(ContinuousDistribution):
         x = checked_float64(value)
         low, high = x.min(), x.max()
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"min": (low, "finite"), "max": (high, "finite")},
             support="finite",
             usable=(high - low).is_between(0, math.inf, closed="none"),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

@@ -36,7 +36,7 @@ class ChiSquared(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``dof`` solves ``digamma(dof / 2) = mean(log(x / 2))``. One value is enough for an estimate.
@@ -46,6 +46,7 @@ class ChiSquared(ContinuousDistribution):
                 ``NaN`` makes the estimate ``NaN``.
             strict: Whether a group with no estimate (empty or holding a ``0``) raises ``ComputeError``
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -66,12 +67,13 @@ class ChiSquared(ContinuousDistribution):
         """
         x = checked_float64(value)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             chi_squared_equations(mean_log=x.log().drop_nulls().mean()),
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

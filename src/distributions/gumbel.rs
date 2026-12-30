@@ -7,6 +7,7 @@ use rand::distr::{Distribution as RandDistribution, Open01};
 use crate::distributions::{
     coerce_f64, on_the_line, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::{expm1, ln_abs_expm1, standardise, unstandardise};
 use crate::rng::{
     sample_by_index, sample_per_row_ternary, samples_by_index, samples_f64_output,
@@ -163,6 +164,15 @@ fn gumbel_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn gumbel_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     GumbelParams::value_keyed_columns(inputs, derive_ln_pdf, on_the_line)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn gumbel_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[loc, scale]| derive_ln_pdf(loc, scale),
+        on_the_line,
+    )
 }
 
 #[polars_expr(output_type=Float64)]
