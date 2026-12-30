@@ -9,7 +9,7 @@ from polars.plugins import register_plugin_function
 from polars_stats.distributions._base import _LIB, _POLARS_VERSION, as_expr
 
 if TYPE_CHECKING:
-    from typing import TypedDict
+    from typing import TypeAlias, TypedDict
 
     from polars_stats._typing import (
         DistributionName,
@@ -20,6 +20,15 @@ if TYPE_CHECKING:
         ParameterRule,
     )
     from polars_stats.distributions._base import _UnivariateDistribution
+    from polars_stats.distributions._cauchy import Cauchy
+    from polars_stats.distributions._gumbel import Gumbel
+    from polars_stats.distributions._negative_binomial import NegativeBinomial
+    from polars_stats.distributions._students_t import StudentsT
+    from polars_stats.distributions._triangular import Triangular
+    from polars_stats.distributions._weibull import Weibull
+
+    SampleFitted: TypeAlias = Cauchy | Gumbel | NegativeBinomial | StudentsT | Triangular | Weibull
+    """The distributions that `fit_sample` fits: the Rust `SampleFamily`."""
 
     class ParameterKwargs(TypedDict):
         name: str
@@ -190,9 +199,7 @@ def fit_struct(  # noqa: PLR0913
     return _with_diagnostics(distribution._distribution_name, x, fit) if diagnostics else fit  # noqa: SLF001
 
 
-def fit_sample(
-    distribution: type[_UnivariateDistribution], value: IntoExprColumn, *, strict: bool, diagnostics: bool
-) -> pl.Expr:
+def fit_sample(distribution: type[SampleFitted], value: IntoExprColumn, *, strict: bool, diagnostics: bool) -> pl.Expr:
     """The result of a `fit` whose solve reads the whole sample at every step, with the contract of `fit_struct`.
 
     The Rust `SampleFamily` holds the support and the parameters of each class.
