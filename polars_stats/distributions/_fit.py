@@ -125,7 +125,7 @@ def fit_struct(  # noqa: PLR0913
 
     Arguments:
         distribution: The class name, for the messages.
-        x: The sample, through `checked_float64` or `checked_int64`, nulls included.
+        x: The sample, through `checked_float64` or `checked_int64`. It may hold nulls.
         estimates: One per constructor parameter, or the equations to solve for them.
         support: Read as "every value must be {support}".
         outside_support: Whether each value of `x` is outside the support. An infinity always is.
@@ -153,8 +153,9 @@ def fit_struct(  # noqa: PLR0913
         plugin_path=_LIB,
         function_name="fit_struct",
         args=(
-            is_outside.any(),
-            x.is_nan().any(),
+            # Not `any()`: on a filtered column, polars then calls the plugin once per group.
+            is_outside.sum() > 0,
+            x.is_nan().sum() > 0,
             pl.lit(value=True) if usable is None else usable,
             *inputs,
         ),
