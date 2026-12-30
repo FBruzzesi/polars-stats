@@ -536,6 +536,7 @@ class _UnivariateDistribution(ABC):
         Examples:
             Compare two distributions by AIC, `2 * k - 2 * log_likelihood` for `k` fitted parameters: lower is better.
             Fit in a step of its own, since a `fit` inside the `agg` runs again for each parameter.
+            Sensor `b` has one value, so `fit` has no estimate and its AIC is null.
 
             >>> import polars as pl
             >>> import polars_stats as ps
