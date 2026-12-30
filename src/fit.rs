@@ -23,7 +23,9 @@ use crate::maths::stirling::scaled_ln_1p_mx;
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
 fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
-    Ok(coerce_f64(&inputs[0])?.into_series())
+    // A copy, because casting a `Float64` column shares its buffer. Some polars versions then compute `x - mean` in
+    // place, which overwrites the column of the user.
+    Ok(coerce_f64(&inputs[0])?.apply_values(|x| x).into_series())
 }
 
 /// The integer counterpart of [`checked_f64`].

@@ -110,7 +110,8 @@ Nine plugins belong to no distribution:
   passes to `_ppf` and `_isf`.
 * `bounds_struct` joins two bounds into the struct that `interval` and `support` return with `as_struct=True`.
 * `checked_f64` and `checked_i64` cast the sample that `fit` reads, and raise on a dtype that is not numeric or not
-  integer. `checked_u64` does the same for the `n` of `Binomial.fit`, and also raises on a negative value.
+  integer. `checked_f64` returns a copy, because some Polars versions then compute in place, which would overwrite the
+  column of the user. `checked_u64` does the same for the `n` of `Binomial.fit`, and also raises on a negative value.
 * `constant_n` returns the `n` of each group in `Binomial.fit`, and raises where it varies.
 * `log_gap_term` is the row-level term of a statistic that `Beta`, `Gamma` and `InverseGamma` fit from. It keeps its
   digits on nearly constant data.

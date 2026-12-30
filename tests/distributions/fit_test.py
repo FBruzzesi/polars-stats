@@ -33,7 +33,7 @@ from polars_stats import (
     Triangular,
     Weibull,
 )
-from polars_stats.distributions._fit import beta_equations, fit_struct
+from polars_stats.distributions._fit import beta_equations, checked_float64, fit_struct
 from tests._polars_compat import EMPTY_GROUPS_KEEP_THE_STRUCT, ENGINES, Engine, assert_series_equal, collect_on
 from tests._registry import FIT_SPECS, DistSpec, FitCase, log_density
 
@@ -321,6 +321,22 @@ def test_a_numeric_column_is_read_as_float64(spec: DistSpec, case: FitCase, dtyp
 def test_a_non_numeric_column_raises(spec: DistSpec, case: FitCase, values: list[object]) -> None:  # noqa: ARG001
     with pytest.raises(pl.exceptions.ComputeError, match=r"'x' must be an? (numeric|integer) column"):
         pl.DataFrame({"x": values}).select(case.fit("x"))
+
+
+def test_the_sample_does_not_share_the_memory_of_the_column() -> None:
+    """Some polars versions compute `x - mean` in place, which would overwrite the column of the user."""
+    frame = pl.DataFrame({"x": [1.0, 2.0, 4.0]})
+    column, sample = frame["x"], frame.select(checked_float64("x"))["x"]
+    assert sample.equals(column)
+    assert not np.shares_memory(sample.to_numpy(), column.to_numpy())
+
+
+@every_fit
+def test_a_fit_leaves_its_input_alone(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
+    sample = case.sample * 50  # Polars computes in place on long columns only.
+    frame = _frame(case, a=sample)
+    frame.select(case.fit("x"))
+    assert frame.equals(_frame(case, a=sample))
 
 
 @every_fit
@@ -992,7 +1008,7 @@ def test_diagnostics_belong_to_their_group(
     cls: type[Normal | Gamma | StudentsT], engine: Engine, *, window: bool
 ) -> None:
     rng = np.random.default_rng(0)
-    samples = {f"{i}": (rng.standard_t(3, size=i % 40 + 1) + i).__abs__().tolist() for i in range(300)}
+    samples = {f"{i}": abs(rng.standard_t(3, size=i % 40 + 1) + i).tolist() for i in range(300)}
     rows = [(i, name, x) for name, values in samples.items() for i, x in enumerate(values)]
     frame = pl.DataFrame([row[1:] for row in sorted(rows)], schema={"g": pl.String(), "x": pl.Float64()}, orient="row")
     got = _fit_per_group(frame, cls.fit("x", diagnostics=True), engine, window=window).unnest("fit").unique()
