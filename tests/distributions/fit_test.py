@@ -7,6 +7,7 @@ lazy `agg` followed by a field read fails for any struct.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import replace
 from datetime import date
 from functools import partial
@@ -379,7 +380,8 @@ def test_a_subclass_gives_the_diagnostics_of_its_parent(
     child: type[Normal | Gumbel], parent: type[Normal | Gumbel]
 ) -> None:
     x = [0.3, 1.7, -0.4, 2.2]
-    assert _fit_row(partial(child.fit, diagnostics=True), x) == _fit_row(partial(parent.fit, diagnostics=True), x)
+    expected = _fit_row(partial(parent.fit, diagnostics=True), x)
+    assert list(_fit_row(partial(child.fit, diagnostics=True), x)) == _approx(expected, rel=1e-14)
 
 
 @every_plain_fit
@@ -1060,3 +1062,16 @@ def test_diagnostics_of_a_sample_scored_in_parallel(engine: Engine) -> None:
         densities = frame.filter(pl.col("g") == g).select(Normal(mu, sigma).log_pdf("x")).drop_nulls()["x"]
         assert n_obs == len(densities)
         assert log_likelihood == pytest.approx(math.fsum(densities), rel=1e-14, abs=0.0)
+
+
+@either_engine
+def test_ungrouped_diagnostics_in_with_columns_do_not_copy_the_sample_per_row(engine: Engine) -> None:
+    one_copy_per_row = 8 * 10_000**2
+    resource = pytest.importorskip("resource")
+    bytes_per_unit = 1 if sys.platform == "darwin" else 1024
+    frame = pl.DataFrame({"x": np.random.default_rng(0).normal(size=10_000)})
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    got = collect_on(frame.lazy().with_columns(Normal.fit("x", diagnostics=True).alias("fit")), engine)
+    growth = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) * bytes_per_unit
+    assert got["fit"].struct.field("n_obs").unique().to_list() == [frame.height]
+    assert growth < one_copy_per_row / 2

@@ -130,15 +130,20 @@ def _with_diagnostics(distribution: DistributionName, x: pl.Expr, fit: pl.Expr) 
 
     A plugin, because polars runs the fit again at each mention of it.
     """
-    # `first()` does not change the list. Without it, polars calls the plugin once per group.
-    samples = x.implode().first() if _CAN_AGGREGATE_LISTS else x
+    function_name = f"{distribution}_fit_diagnostics"
+    if not _CAN_AGGREGATE_LISTS:
+        return register_plugin_function(
+            plugin_path=_LIB, function_name=function_name, args=(x, fit), is_elementwise=False, returns_scalar=True
+        )
+    # Neither `first()` changes a value. Without the inner one, polars calls the plugin once per group. Without the
+    # outer one, an ungrouped `fit` in `with_columns` can copy the whole sample once per row.
     return register_plugin_function(
         plugin_path=_LIB,
-        function_name=f"{distribution}_fit_diagnostics",
-        args=(samples, fit),
-        is_elementwise=_CAN_AGGREGATE_LISTS,
+        function_name=function_name,
+        args=(x.implode().first(), fit),
+        is_elementwise=True,
         returns_scalar=True,
-    )
+    ).first()
 
 
 def fit_struct(  # noqa: PLR0913
