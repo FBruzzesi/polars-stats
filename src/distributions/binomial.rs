@@ -14,6 +14,7 @@ use crate::distributions::tail_methods::{
 use crate::distributions::{
     coerce_f64, param_keyed, validated_pair, value_keyed_scalar, value_keyed_ternary, ParamDomain,
 };
+use crate::fit::{fit_diagnostics_output, FittedGroups};
 use crate::maths::elementary::{ln_quotient, polynomial};
 use crate::maths::incomplete_beta::{ln_complements, IncompleteBeta};
 use crate::maths::stirling::{
@@ -280,6 +281,16 @@ fn binomial_pmf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn binomial_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed(inputs, discrete_ln_pmf)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn binomial_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    let groups = FittedGroups::new(inputs)?;
+    let (n, p) = (groups.parameter(0).u64()?, groups.parameter(1).f64()?);
+    groups.with_diagnostics::<Float64Type, _>(
+        |group| Some(Binomial::new(n.get(group)?, p.get(group)?)),
+        discrete_ln_pmf,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

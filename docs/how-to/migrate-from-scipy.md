@@ -28,7 +28,7 @@ The build of this page runs the `polars-stats` snippets. It does not run the `sc
 | `support()` | `support()` | two `Float64` expressions, `support_lower` and `support_upper`; unpack with `*`, or pass `as_struct=True` for one struct |
 | `rvs(size=n, random_state=s)` | `sample_series(n, seed=s)`, or per row `sample(seed=s)` / `samples(n, seed=s)` | `sample_series` takes constant parameters only; see [Sample reproducibly](sampling.md) |
 | `fit(data)` | [`fit(x)`](../reference/index.md#fit) | one struct per group; see [Port a per-group fit](#port-a-per-group-fit) |
-| `nnlf(theta, data)` | `log_likelihood(x)` | **opposite sign**: `nnlf` is the negative log-likelihood; one value per group |
+| `nnlf(theta, data)` | `log_likelihood(x)` | **opposite sign**: `nnlf` is the negative log-likelihood; one value per group. At the estimate, `fit(x, diagnostics=True)` returns it too |
 | `moment`, `stats`, `expect` | none | see [what is missing](#what-has-no-equivalent) |
 
 ## Translate the parameters

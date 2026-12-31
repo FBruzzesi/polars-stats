@@ -19,6 +19,7 @@ use crate::distributions::{
     single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
     SingleParam,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::{ln_quotient, polynomial, scale_exp};
 use crate::maths::incomplete_gamma::IncompleteGamma;
 use crate::maths::tails::{Tail, Tails};
@@ -136,6 +137,11 @@ fn chi_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn chi_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_derived_binary(inputs, &DOF, StandardChi::new, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn chi_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[dof]| StandardChi::new(dof), ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]

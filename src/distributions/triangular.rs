@@ -15,6 +15,7 @@ use crate::distributions::{
     on_unit_interval, validated_triple, value_keyed_quaternary, PairDomain, ParamDomain,
     ParamTriple, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::rng::{
     sample_by_index, sample_per_row_quaternary, samples_by_index, samples_f64_output,
     samples_per_row_quaternary, SampleKwargs, SampleScalarKwargs, SamplesKwargs,
@@ -426,6 +427,15 @@ fn triangular_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn triangular_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed(inputs, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn triangular_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[min, mode, max]| Triangle::new(min, mode, max),
+        ln_pdf_value,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

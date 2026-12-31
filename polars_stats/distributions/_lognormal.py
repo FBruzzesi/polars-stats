@@ -51,7 +51,7 @@ class LogNormal(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``mu`` and ``sigma`` are the mean and the ``ddof=0`` standard deviation of ``ln(x)``.
@@ -61,6 +61,7 @@ class LogNormal(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one or
                 one that holds a ``0``, instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -83,12 +84,13 @@ class LogNormal(ContinuousDistribution):
         mu = x.log().drop_nulls().mean()
         sigma = log_ratio(x, x.min()).std(ddof=0)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

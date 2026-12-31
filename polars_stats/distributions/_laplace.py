@@ -46,7 +46,7 @@ class Laplace(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``loc`` is the median, ``scale`` the mean absolute deviation from it.
@@ -56,6 +56,7 @@ class Laplace(ContinuousDistribution):
                 estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -76,11 +77,12 @@ class Laplace(ContinuousDistribution):
         loc = x.median()
         scale = deviations(x, loc).abs().mean()
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"loc": (loc, "finite"), "scale": (scale, "positive")},
             support="finite",
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

@@ -45,7 +45,7 @@ class Weibull(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         With ``loc`` and ``scale`` the ``Gumbel`` estimate of ``-log(x)``, it is ``shape = 1 / scale`` and
@@ -56,6 +56,7 @@ class Weibull(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -72,7 +73,7 @@ class Weibull(ContinuousDistribution):
             │ b      ┆ 1.21717  ┆ 39.34195 │
             └────────┴──────────┴──────────┘
         """
-        return fit_sample("Weibull", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

@@ -13,6 +13,7 @@ use statrs::function::gamma::{digamma, ln_gamma};
 use crate::distributions::{
     coerce_f64, moment, on_unit_interval, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::incomplete_beta::IncompleteBeta;
 use crate::maths::stirling::{ln_minus_digamma, stirling_remainder, LN_2PI, STIRLING_FROM};
 use crate::maths::tails::Tail;
@@ -247,6 +248,11 @@ fn beta_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn beta_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     BetaParams::value_keyed_columns(inputs, IncompleteBeta::new, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn beta_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[a, b]| IncompleteBeta::new(a, b), ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]

@@ -49,7 +49,7 @@ class Pareto(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(scale=scalar_float(scale), shape=scalar_float(shape))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``scale`` is the minimum, ``shape`` is ``1 / mean(ln(x / scale))``.
@@ -59,6 +59,7 @@ class Pareto(ContinuousDistribution):
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -79,12 +80,13 @@ class Pareto(ContinuousDistribution):
         scale = x.min()
         shape = 1 / log_ratio(x, scale).mean()
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"scale": (scale, "positive"), "shape": (shape, "positive")},
             support="positive and finite",
             outside_support=x <= 0,
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

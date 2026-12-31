@@ -102,9 +102,10 @@ result. See [Handle nulls and errors](nulls-and-errors.md#fit-groups-that-have-n
 
 ## Compare two distributions
 
-`log_likelihood` returns the sum of the log densities of a sample, one value per group. Use it to find which of two
-fitted distributions describes each group better. This example compares them by the Akaike information criterion (AIC),
-`2 * k - 2 * log_likelihood`, where `k` is the number of fitted parameters. The lower AIC is the better one:
+With `diagnostics=True`, `fit` also returns `n_obs`, the number of values, and `log_likelihood`, the sum of their log
+densities at the estimate. Use them to find which of two fitted distributions describes each group better. This example
+compares them by the Akaike information criterion (AIC), `2 * k - 2 * log_likelihood`, where `k` is the number of
+estimated parameters. The lower AIC is the better one:
 
 ```python exec="yes" source="above" session="column-parameters" result="python"
 waits = pl.DataFrame(
@@ -114,20 +115,17 @@ waits = pl.DataFrame(
     }
 )
 
-fitted = (
-    waits.with_columns(
-        ps.Gamma.fit("wait").over("sensor").alias("gamma"),
-        ps.Normal.fit("wait").over("sensor").alias("normal"),
-    )
-    .unnest("gamma", "normal")
-    .with_columns(pl.col("shape", "rate", "mu", "sigma").fill_nan(None))
+fitted = waits.group_by("sensor", maintain_order=True).agg(
+    ps.Gamma.fit("wait", diagnostics=True).alias("gamma"),
+    ps.Normal.fit("wait", diagnostics=True).alias("normal"),
 )
 
 print(
-    fitted.group_by("sensor", maintain_order=True).agg(
-        n_obs=pl.col("wait").count(),
-        aic_gamma=2 * 2 - 2 * ps.Gamma(shape="shape", rate="rate").log_likelihood("wait"),
-        aic_normal=2 * 2 - 2 * ps.Normal(mu="mu", sigma="sigma").log_likelihood("wait"),
+    fitted.select(
+        "sensor",
+        n_obs=pl.col("gamma").struct.field("n_obs"),
+        aic_gamma=2 * 2 - 2 * pl.col("gamma").struct.field("log_likelihood"),
+        aic_normal=2 * 2 - 2 * pl.col("normal").struct.field("log_likelihood"),
     )
 )
 ```
@@ -135,22 +133,37 @@ print(
 Sensor `b` has one reading, so it has no estimate and its AIC is null. A plain `log_pdf("wait").sum()` would give it a
 log-likelihood of `0.0`, which is higher than most real ones.
 
-Sensor `c` has a `NaN` reading, so its estimates are `NaN`. A `NaN` parameter is invalid and fails the query, so
-`fill_nan(None)` makes the estimates null. To ignore the `NaN` reading instead, use `fill_nan(None)` on `wait` before
-the fit.
+Sensor `c` has a `NaN` reading, so its estimates and its AIC are `NaN`. To ignore that reading instead, use
+`fill_nan(None)` on `wait` before the fit.
 
 Before you compare:
 
-* **Fit first, then score in a second step**: a `fit` written inside the `agg` that scores it runs again for each
-    parameter.
-* **To score part of a group, filter the rows, not the value alone**: when `pl.col("wait").filter(...)` keeps one
-    value, that value can be scored once per row of the group. When it keeps several but not all, the query can fail.
 * **Do not compare a continuous distribution with a discrete one**: one sums log densities, the other sums log
     probabilities.
+* **Count only the estimated parameters in `k`**: `Binomial.fit` returns `n` as you gave it, so its `k` is 1.
 * **Read the AIC of `Uniform`, `DiscreteUniform`, `Pareto` and `Triangular` with care**: the `2 * k` penalty assumes that
     the support does not depend on the fitted parameters, and theirs does.
 * **`StudentsT.fit` returns a local maximum**: its likelihood has no global one, so its AIC is that of the
     [best local maximum](../reference/index.md#fit-studentst-and-triangular).
+
+### Score parameters that you did not fit on the same sample
+
+The method `log_likelihood` scores a sample against any parameters, such as a baseline from another period:
+
+```python exec="yes" source="above" session="column-parameters" result="python"
+baseline = pl.DataFrame({"sensor": ["a", "b"], "shape": [1.0, 2.0], "rate": [0.5, 1.0]})
+
+print(
+    waits.join(baseline, on="sensor")
+    .group_by("sensor", maintain_order=True)
+    .agg(ps.Gamma(shape="shape", rate="rate").log_likelihood("wait"))
+)
+```
+
+* **Fit in a step of its own**: a `fit` written inside the `agg` that scores it runs again for each parameter.
+* **To score part of a group, filter the rows, not the value alone**: when `pl.col("wait").filter(...)` keeps one
+    value, that value can be scored once per row of the group. When it keeps several but not all, the query can fail.
+* **Use `fill_nan(None)` on parameters that can be `NaN`**: a `NaN` parameter is invalid and fails the query.
 
 ## Related
 

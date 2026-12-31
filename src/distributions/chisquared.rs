@@ -14,6 +14,7 @@ use crate::distributions::{
     single_param_moment, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
     SingleParam,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
     samples_per_row_binary, SampleKwargs, SampleScalarKwargs, SamplesKwargs, SamplesScalarKwargs,
@@ -57,6 +58,11 @@ fn chisquared_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn chisquared_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_derived_binary(inputs, &DOF, as_gamma, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn chisquared_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[dof]| as_gamma(dof), ln_pdf_value)
 }
 
 #[polars_expr(output_type=Float64)]

@@ -52,7 +52,7 @@ class Binomial(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(n=scalar_int(n), p=scalar_float(p))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, n: IntoIntExpr, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, n: IntoIntExpr, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``p`` is ``mean / n``, and ``n`` is returned as given.
 
         A row where ``value`` or ``n`` is null is dropped. To fit a part of the rows, filter both.
@@ -65,6 +65,7 @@ class Binomial(DiscreteDistribution):
                 ``select`` only.
             strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or any at ``n = 0``) instead
                 of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the count of rows kept, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -103,13 +104,14 @@ class Binomial(DiscreteDistribution):
         p = successes.sum() / (successes.len() * group_n)
         p = p.clip(upper_bound=1.0)  # A sum of large counts can round above `len * n`.
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"n": (n_expr, None), "p": (p, "probability")},
             support=f"an integer in [0, {n_label}]",
             # `abs`, not `x < 0`: up to polars 1.30, a literal beside an empty column gives a comparison with no dtype.
             outside_support=(x.abs().floor() != x) | (x > row_n),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

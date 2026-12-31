@@ -15,6 +15,7 @@ use crate::distributions::tail_methods::{
 use crate::distributions::{
     coerce_f64, moment, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::polynomial;
 use crate::maths::incomplete_gamma::IncompleteGamma;
 use crate::maths::stirling::LN_2PI_E;
@@ -139,6 +140,15 @@ fn gamma_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn gamma_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     GammaParams::value_keyed_columns(inputs, ScaledGamma::new, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn gamma_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[shape, rate]| ScaledGamma::new(shape, rate),
+        ln_pdf_value,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

@@ -333,6 +333,10 @@ any inverse runs.
   `scale` that is tiny next to most of the values, whose rounding it then feels. On log-normal samples with `sigma = 16`,
   `loc` and `scale` were typically `4e-5` of the scale away from a 60-digit solve at the same `dof`, and at most `2e-2`.
 
+* **`fit` for `Triangular` on values closer to an end of the sample than about `1e-308` of its range**: the fit counts them
+  as that end. At the upper end, the density at the largest value can then be `0`, and the `log_likelihood` of
+  `diagnostics=True` is `-inf`.
+
 * **`fit` for `NegativeBinomial` next to its `Poisson` limit**: `r` depends on the small excess of the variance over the
   mean, so its relative error grows to about `3e-16 * r / mean`.
 

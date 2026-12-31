@@ -17,6 +17,7 @@ use crate::distributions::tail_methods::{
 use crate::distributions::{
     coerce_f64, gamma, moment, validated_pair, ParamDomain, ParamPair, ScalarParams,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::{ln_quotient, scale_exp};
 use crate::maths::incomplete_gamma::IncompleteGamma;
 use crate::maths::tails::{Tail, Tails};
@@ -113,6 +114,15 @@ fn inversegamma_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn inversegamma_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     InverseGammaParams::value_keyed_columns(inputs, ScaledInverseGamma::new, ln_pdf_value)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn inversegamma_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(
+        inputs,
+        |[shape, scale]| ScaledInverseGamma::new(shape, scale),
+        ln_pdf_value,
+    )
 }
 
 #[polars_expr(output_type=Float64)]

@@ -38,7 +38,7 @@ class Gamma(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), rate=scalar_float(rate))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``shape`` solves ``log(shape) - digamma(shape) = log(mean(x)) - mean(log(x))``, and ``rate`` is
@@ -49,6 +49,7 @@ class Gamma(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -71,13 +72,14 @@ class Gamma(ContinuousDistribution):
         mean = x.drop_nulls().mean()
         gap = log_gap((x - mean) / mean, x / mean)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             gamma_equations("shape", "rate", mean=mean, gap=gap),
             support="non-negative and finite",
             outside_support=x < 0,
             usable=x.min() < x.max(),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

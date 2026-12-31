@@ -47,13 +47,14 @@ class DiscreteUniform(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(min=scalar_int(min), max=scalar_int(max))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
 
         Arguments:
             value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or with a width
                 ``max - min + 1`` that overflows ``Int64``) instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -73,13 +74,14 @@ class DiscreteUniform(DiscreteDistribution):
         x = checked_int64(value)
         low, high = x.min(), x.max()
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"min": (low, None), "max": (high, None)},
             support="an integer that fits in Int64",
             # Polars integer arithmetic wraps, so a difference that overflows is negative.
             usable=(high - low).is_between(0, 2**63 - 2),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

@@ -7,6 +7,7 @@ use crate::distributions::{
     on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain, ScalarParams,
     Sides, SingleParam,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::expm1;
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_f64_output,
@@ -142,6 +143,11 @@ fn exponential_pdf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn exponential_ln_pdf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_derived_binary(inputs, &RATE, derive_ln_pdf, Sides::at)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn exponential_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[rate]| derive_ln_pdf(rate), Sides::at)
 }
 
 #[polars_expr(output_type=Float64)]

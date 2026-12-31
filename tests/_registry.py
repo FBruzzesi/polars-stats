@@ -220,9 +220,9 @@ class InvalidCase:
 
 
 class Fit(Protocol):
-    """A `fit` classmethod with every argument past `value` and `strict` applied."""
+    """A `fit` classmethod with every argument past `value`, `strict` and `diagnostics` applied."""
 
-    def __call__(self, value: IntoExprColumn, *, strict: bool = ...) -> pl.Expr: ...
+    def __call__(self, value: IntoExprColumn, *, strict: bool = ..., diagnostics: bool = ...) -> pl.Expr: ...
 
 
 @dataclass(frozen=True)
@@ -236,6 +236,7 @@ class FitCase:
         no_estimate: Non-empty samples inside the support with no usable estimate.
         dtype: The dtype `sample` is carried in.
         rel: How closely two evaluations of one sample agree. A solve amplifies the last digit of its aggregates.
+        diagnostics: Whether `fit` binds `diagnostics=True`.
     """
 
     fit: Fit
@@ -244,6 +245,7 @@ class FitCase:
     no_estimate: tuple[tuple[float, ...], ...] = ()
     dtype: PolarsDataType = pl.Float64()  # noqa: RUF009  # a dtype instance is immutable
     rel: float = 1e-15
+    diagnostics: bool = False
 
 
 @dataclass(frozen=True)

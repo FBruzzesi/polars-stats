@@ -6,6 +6,7 @@ use crate::distributions::{
     on_unit_interval, validated_param, value_keyed_derived_binary, ParamDomain, Rule, ScalarParams,
     Sides, SingleParam,
 };
+use crate::fit::{fit_diagnostics, fit_diagnostics_output};
 use crate::maths::elementary::{expm1, ln_abs_expm1};
 use crate::rng::{
     sample_by_index, sample_per_row_binary, samples_by_index, samples_per_row_binary,
@@ -226,6 +227,11 @@ fn geometric_pmf(inputs: &[Series]) -> PolarsResult<Series> {
 #[polars_expr(output_type=Float64)]
 fn geometric_ln_pmf(inputs: &[Series]) -> PolarsResult<Series> {
     value_keyed_derived_binary(inputs, &P, derive_ln_pmf, Mass::at)
+}
+
+#[polars_expr(output_type_func=fit_diagnostics_output)]
+fn geometric_fit_diagnostics(inputs: &[Series]) -> PolarsResult<Series> {
+    fit_diagnostics(inputs, |[p]| derive_ln_pmf(p), Mass::at)
 }
 
 #[polars_expr(output_type=Float64)]

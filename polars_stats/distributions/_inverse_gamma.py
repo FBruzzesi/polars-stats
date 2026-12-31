@@ -42,7 +42,7 @@ class InverseGamma(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         The estimate of ``Gamma`` on ``1 / x``, whose ``rate`` is the ``scale``.
@@ -52,6 +52,7 @@ class InverseGamma(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -78,13 +79,14 @@ class InverseGamma(ContinuousDistribution):
         deviation = (x - 1.0 / mean) / x * -1.0
         gap = log_gap(deviation, reciprocal / mean)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             gamma_equations("shape", "scale", mean=mean, gap=gap),
             support="non-negative and finite",
             outside_support=x < 0,
             usable=x.min() < x.max(),
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

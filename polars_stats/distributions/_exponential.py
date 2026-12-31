@@ -37,7 +37,7 @@ class Exponential(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(rate=scalar_float(rate))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``rate`` is ``1 / mean``.
 
         Arguments:
@@ -45,6 +45,7 @@ class Exponential(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one of zeros,
                 instead of giving null fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -63,12 +64,13 @@ class Exponential(ContinuousDistribution):
         """
         x = checked_float64(value)
         return fit_struct(
-            cls.__name__,
+            cls,
             x,
             {"rate": (1 / x.drop_nulls().mean(), "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,
+            diagnostics=diagnostics,
         )
 
     @property

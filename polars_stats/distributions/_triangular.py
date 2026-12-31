@@ -61,7 +61,7 @@ class Triangular(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), mode=scalar_float(mode), max=scalar_float(max))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``mode`` is always a value of the sample, and it can equal ``min`` or ``max``. Where two modes are equally
@@ -72,6 +72,7 @@ class Triangular(ContinuousDistribution):
                 the estimates ``NaN``.
             strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving null
                 fields.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -90,7 +91,7 @@ class Triangular(ContinuousDistribution):
             │ b      ┆ 10.0 ┆ 10.0 ┆ 98.36111 │
             └────────┴──────┴──────┴──────────┘
         """
-        return fit_sample("Triangular", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

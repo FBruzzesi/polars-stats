@@ -65,7 +65,7 @@ class StudentsT(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof), loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False) -> pl.Expr:
+    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         The likelihood has no global maximum: for a small enough ``dof``, it grows without bound as ``scale`` goes to
@@ -79,6 +79,7 @@ class StudentsT(ContinuousDistribution):
                 group has no local maximum, or none as likely as the limit ``dof = inf``. The second is common on data
                 that looks normal: use ``Normal.fit`` there. A group that is empty, has two values, or repeats one value
                 in more than half of its rows has no estimate either.
+            diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
             >>> import polars as pl
@@ -100,7 +101,7 @@ class StudentsT(ContinuousDistribution):
             │ b      ┆ 0.538226 ┆ 10.643648 ┆ 0.52266  │
             └────────┴──────────┴───────────┴──────────┘
         """
-        return fit_sample("StudentsT", value, strict=strict)
+        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:
