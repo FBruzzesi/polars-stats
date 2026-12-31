@@ -536,19 +536,29 @@ class _UnivariateDistribution(ABC):
         can be scored once per row.
 
         Examples:
-            Compare two distributions by AIC, `2 * k - 2 * log_likelihood` for `k` fitted parameters: lower is better.
-            Fit in a step of its own, since a `fit` inside the `agg` runs again for each parameter.
-            Sensor `b` has one value, so `fit` has no estimate and its AIC is null.
+            Score each sensor against a baseline that was not fitted on this sample:
 
             >>> import polars as pl
             >>> import polars_stats as ps
             >>> df = pl.DataFrame({"sensor": ["a"] * 4 + ["b"], "x": [0.2, 0.5, 1.1, 4.0, 3.0]})
-            >>> fitted = df.with_columns(
-            ...     ps.Gamma.fit("x").over("sensor").alias("gamma"), ps.Normal.fit("x").over("sensor").alias("normal")
-            ... ).unnest("gamma", "normal")
-            >>> fitted.group_by("sensor", maintain_order=True).agg(
-            ...     gamma=2 * 2 - 2 * ps.Gamma("shape", "rate").log_likelihood("x"),
-            ...     normal=2 * 2 - 2 * ps.Normal("mu", "sigma").log_likelihood("x"),
+            >>> df.group_by("sensor", maintain_order=True).agg(ps.Gamma(shape=2.0, rate=1.0).log_likelihood("x"))
+            shape: (2, 2)
+            ┌────────┬───────────┐
+            │ sensor ┆ x         │
+            │ ---    ┆ ---       │
+            │ str    ┆ f64       │
+            ╞════════╪═══════════╡
+            │ a      ┆ -6.620981 │
+            │ b      ┆ -1.901388 │
+            └────────┴───────────┘
+
+            At its own estimate, `fit` returns the same sum with `diagnostics=True`. Compare two distributions by AIC,
+            `2 * k - 2 * log_likelihood` for `k` fitted parameters: lower is better. Sensor `b` has one value, so `fit`
+            has no estimate and its AIC is null.
+
+            >>> df.group_by("sensor", maintain_order=True).agg(
+            ...     gamma=2 * 2 - 2 * ps.Gamma.fit("x", diagnostics=True).struct.field("log_likelihood"),
+            ...     normal=2 * 2 - 2 * ps.Normal.fit("x", diagnostics=True).struct.field("log_likelihood"),
             ... )
             shape: (2, 3)
             ┌────────┬───────────┬──────────┐
