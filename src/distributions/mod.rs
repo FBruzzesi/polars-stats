@@ -115,6 +115,15 @@ pub(crate) fn coerce_f64(input: &Series) -> PolarsResult<Float64Chunked> {
     Ok(input.cast(&DataType::Float64)?.f64()?.clone())
 }
 
+/// [`coerce_f64`] for a plugin that returns the column itself, in a buffer `input` does not share: some polars versions
+/// compute `output - other` in the output's buffer, which would overwrite the user's column.
+pub(crate) fn coerce_f64_owned(input: &Series) -> PolarsResult<Float64Chunked> {
+    let mut column = coerce_f64(input)?;
+    // Copies a buffer that is shared or came over FFI, and keeps one that the cast allocated.
+    column.apply_mut(|x| x);
+    Ok(column)
+}
+
 /// The integer counterpart of [`coerce_f64`]. A float dtype is refused even when every value is null,
 /// because a cast would truncate `2.7` to `2`. The strict cast reports values outside the range.
 pub(crate) fn coerce_i64(input: &Series) -> PolarsResult<Int64Chunked> {
@@ -294,7 +303,7 @@ pub(crate) trait PairDomain {
 /// The one-parameter validator plugin: the parameter unchanged after `domain`'s column pass, nulls
 /// included. The Python moments derive from it, so an invalid parameter raises there too.
 pub(crate) fn validated_param(inputs: &[Series], domain: &ParamDomain) -> PolarsResult<Series> {
-    let param = coerce_f64(&inputs[0])?;
+    let param = coerce_f64_owned(&inputs[0])?;
     domain.check_column(&param)?;
     Ok(param.into_series())
 }
@@ -373,7 +382,8 @@ fn with_nulls_of<T: PolarsNumericType>(
     Float64Chunked::from_chunk_iter(column.name().clone(), chunks)
 }
 
-/// The two-parameter validator plugin: the second parameter where both are present, null elsewhere.
+/// The two-parameter validator plugin: the second parameter where both are present, null elsewhere. Python may only test
+/// it for null, because it can share that parameter's buffer (see [`coerce_f64_owned`]).
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
     coerce_a: CoerceA,
@@ -811,7 +821,7 @@ where
 }
 
 /// The three-parameter validator plugin: the third parameter where all three are present, null elsewhere, after
-/// `check_params`' pass over the three columns.
+/// `check_params`' pass over the three columns. Python may only test it for null, as with [`validated_pair`].
 pub(crate) fn validated_triple<Check>(
     inputs: &[Series],
     check_params: Check,

@@ -15,7 +15,9 @@ use crate::distributions::negative_binomial::NegativeBinomialParams;
 use crate::distributions::students_t::StudentsTParams;
 use crate::distributions::triangular::TriangularParams;
 use crate::distributions::weibull::WeibullParams;
-use crate::distributions::{align_inputs, coerce_f64, coerce_i64, ParamDomain, Rule, ScalarParams};
+use crate::distributions::{
+    align_inputs, coerce_f64, coerce_f64_owned, coerce_i64, ParamDomain, Rule, ScalarParams,
+};
 use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
 use crate::maths::sample_likelihood::{self, Unsettled};
 use crate::maths::stirling::scaled_ln_1p_mx;
@@ -23,9 +25,7 @@ use crate::maths::stirling::scaled_ln_1p_mx;
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
 fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
-    // A copy, because casting a `Float64` column shares its buffer. Some polars versions then compute `x - mean` in
-    // place, which overwrites the column of the user.
-    Ok(coerce_f64(&inputs[0])?.apply_values(|x| x).into_series())
+    Ok(coerce_f64_owned(&inputs[0])?.into_series())
 }
 
 /// The integer counterpart of [`checked_f64`].

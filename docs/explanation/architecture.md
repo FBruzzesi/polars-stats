@@ -104,14 +104,19 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
+**A plugin whose output Polars computes on never returns the buffer of its input**: some Polars versions compute in
+place, which would overwrite the user's column, and casting `Float64` to `Float64` copies nothing. So `checked_f64`,
+`bounds_struct` and the validators with one parameter copy a shared buffer. The others can return it, because Python only
+tests the output of the validators with two or three parameters for null, and `fit` only aggregates, casts or tests
+`checked_i64` and `checked_u64`.
+
 Nine plugins belong to no distribution:
 
 * `interval_tail` takes a `confidence` column. It raises outside `[0, 1]` and returns the tail mass that `interval`
   passes to `_ppf` and `_isf`.
 * `bounds_struct` joins two bounds into the struct that `interval` and `support` return with `as_struct=True`.
 * `checked_f64` and `checked_i64` cast the sample that `fit` reads, and raise on a dtype that is not numeric or not
-  integer. `checked_f64` returns a copy, because some Polars versions then compute in place, which would overwrite the
-  column of the user. `checked_u64` does the same for the `n` of `Binomial.fit`, and also raises on a negative value.
+  integer. `checked_u64` does the same for the `n` of `Binomial.fit`, and also raises on a negative value.
 * `constant_n` returns the `n` of each group in `Binomial.fit`, and raises where it varies.
 * `log_gap_term` is the row-level term of a statistic that `Beta`, `Gamma` and `InverseGamma` fit from. It keeps its
   digits on nearly constant data.
