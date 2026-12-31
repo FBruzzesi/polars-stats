@@ -59,9 +59,17 @@ pub(crate) fn triangular(sample: &[f64]) -> Estimate<3> {
     let mode = scaled.starts[first];
     let ends = scaled.best_ends(f64::EPSILON, mode..scaled.starts[first + 1], mode, ends);
     settled(ends.likelihood)?;
-    let support = [min - range * ends.below, max + range * ends.above];
-    let is_accepted = (support[1] - support[0]).is_finite();
-    Ok(is_accepted.then_some([support[0], values[mode], support[1]]))
+    let (mut low, mut high) = (min - range * ends.below, max + range * ends.above);
+    // An end past the sample can round onto its outermost value, where the density is zero.
+    if ends.below > 0.0 {
+        low = low.min(min.next_down());
+    }
+    if ends.above > 0.0 {
+        high = high.max(max.next_up());
+    }
+    Ok((high - low)
+        .is_finite()
+        .then_some([low, values[mode], high]))
 }
 
 /// A sorted sample in units of its range.

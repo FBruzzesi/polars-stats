@@ -6,6 +6,7 @@ lazy `agg` followed by a field read fails for any struct.
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
 from dataclasses import replace
@@ -916,6 +917,14 @@ def test_triangular_takes_a_value_too_close_to_an_end_as_that_end(
     x: list[float], expected: tuple[float, float, float]
 ) -> None:
     assert _fit_row(Triangular.fit, x) == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+def test_triangular_keeps_every_value_inside_an_end_that_rounds_onto_the_sample() -> None:
+    step = math.ulp(1.0)
+    for steps in itertools.combinations_with_replacement(range(4), 4):
+        x = [1.0 + k * step for k in steps]
+        log_likelihood = _fit_row(partial(Triangular.fit, diagnostics=True), x)[-1]
+        assert log_likelihood is None if len(set(steps)) == 1 else math.isfinite(log_likelihood), steps
 
 
 def test_triangular_accepts_ties_at_both_ends() -> None:
