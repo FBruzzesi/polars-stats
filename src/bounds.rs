@@ -1,7 +1,7 @@
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 
-use crate::distributions::{align_inputs, coerce_f64_copy};
+use crate::distributions::{align_inputs, coerce_f64_owned};
 
 fn bounds_struct_output(inputs: &[Field]) -> PolarsResult<Field> {
     let bounds = ["lower", "upper"].map(|name| Field::new(name.into(), DataType::Float64));
@@ -19,10 +19,10 @@ fn bounds_struct_output(inputs: &[Field]) -> PolarsResult<Field> {
 fn bounds_struct(inputs: &[Series]) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     let inputs = align_inputs(inputs)?;
-    let lower = coerce_f64_copy(&inputs[0].rechunk())?
+    let lower = coerce_f64_owned(&inputs[0].rechunk())?
         .into_series()
         .with_name("lower".into());
-    let upper = coerce_f64_copy(&inputs[1].rechunk())?
+    let upper = coerce_f64_owned(&inputs[1].rechunk())?
         .into_series()
         .with_name("upper".into());
     let validity = lower.chunks()[0].validity().cloned();

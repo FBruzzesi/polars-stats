@@ -16,7 +16,7 @@ use crate::distributions::students_t::StudentsTParams;
 use crate::distributions::triangular::TriangularParams;
 use crate::distributions::weibull::WeibullParams;
 use crate::distributions::{
-    align_inputs, coerce_f64, coerce_f64_copy, coerce_i64, ParamDomain, Rule, ScalarParams,
+    align_inputs, coerce_f64, coerce_f64_owned, coerce_i64, ParamDomain, Rule, ScalarParams,
 };
 use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
 use crate::maths::sample_likelihood::{self, Unsettled};
@@ -25,7 +25,7 @@ use crate::maths::stirling::scaled_ln_1p_mx;
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
 #[polars_expr(output_type=Float64)]
 fn checked_f64(inputs: &[Series]) -> PolarsResult<Series> {
-    Ok(coerce_f64_copy(&inputs[0])?.into_series())
+    Ok(coerce_f64_owned(&inputs[0])?.into_series())
 }
 
 /// The integer counterpart of [`checked_f64`].

@@ -115,10 +115,13 @@ pub(crate) fn coerce_f64(input: &Series) -> PolarsResult<Float64Chunked> {
     Ok(input.cast(&DataType::Float64)?.f64()?.clone())
 }
 
-/// [`coerce_f64`] into a new buffer, for a plugin that returns the column itself. Casting `Float64` to `Float64` shares
-/// the buffer, and some polars versions compute `output - other` in place, over the column of the user.
-pub(crate) fn coerce_f64_copy(input: &Series) -> PolarsResult<Float64Chunked> {
-    Ok(coerce_f64(input)?.apply_values(|x| x))
+/// [`coerce_f64`] for a plugin that returns the column itself, in a buffer `input` does not share: some polars versions
+/// compute `output - other` in the output's buffer, which would overwrite the user's column.
+pub(crate) fn coerce_f64_owned(input: &Series) -> PolarsResult<Float64Chunked> {
+    let mut column = coerce_f64(input)?;
+    // Copies a buffer that is shared or came over FFI, and keeps one that the cast allocated.
+    column.apply_mut(|x| x);
+    Ok(column)
 }
 
 /// The integer counterpart of [`coerce_f64`]. A float dtype is refused even when every value is null,
@@ -300,7 +303,7 @@ pub(crate) trait PairDomain {
 /// The one-parameter validator plugin: the parameter unchanged after `domain`'s column pass, nulls
 /// included. The Python moments derive from it, so an invalid parameter raises there too.
 pub(crate) fn validated_param(inputs: &[Series], domain: &ParamDomain) -> PolarsResult<Series> {
-    let param = coerce_f64_copy(&inputs[0])?;
+    let param = coerce_f64_owned(&inputs[0])?;
     domain.check_column(&param)?;
     Ok(param.into_series())
 }
@@ -379,8 +382,8 @@ fn with_nulls_of<T: PolarsNumericType>(
     Float64Chunked::from_chunk_iter(column.name().clone(), chunks)
 }
 
-/// The two-parameter validator plugin: the second parameter where both are present, null elsewhere. It can share that
-/// parameter's buffer (see [`coerce_f64_copy`]), so Python may only test it for null.
+/// The two-parameter validator plugin: the second parameter where both are present, null elsewhere. Python may only test
+/// it for null, because it can share that parameter's buffer (see [`coerce_f64_owned`]).
 pub(crate) fn validated_pair<A, CoerceA, Check>(
     inputs: &[Series],
     coerce_a: CoerceA,
