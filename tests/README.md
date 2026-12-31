@@ -71,6 +71,7 @@ the registry; `identities_test.py` and `precision_test.py` hold bespoke facts an
 | `as_struct_test.py` | `interval` and `support` with `as_struct=True` hold the bounds of the pair, null as a whole where the pair is null, and raise whether the struct or one field is read |
 | `moments_test.py` | `std` is the square root of `variance`, the mean is inside the support, the variance is non-negative, or both are null where `UNDEFINED_MOMENTS` records them; a divergent `Pareto` or `InverseGamma` moment is `+inf` on both routings, and a `StudentsT` one null, `+inf` or finite by `dof` |
 | `construct_test.py` | the constructor refuses a wrong scalar *type* and defers every *value* to evaluation |
+| `input_unchanged_test.py` | arithmetic on a method leaves the input frame and the expressions beside it unchanged; it can only fail on older supported polars, such as the oldest |
 | `naming_test.py` | output names follow polars' first-input rule; a `str` argument means `pl.col(name)` |
 | `fast_path_test.py` | the constant-parameter paths refuse and accept exactly what the per-row paths do |
 | `sample_test.py`, `samples_test.py` | shape, dtype, per-row independence, support, and a CLT-tolerance mean check; `sample_series` length, name and dtype at `size` 0 and 1, and one draw per position rather than one draw repeated |
