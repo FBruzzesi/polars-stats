@@ -104,11 +104,11 @@ closed-form moments need this, because the value-keyed methods already validate 
 So a pure-math `mean` also makes one FFI round trip. It loses a little throughput, and every method reports an invalid
 parameterisation in the same way.
 
-**A plugin whose output Polars computes on returns a new buffer**: casting a `Float64` column to `Float64` shares its
-buffer, and some Polars versions then compute in place, which would overwrite the column of the user. So `checked_f64`,
-`bounds_struct` and the validators with one parameter return a copy. The validators with two or three parameters do not,
-because Python only tests their output for null, and neither do `checked_i64` and `checked_u64`, because `fit` only
-aggregates, casts or tests theirs.
+**A plugin whose output Polars computes on never returns the buffer of its input**: some Polars versions compute in
+place, which would overwrite the user's column, and casting `Float64` to `Float64` copies nothing. So `checked_f64`,
+`bounds_struct` and the validators with one parameter copy a shared buffer. The others can return it, because Python only
+tests the output of the validators with two or three parameters for null, and `fit` only aggregates, casts or tests
+`checked_i64` and `checked_u64`.
 
 Nine plugins belong to no distribution:
 
