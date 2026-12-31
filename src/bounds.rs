@@ -19,12 +19,12 @@ fn bounds_struct_output(inputs: &[Field]) -> PolarsResult<Field> {
 fn bounds_struct(inputs: &[Series]) -> PolarsResult<Series> {
     let name = inputs[0].name().clone();
     let inputs = align_inputs(inputs)?;
-    let lower = coerce_f64_owned(&inputs[0].rechunk())?
-        .into_series()
-        .with_name("lower".into());
-    let upper = coerce_f64_owned(&inputs[1].rechunk())?
-        .into_series()
-        .with_name("upper".into());
+    let field = |bound: &Series, name: &str| -> PolarsResult<Series> {
+        let bound = coerce_f64_owned(&bound.rechunk())?;
+        Ok(bound.with_name(name.into()).into_series())
+    };
+    let lower = field(&inputs[0], "lower")?;
+    let upper = field(&inputs[1], "upper")?;
     let validity = lower.chunks()[0].validity().cloned();
     let bounds = StructChunked::from_series(name, lower.len(), [&lower, &upper].into_iter())?;
     Ok(bounds.with_outer_validity(validity).into_series())
