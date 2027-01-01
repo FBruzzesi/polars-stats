@@ -74,8 +74,8 @@ class Pareto(ContinuousDistribution):
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
             scale: The lower end of the support, if it is known. A value below it raises ``ComputeError``.
             shape: The tail exponent, if it is known.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one where
-                every value equals ``scale``, instead of giving null fields.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:

@@ -339,7 +339,8 @@ any inverse runs.
   largest error seen for `Cauchy` is `1e-11` at a ratio of `1e3`, `2e-9` at `1e6`, `9e-6` at `1e9` and `3e-3` at `1e12`.
   Past `1e14`, both can raise that the solve did not converge.
   `StudentsT` with a fixed `dof` has the same limit where a share of `dof / (dof + 1)` of the values is in one of the
-  groups: `9e-11` at `1e6`, `1e-7` at `1e9` and `5e-5` at `1e12`.
+  groups: `9e-11` at `1e6`, `1e-7` at `1e9` and `2e-4` at `1e12`. It does not raise farther apart: the `scale` is then
+  too small, by up to half at a ratio of `1e15` and by a factor of 2 to 6 at `1e16`.
 
 * **`fit` for `StudentsT` on values that span tens of orders of magnitude**: the estimate has a `dof` near `0.03` and a
   `scale` that is tiny next to most of the values, whose rounding it then feels. On log-normal samples with `sigma = 16`,

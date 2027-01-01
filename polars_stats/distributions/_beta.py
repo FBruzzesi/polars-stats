@@ -80,8 +80,9 @@ class Beta(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             a: The first shape, if it is known. At ``a=1`` a ``0`` in the sample is valid.
             b: The second shape, if it is known. At ``b=1`` a ``1`` in the sample is valid.
-            strict: Whether a group with no estimate (empty, holding a ``0`` or a ``1``, or constant with no parameter
-                given) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` (unless ``a=1``) or a
+                ``1`` (unless ``b=1``), or is constant with no parameter given, raises ``ComputeError`` instead of
+                giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:

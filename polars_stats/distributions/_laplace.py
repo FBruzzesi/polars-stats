@@ -71,8 +71,8 @@ class Laplace(ContinuousDistribution):
                 estimates ``NaN``.
             loc: The location, if it is known. ``scale`` is then the mean absolute deviation from it.
             scale: The scale, if it is known.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one where
-                every value equals ``loc``, instead of giving null fields.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -94,12 +94,12 @@ class Laplace(ContinuousDistribution):
         scale = fixed_float(scale, name="scale", rule="positive")
         refuse_all_fixed(cls, loc, scale)
         x = checked_float64(value)
-        center = fixed_or_estimated(loc, x.median(), "finite")
-        spread = deviations(x, center.value).abs().mean()
+        location = fixed_or_estimated(loc, x.median(), "finite")
+        spread = deviations(x, location.value).abs().mean()
         return fit_struct(
             cls,
             x,
-            {"loc": center, "scale": fixed_or_estimated(scale, spread, "positive")},
+            {"loc": location, "scale": fixed_or_estimated(scale, spread, "positive")},
             support="finite",
             strict=strict,
             diagnostics=diagnostics,

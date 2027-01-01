@@ -71,8 +71,8 @@ class Uniform(ContinuousDistribution):
                 estimates ``NaN``.
             min: The lower bound, if it is known. A value below it raises ``ComputeError``.
             max: The upper bound, if it is known. A value above it raises ``ComputeError``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one where
-                every value equals one bound, instead of giving null fields.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:

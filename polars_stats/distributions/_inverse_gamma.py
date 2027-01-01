@@ -70,8 +70,8 @@ class InverseGamma(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             shape: The shape, if it is known. ``scale`` is then ``shape / mean(1 / x)``.
             scale: The scale, if it is known. ``shape`` then solves ``digamma(shape) = log(scale) - mean(log(x))``.
-            strict: Whether a group with no estimate (empty, holding a ``0``, or constant with no parameter given)
-                raises ``ComputeError`` instead of giving null fields.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` or is constant with no
+                parameter given, raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:

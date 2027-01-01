@@ -18,7 +18,6 @@ from polars_stats.distributions._fit import (
     deviations,
     fit_struct,
     fixed_float,
-    fixed_literal,
     fixed_or_estimated,
     log_ratio,
     refuse_all_fixed,
@@ -79,8 +78,8 @@ class LogNormal(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             mu: The mean of ``ln(x)``, if it is known. ``sigma`` is then the root mean square deviation from it.
             sigma: The standard deviation of ``ln(x)``, if it is known.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one, one that holds
-                a ``0`` or one where every ``ln(x)`` equals ``mu``, instead of giving null fields.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` or is constant with no
+                parameter given, raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -104,15 +103,15 @@ class LogNormal(ContinuousDistribution):
         sigma = fixed_float(sigma, name="sigma", rule="positive")
         refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
-        center = x.log().drop_nulls().mean()
+        location = fixed_or_estimated(mu, x.log().drop_nulls().mean(), "finite")
         if mu is None:
             spread = log_ratio(x, x.min()).std(ddof=0)
         else:
-            spread = root_mean_square(deviations(x.log(), fixed_literal(mu)))
+            spread = root_mean_square(deviations(x.log(), location.value))
         return fit_struct(
             cls,
             x,
-            {"mu": fixed_or_estimated(mu, center, "finite"), "sigma": fixed_or_estimated(sigma, spread, "positive")},
+            {"mu": location, "sigma": fixed_or_estimated(sigma, spread, "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,

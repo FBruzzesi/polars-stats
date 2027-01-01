@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import polars as pl
 from polars.plugins import register_plugin_function
 
-from polars_stats.distributions._base import _LIB, _MAX_WIRE_INT, _POLARS_VERSION, as_expr, scalar_float, scalar_int
+from polars_stats.distributions._base import _LIB, _MAX_WIRE_INT, _POLARS_VERSION, as_expr, checked_int, scalar_float
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -110,9 +110,7 @@ def fixed_int(value: FixedInt | None, *, name: str) -> int | None:
     """`fixed_float` for an `Int64` parameter."""
     if value is None:
         return None
-    if (number := scalar_int(value)) is None:
-        msg = f"{name} should be an int, found {type(value)}"
-        raise TypeError(msg)
+    number = checked_int(value, name=name)
     if not -(2**63) <= number <= _MAX_WIRE_INT:
         msg = f"{name} must be in [{-(2**63)}, {_MAX_WIRE_INT}], got {number}"
         raise ValueError(msg)

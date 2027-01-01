@@ -67,8 +67,8 @@ class Gamma(ContinuousDistribution):
                 ``NaN`` makes the estimates ``NaN``.
             shape: The shape, if it is known. At ``shape=1`` a ``0`` in the sample is valid, as in ``Exponential``.
             rate: The rate, if it is known. ``shape`` then solves ``digamma(shape) = mean(log(x)) + log(rate)``.
-            strict: Whether a group with no estimate (empty, holding a ``0``, or constant with no parameter given)
-                raises ``ComputeError`` instead of giving null fields.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` (unless ``shape=1``) or
+                is constant with no parameter given, raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:

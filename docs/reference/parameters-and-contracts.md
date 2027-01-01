@@ -284,8 +284,7 @@ towards it, leaves `Float64`:
     another value too;
 * a group of zeros, and every group beside `p=1`, for `NegativeBinomial` with a fixed `p`;
 * a group in which one value makes up at least `dof / (dof + 1)` of the values, for `StudentsT` with a fixed `dof`. Where
-    `loc` is fixed too, only the values equal to it count. `Cauchy` with a fixed `loc` has this rule at `dof = 1`.
-    Without a fixed `loc`, values that differ from each other only by rounding can count as one;
+    `loc` is fixed too, only the values equal to it count. `Cauchy` with a fixed `loc` has this rule at `dof = 1`;
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
 ### The `n` of `Binomial.fit`

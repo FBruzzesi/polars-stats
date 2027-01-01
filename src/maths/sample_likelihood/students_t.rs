@@ -13,8 +13,7 @@ struct Standardised {
     median: f64,
     deviation: f64,
     values: Vec<f64>,
-    /// How often the most common value of the sample occurs.
-    most_common: usize,
+    most_common_count: usize,
 }
 
 /// Past this, the square of a standardised value overflows where the scale is small as well.
@@ -25,10 +24,10 @@ impl Standardised {
     fn new(sample: &[f64]) -> Option<Self> {
         let mut values = sample.to_vec();
         values.sort_unstable_by(f64::total_cmp);
-        let most_common = values.chunk_by(|a, b| a == b).map(<[f64]>::len).max()?;
+        let most_common_count = values.chunk_by(|a, b| a == b).map(<[f64]>::len).max()?;
         let median = tighter_median(&values);
         let mut deviations: Vec<f64> = values.iter().map(|x| (x - median).abs()).collect();
-        if 2 * most_common > values.len() {
+        if 2 * most_common_count > values.len() {
             deviations.retain(|&deviation| deviation > 0.0);
         }
         if deviations.is_empty() {
@@ -49,7 +48,7 @@ impl Standardised {
                 median,
                 deviation,
                 values,
-                most_common,
+                most_common_count,
             })
     }
 
@@ -351,7 +350,7 @@ pub(crate) fn students_t_at_dof(sample: &[f64], dof: f64) -> Estimate<3> {
     let Some(standardised) = Standardised::new(sample) else {
         return Ok(None);
     };
-    if has_collapsing_scale(standardised.most_common, sample.len(), dof) {
+    if has_collapsing_scale(standardised.most_common_count, sample.len(), dof) {
         return Ok(None);
     }
     let values = standardised.values.as_slice();
@@ -659,7 +658,7 @@ pub(crate) fn students_t(sample: &[f64]) -> Estimate<3> {
     let Some(standardised) = Standardised::new(sample) else {
         return Ok(None);
     };
-    if 2 * standardised.most_common > sample.len() {
+    if 2 * standardised.most_common_count > sample.len() {
         return Ok(None);
     }
     let best = best_t_profile(&standardised)?;
@@ -672,8 +671,9 @@ pub(crate) fn students_t(sample: &[f64]) -> Estimate<3> {
 /// `None` where the sample has no estimate.
 fn best_t_profile(sample: &Standardised) -> Result<Option<TProfile>, Unsettled> {
     let values = sample.values.as_slice();
-    let others = values.len() - sample.most_common;
-    let last_inverse_dof = others as f64 / sample.most_common as f64 * (1.0 - UNBOUNDED_MARGIN);
+    let others = values.len() - sample.most_common_count;
+    let last_inverse_dof =
+        others as f64 / sample.most_common_count as f64 * (1.0 - UNBOUNDED_MARGIN);
 
     let normal = TProfile::normal(values);
     let mut best = None;

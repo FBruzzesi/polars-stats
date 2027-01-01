@@ -74,8 +74,8 @@ class Normal(ContinuousDistribution):
                 estimates ``NaN``.
             mu: The mean, if it is known. ``sigma`` is then the root mean square deviation from it.
             sigma: The standard deviation, if it is known.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one where
-                every value equals ``mu``, instead of giving null fields.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -99,13 +99,13 @@ class Normal(ContinuousDistribution):
         sigma = fixed_float(sigma, name="sigma", rule="positive")
         refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
-        center = fixed_or_estimated(mu, x.drop_nulls().mean(), "finite")
-        deviation = deviations(x, center.value)
+        location = fixed_or_estimated(mu, x.drop_nulls().mean(), "finite")
+        deviation = deviations(x, location.value)
         spread = deviation.std(ddof=0) if mu is None else root_mean_square(deviation)
         return fit_struct(
             cls,
             x,
-            {"mu": center, "sigma": fixed_or_estimated(sigma, spread, "positive")},
+            {"mu": location, "sigma": fixed_or_estimated(sigma, spread, "positive")},
             support="finite",
             # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
             usable=spread >= 2.0**-511 if sigma is None else None,

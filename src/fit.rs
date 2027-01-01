@@ -123,8 +123,8 @@ impl EquationFamily {
             Self::Digamma => solve_groups(distribution, statistics, |[digamma]| {
                 digamma.is_finite().then(|| [inverse_digamma(digamma)])
             }),
-            Self::BetaShape => solve_groups(distribution, statistics, |[mean_ln, other]| {
-                is_positive(-mean_ln).then(|| [beta_shape(-mean_ln, other)])
+            Self::BetaShape => solve_groups(distribution, statistics, |[mean_ln, other_shape]| {
+                is_positive(-mean_ln).then(|| [beta_shape(-mean_ln, other_shape)])
             }),
         }
     }
@@ -263,9 +263,11 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
             kwargs
                 .parameters
                 .iter()
-                .filter_map(|parameter| match parameter.fixed {
-                    Some(fixed) => Some(Series::new(PlSmallStr::EMPTY, vec![fixed; groups])),
-                    None => solved.next(),
+                .map(|parameter| match parameter.fixed {
+                    Some(fixed) => Series::new(PlSmallStr::EMPTY, vec![fixed; groups]),
+                    None => solved
+                        .next()
+                        .expect("a solve has one column per parameter that is not fixed"),
                 })
                 .collect()
         },
@@ -337,7 +339,8 @@ fn into_vec<const N: usize>(estimate: Estimate<N>) -> Result<Option<Vec<f64>>, U
 }
 
 /// The panic of a solve on a combination of fixed parameters that has none.
-const REFUSED: &str = "`fit` in Python refuses this combination of fixed parameters";
+const UNSUPPORTED_COMBINATION: &str =
+    "`fit` in Python refuses this combination of fixed parameters";
 
 impl SampleFamily {
     fn estimator(self) -> SampleEstimator {
@@ -350,7 +353,7 @@ impl SampleFamily {
                 solve: |sample, fixed| match *fixed {
                     [None, None] => into_vec(sample_likelihood::cauchy(sample)),
                     [Some(loc), None] => into_vec(sample_likelihood::cauchy_at_loc(sample, loc)),
-                    _ => unreachable!("{REFUSED}"),
+                    _ => unreachable!("{UNSUPPORTED_COMBINATION}"),
                 },
             },
             Self::Gumbel => SampleEstimator {
@@ -361,7 +364,7 @@ impl SampleFamily {
                 solve: |sample, fixed| match *fixed {
                     [None, None] => into_vec(sample_likelihood::gumbel(sample)),
                     [Some(loc), None] => into_vec(sample_likelihood::gumbel_at_loc(sample, loc)),
-                    _ => unreachable!("{REFUSED}"),
+                    _ => unreachable!("{UNSUPPORTED_COMBINATION}"),
                 },
             },
             Self::NegativeBinomial => SampleEstimator {
@@ -376,7 +379,7 @@ impl SampleFamily {
                     [None, Some(p)] => {
                         into_vec(sample_likelihood::negative_binomial_at_p(sample, p))
                     },
-                    _ => unreachable!("{REFUSED}"),
+                    _ => unreachable!("{UNSUPPORTED_COMBINATION}"),
                 },
             },
             Self::StudentsT => SampleEstimator {
@@ -392,7 +395,7 @@ impl SampleFamily {
                     [Some(dof), Some(loc), None] => into_vec(
                         sample_likelihood::students_t_at_dof_and_loc(sample, dof, loc),
                     ),
-                    _ => unreachable!("{REFUSED}"),
+                    _ => unreachable!("{UNSUPPORTED_COMBINATION}"),
                 },
             },
             Self::Triangular => SampleEstimator {
@@ -412,7 +415,7 @@ impl SampleFamily {
                     [None, Some(scale)] => {
                         into_vec(sample_likelihood::weibull_at_scale(sample, scale))
                     },
-                    _ => unreachable!("{REFUSED}"),
+                    _ => unreachable!("{UNSUPPORTED_COMBINATION}"),
                 },
             },
         }

@@ -71,8 +71,8 @@ class Gumbel(ContinuousDistribution):
             loc: The location, if it is known. ``scale`` then solves ``scale = mean(d * (1 - exp(-d / scale)))`` for
                 ``d = x - loc``.
             scale: The scale, if it is known. ``loc`` is then ``-scale * log(mean(exp(-x / scale)))``.
-            strict: Whether a group with no estimate (empty, constant with no parameter given, or with every value
-                equal to ``loc``) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
