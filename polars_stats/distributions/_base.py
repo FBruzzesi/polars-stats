@@ -219,7 +219,7 @@ def as_expr(value: IntoFloatExpr) -> pl.Expr:
     return _coerce(value, name="value", scalar_label="a number (int or float)", to_scalar=_python_number)
 
 
-def _checked_int(value: object, *, name: str, expected: str = "an int") -> int:
+def checked_int(value: object, *, name: str, expected: str = "an int") -> int:
     if (number := scalar_int(value)) is not None:
         return number
     msg = f"{name} should be {expected}, found {type(value)}"
@@ -230,7 +230,7 @@ def _checked_seed(seed: object) -> int | None:
     """A sampler `seed` the kwargs wire can carry, or `None` for OS entropy."""
     if seed is None:
         return None
-    if not 0 <= (seed := _checked_int(seed, name="seed", expected="an int or None")) <= _MAX_WIRE_INT:
+    if not 0 <= (seed := checked_int(seed, name="seed", expected="an int or None")) <= _MAX_WIRE_INT:
         msg = f"seed must be in [0, 2**63), got {seed}"
         raise ValueError(msg)
     return seed
@@ -238,7 +238,7 @@ def _checked_seed(seed: object) -> int | None:
 
 def _checked_size(size: object) -> int:
     """A positive draw count. No maximum: only the plugin knows the row count, so it refuses what it cannot allocate."""
-    if (size := _checked_int(size, name="size")) <= 0:
+    if (size := checked_int(size, name="size")) <= 0:
         msg = f"size must be a positive integer, got {size}"
         raise ValueError(msg)
     return size
@@ -424,7 +424,7 @@ class _UnivariateDistribution(ABC):
                 "for column-valued ones draw over a frame with `df.select(dist.sample(...))`"
             )
             raise TypeError(msg)
-        if (size := _checked_int(size, name="size")) < 0:
+        if (size := checked_int(size, name="size")) < 0:
             msg = f"size must be a non-negative integer, got {size}"
             raise ValueError(msg)
         expr = self._draw("sample", seed=_checked_seed(seed))

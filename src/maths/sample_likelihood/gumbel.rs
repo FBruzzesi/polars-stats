@@ -14,16 +14,74 @@ pub(crate) fn gumbel(sample: &[f64]) -> Estimate<2> {
 /// `[shape, scale]`: [`gumbel`] on `-ln x`. A sample that holds a `0` has no estimate.
 pub(crate) fn weibull(sample: &[f64]) -> Estimate<2> {
     let max = sample.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let distances = sample.iter().map(|&x| {
-        if x < 0.5 * max {
-            ln_quotient(max, x)
-        } else {
-            -((x - max) / max).ln_1p()
-        }
-    });
+    let distances = sample.iter().map(|&x| ln_quotient_near_one(max, x));
     Ok(decay(distances.collect())?
         .map(|Decay { rate, mean_decay }| [rate, scale_exp(max, mean_decay.ln() / rate)]))
 }
+
+/// `[loc, scale]` at a known `loc`.
+pub(crate) fn gumbel_at_loc(sample: &[f64], loc: f64) -> Estimate<2> {
+    let deviations = sample.iter().map(|x| x - loc).collect();
+    Ok(rate_from_deviations(deviations)?.map(|rate| [loc, rate.recip()]))
+}
+
+/// `[shape, scale]` at a known `scale`: [`gumbel_at_loc`] on `-ln x`. A sample that holds a `0` has no estimate.
+pub(crate) fn weibull_at_scale(sample: &[f64], scale: f64) -> Estimate<2> {
+    let deviations = sample
+        .iter()
+        .map(|&x| ln_quotient_near_one(scale, x))
+        .collect();
+    Ok(rate_from_deviations(deviations)?.map(|rate| [rate, scale]))
+}
+
+/// [`ln_quotient`], which also keeps the digits of `a - b` where the two are close.
+fn ln_quotient_near_one(a: f64, b: f64) -> f64 {
+    if b < 0.5 * a || b > 2.0 * a {
+        ln_quotient(a, b)
+    } else {
+        -((b - a) / a).ln_1p()
+    }
+}
+
+/// The rate `t` with `1 / t = mean(d (1 - e^(-t d)))` for the deviations `d` from a known location. `None` where all are
+/// `0`, or where one is infinite.
+fn rate_from_deviations(mut deviations: Vec<f64>) -> Result<Option<f64>, Unsettled> {
+    let largest = deviations.iter().fold(0.0, |max: f64, d| max.max(d.abs()));
+    if !(largest > 0.0 && largest.is_finite()) {
+        return Ok(None);
+    }
+    for d in &mut deviations {
+        *d /= largest;
+    }
+    let smallest = deviations.iter().copied().fold(f64::INFINITY, f64::min);
+    let [mean_square] = means(&deviations, |d| [d * d]);
+    let seed = 0.5 * (STANDARD_GUMBEL_MEAN_SQUARE / mean_square).ln();
+    // No term is negative. Each is at most `e^t - 1`, and one of them is at least `1 - e^-t`.
+    let lowest = LOWEST_RATE.ln();
+    let highest = (deviations.len() as f64 + 1.0).ln();
+    let ln_rate = bracketed_newton(seed, lowest, highest, |ln_rate| {
+        let rate = ln_rate.exp();
+        // Taken out because the macOS `exp` costs three times as much on arguments of mixed sign. Capped because
+        // `inf * 0` is `NaN`.
+        let largest_decay = (-rate * smallest).exp().min(f64::MAX);
+        let [inverse_rate, slope] = means(&deviations, |d| {
+            let decay = largest_decay * (-rate * (d - smallest)).exp();
+            // `1 - decay` is enough: at the root, `mean(|d|)` is at most `1.4 / t`.
+            [d * (1.0 - decay), d * d * decay]
+        });
+        (
+            (rate * inverse_rate).ln(),
+            1.0 + rate * slope / inverse_rate,
+        )
+    });
+    Ok(Some(settled(ln_rate)?.exp() / largest))
+}
+
+/// `pi^2 / 6 + euler^2`.
+const STANDARD_GUMBEL_MEAN_SQUARE: f64 = 1.978;
+
+/// Below the `t` with `t (e^t - 1) = 1`.
+const LOWEST_RATE: f64 = 0.8;
 
 /// The solution of [`decay`].
 struct Decay {

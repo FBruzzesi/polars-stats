@@ -147,8 +147,36 @@ Both return the maximum-likelihood estimate, so `sigma` divides by `n`. There ar
     `chi2` and `chi`. `gamma` returns a scale, which is `1 / rate`. `triang` returns `c`, which is
     `(mode - min) / (max - min)`.
 * `scipy`'s discrete distributions have no `fit`; the classes here do.
-* `fit` has no starting values and no fixed parameters. `Binomial.fit` takes `n`, because it estimates only `p`. `n` can
-    be a column, so groups with a different `n` still need only one call.
+* `fit` has no starting values. `Binomial.fit` takes `n`, because it estimates only `p`. `n` can be a column, so groups
+    with a different `n` still need only one call.
+
+To fix a parameter, pass it by its name instead of as `f0`, `floc` or `fscale`:
+
+| `scipy.stats` | `polars-stats` |
+|---|---|
+| `norm.fit(x, floc=0)` | `Normal.fit("x", mu=0)` |
+| `norm.fit(x, fscale=2)` | `Normal.fit("x", sigma=2)` |
+| `lognorm.fit(x, f0=0.5, floc=0)` | `LogNormal.fit("x", sigma=0.5)` |
+| `lognorm.fit(x, floc=0, fscale=3)` | `LogNormal.fit("x", mu=math.log(3))` |
+| `laplace.fit(x, floc=0)` | `Laplace.fit("x", loc=0)` |
+| `pareto.fit(x, floc=0, fscale=3)` | `Pareto.fit("x", scale=3)` |
+| `gamma.fit(x, f0=2, floc=0)` | `Gamma.fit("x", shape=2)` |
+| `gamma.fit(x, floc=0, fscale=0.5)` | `Gamma.fit("x", rate=2)` |
+| `invgamma.fit(x, f0=2, floc=0)` | `InverseGamma.fit("x", shape=2)` |
+| `invgamma.fit(x, floc=0, fscale=2)` | `InverseGamma.fit("x", scale=2)` |
+| `weibull_min.fit(x, f0=2, floc=0)` | `Weibull.fit("x", shape=2)` |
+| `weibull_min.fit(x, floc=0, fscale=2)` | `Weibull.fit("x", scale=2)` |
+| `gumbel_r.fit(x, floc=0)` | `Gumbel.fit("x", loc=0)` |
+| `gumbel_r.fit(x, fscale=2)` | `Gumbel.fit("x", scale=2)` |
+| `beta.fit(x, f0=2, floc=0, fscale=1)` | `Beta.fit("x", a=2)` |
+| `beta.fit(x, f1=3, floc=0, fscale=1)` | `Beta.fit("x", b=3)` |
+| `cauchy.fit(x, floc=0)` | `Cauchy.fit("x", loc=0)` |
+| `t.fit(x, f0=4)` | `StudentsT.fit("x", dof=4)` |
+| `t.fit(x, f0=4, floc=0)` | `StudentsT.fit("x", dof=4, loc=0)` |
+
+`gamma.fit(x, f0=1, floc=0)` refuses a sample that holds a `0`. `Gamma.fit("x", shape=1)` accepts it, and gives the
+estimate of `Exponential.fit`. [The reference](../reference/index.md#fix-a-parameter) lists every parameter that can be
+fixed.
 
 ## Behaviour differences to expect
 

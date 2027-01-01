@@ -315,7 +315,7 @@ out-of-regime convention). Write the scipy-parity test first, and keep a pull re
       type), a `param_strategy`, an `example`, `eval_range`, `bounds`, `on_support_point`, `sample_dtype`, the finite
       out-of-domain `invalid` table, and `integration_bounds` (continuous) or `support` (discrete). Every shared
       contract reads the row. Its `fit` entry is a `FitCase`: samples with an estimate, with none, and outside the
-      support.
+      support. `fixed_fits` has one more per combination of parameters that `fit` can fix.
 
         Add a column per parameter to `CONTRACT_FRAME` in the same file; no two parameters of one distribution may
         share one. Add the name to `DistributionName` in `polars_stats/_typing.py`, which types the row and the seven

@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
-from polars_stats.distributions._fit import checked_int64, fit_struct
+from polars_stats.distributions._fit import checked_int64, fit_struct, fixed_int, fixed_or_estimated, refuse_all_fixed
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoIntExpr
+    from polars_stats._typing import DistributionName, FixedInt, IntoExprColumn, IntoIntExpr
 
 
 class DiscreteUniform(DiscreteDistribution):
@@ -47,11 +47,21 @@ class DiscreteUniform(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(min=scalar_int(min), max=scalar_int(max))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
-        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        min: FixedInt | None = None,  # noqa: A002
+        max: FixedInt | None = None,  # noqa: A002
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
+        """Maximum-likelihood estimate per group, as a struct. A bound that is not given is that of the sample.
 
         Arguments:
             value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
+            min: The lower bound, if it is known. A value below it raises ``ComputeError``.
+            max: The upper bound, if it is known. A value above it raises ``ComputeError``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate (empty, or with a width
                 ``max - min + 1`` that overflows ``Int64``) instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
@@ -71,15 +81,24 @@ class DiscreteUniform(DiscreteDistribution):
             │ b   ┆ 2   ┆ 12  │
             └─────┴─────┴─────┘
         """
+        fixed_min = fixed_int(min, name="min")
+        fixed_max = fixed_int(max, name="max")
+        refuse_all_fixed(cls, fixed_min, fixed_max)
         x = checked_int64(value)
-        low, high = x.min(), x.max()
+        low, high = fixed_or_estimated(fixed_min, x.min(), None), fixed_or_estimated(fixed_max, x.max(), None)
+        support, outside_support = "an integer that fits in Int64", None
+        if fixed_min is not None:
+            support, outside_support = f"{support} and is at least {fixed_min}", x < fixed_min
+        elif fixed_max is not None:
+            support, outside_support = f"{support} and is at most {fixed_max}", x > fixed_max
         return fit_struct(
             cls,
             x,
-            {"min": (low, None), "max": (high, None)},
-            support="an integer that fits in Int64",
+            {"min": low, "max": high},
+            support=support,
+            outside_support=outside_support,
             # Polars integer arithmetic wraps, so a difference that overflows is negative.
-            usable=(high - low).is_between(0, 2**63 - 2),
+            usable=(high.value - low.value).is_between(0, 2**63 - 2),
             strict=strict,
             diagnostics=diagnostics,
         )

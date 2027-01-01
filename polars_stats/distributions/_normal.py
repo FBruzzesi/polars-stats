@@ -11,12 +11,20 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
+from polars_stats.distributions._fit import (
+    checked_float64,
+    deviations,
+    fit_struct,
+    fixed_float,
+    fixed_or_estimated,
+    refuse_all_fixed,
+    root_mean_square,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 class Normal(ContinuousDistribution):
@@ -48,7 +56,15 @@ class Normal(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        mu: FixedFloat | None = None,
+        sigma: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``mu`` is the mean, ``sigma`` the ``ddof=0`` standard deviation.
@@ -56,8 +72,10 @@ class Normal(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
                 estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
-                instead of giving null fields.
+            mu: The mean, if it is known. ``sigma`` is then the root mean square deviation from it.
+            sigma: The standard deviation, if it is known.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -77,16 +95,20 @@ class Normal(ContinuousDistribution):
             │ b      ┆ 6.0  ┆ 1.632993 │
             └────────┴──────┴──────────┘
         """
+        mu = fixed_float(mu, name="mu", rule="finite")
+        sigma = fixed_float(sigma, name="sigma", rule="positive")
+        refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
-        mu = x.drop_nulls().mean()
-        sigma = deviations(x, mu).std(ddof=0)
+        location = fixed_or_estimated(mu, x.drop_nulls().mean(), "finite")
+        deviation = deviations(x, location.value)
+        spread = deviation.std(ddof=0) if mu is None else root_mean_square(deviation)
         return fit_struct(
             cls,
             x,
-            {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
+            {"mu": location, "sigma": fixed_or_estimated(sigma, spread, "positive")},
             support="finite",
             # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
-            usable=sigma >= 2.0**-511,
+            usable=spread >= 2.0**-511 if sigma is None else None,
             strict=strict,
             diagnostics=diagnostics,
         )

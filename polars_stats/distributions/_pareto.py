@@ -10,12 +10,19 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, fit_struct, log_ratio
+from polars_stats.distributions._fit import (
+    checked_float64,
+    fit_struct,
+    fixed_float,
+    fixed_or_estimated,
+    log_ratio,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 class Pareto(ContinuousDistribution):
@@ -49,7 +56,15 @@ class Pareto(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(scale=scalar_float(scale), shape=scalar_float(shape))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        scale: FixedFloat | None = None,
+        shape: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``scale`` is the minimum, ``shape`` is ``1 / mean(ln(x / scale))``.
@@ -57,8 +72,10 @@ class Pareto(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a value that is not positive and finite raises
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
-                instead of giving null fields.
+            scale: The lower end of the support, if it is known. A value below it raises ``ComputeError``.
+            shape: The tail exponent, if it is known.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -76,15 +93,21 @@ class Pareto(ContinuousDistribution):
             │ b    ┆ 3.0   ┆ 4.511439 │
             └──────┴───────┴──────────┘
         """
+        scale = fixed_float(scale, name="scale", rule="positive")
+        shape = fixed_float(shape, name="shape", rule="positive")
+        refuse_all_fixed(cls, scale, shape)
         x = checked_float64(value)
-        scale = x.min()
-        shape = 1 / log_ratio(x, scale).mean()
+        smallest = x.min()
+        estimated_shape = 1 / log_ratio(x, smallest if scale is None else scale).mean()
         return fit_struct(
             cls,
             x,
-            {"scale": (scale, "positive"), "shape": (shape, "positive")},
-            support="positive and finite",
-            outside_support=x <= 0,
+            {
+                "scale": fixed_or_estimated(scale, smallest, "positive"),
+                "shape": fixed_or_estimated(shape, estimated_shape, "positive"),
+            },
+            support="positive and finite" if scale is None else f"finite and at least {scale}",
+            outside_support=x <= 0 if scale is None else x < scale,
             strict=strict,
             diagnostics=diagnostics,
         )

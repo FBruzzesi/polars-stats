@@ -320,6 +320,16 @@ any inverse runs.
   `ln(mean(x))`. The rounding of the data itself is not recoverable: at a shape of `1e12` the values differ from each
   other only in their last ten digits.
 
+* **`fit` for `LogNormal` with a fixed `mu`, on values next to `exp(mu)`**: `exp(mu)` is rounded, so `ln(x) - mu` has few
+  correct digits there, and a group of copies of it can have a `sigma` near `1e-16` instead of no estimate.
+
+* **`fit` for `Gumbel` with a fixed `scale` much larger than the spread of the sample**: `loc` is exact to about `1e-16`
+  of the `scale`, not of itself. On the values 1, 2 and 4 its relative error is `3e-11` at a `scale` of `1e6`. Likewise,
+  the relative error of `scale` for `Weibull` with a fixed `shape` is about `1e-16 / shape`.
+
+* **`fit` for `Beta` with a fixed shape below about `1e-7`, on values next to the end that this shape governs**: on
+  `1 - 1e-12` and `1 - 3e-12`, the relative error of `a` is `1e-8` at `b = 1e-12` and `7e-13` at `b = 1e-9`.
+
 * **`fit` for `StudentsT` can miss a narrow local maximum**: it looks for them on a grid of `dof`, with 64 equal steps of
   `1 / dof` above `dof = 1` and steps of 2% below it, and then solves inside one step. A maximum and a minimum inside
   the same step stay unseen. Against a grid with 1024 steps and 0.5%, 1 of 40,000 samples gave another estimate.
@@ -328,6 +338,9 @@ any inverse runs.
   size, so the estimate loses digits as their distance grows next to the spread inside each. Relative to the scale, the
   largest error seen for `Cauchy` is `1e-11` at a ratio of `1e3`, `2e-9` at `1e6`, `9e-6` at `1e9` and `3e-3` at `1e12`.
   Past `1e14`, both can raise that the solve did not converge.
+  `StudentsT` with a fixed `dof` has the same limit where a share of `dof / (dof + 1)` of the values is in one of the
+  groups: `9e-11` at `1e6`, `1e-7` at `1e9` and `2e-4` at `1e12`. It does not raise farther apart: the `scale` is then
+  too small, by up to half at a ratio of `1e15` and by a factor of 2 to 6 at `1e16`.
 
 * **`fit` for `StudentsT` on values that span tens of orders of magnitude**: the estimate has a `dof` near `0.03` and a
   `scale` that is tiny next to most of the values, whose rounding it then feels. On log-normal samples with `sigma = 16`,

@@ -1,5 +1,6 @@
 use super::{settled, sums, Estimate, Unsettled};
 use crate::maths::elementary::{bracketed_secant, Evaluated};
+use crate::maths::likelihood::{digamma_rise, inverse_rise};
 use crate::maths::stirling::{ln_minus_digamma_past_half, scaled_ln_1p_mx, STIRLING_FROM};
 
 /// A value of the sample, and how many of its occurrences this stands for.
@@ -71,6 +72,41 @@ pub(crate) fn negative_binomial(sample: &[f64]) -> Estimate<2> {
     let (lo, hi) = if is_below { (near, far) } else { (far, near) };
     let r = settled(bracketed_secant(lo, hi, |ln_r| evaluate(ln_r).residual))?.exp();
     Ok(Some([r, r / (r + mean)]))
+}
+
+/// `[r, p]` at a known `p`, where `mean(psi(x + r)) - psi(r) = -ln p`. `None` where the sample is all `0`, or `p` is `1`.
+pub(crate) fn negative_binomial_at_p(sample: &[f64], p: f64) -> Estimate<2> {
+    let min = sample.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = sample.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if max == 0.0 || p == 1.0 {
+        return Ok(None);
+    }
+    let counts = count_values(sample, min, max);
+    let size = sample.len() as f64;
+    let positive_share = weighted_sum(&counts, |x| f64::from(x > 0.0)) / size;
+    let mean = weighted_sum(&counts, |x| x) / size;
+    // The rise from `r` to `r + x` is a sum of `x` terms, the first and the largest of which is `1 / r`.
+    let r = settled(inverse_rise(-p.ln(), positive_share, mean, |r| {
+        let rise = digamma_rise_by_integers(r);
+        weighted_sum(&counts, rise) / size
+    }))?;
+    Ok(Some([r, p]))
+}
+
+/// `psi(r + x) - psi(r)` as a function of an integer `x >= 0`. [`digamma_rise`] adds the first terms again for every `x`.
+fn digamma_rise_by_integers(r: f64) -> impl Fn(f64) -> f64 {
+    let head = (STIRLING_FROM - r).ceil().max(0.0) as usize;
+    let mut head_sums = [0.0; STIRLING_FROM as usize + 1];
+    for j in 0..head {
+        head_sums[j + 1] = head_sums[j] + (r + j as f64).recip();
+    }
+    move |x| {
+        if x <= head as f64 {
+            head_sums[x as usize]
+        } else {
+            head_sums[head] + digamma_rise(r + head as f64, x - head as f64)
+        }
+    }
 }
 
 fn weighted_sum(counts: &[CountedValue], term: impl Fn(f64) -> f64) -> f64 {

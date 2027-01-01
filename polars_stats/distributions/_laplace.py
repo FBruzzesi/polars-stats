@@ -10,12 +10,19 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, deviations, fit_struct
+from polars_stats.distributions._fit import (
+    checked_float64,
+    deviations,
+    fit_struct,
+    fixed_float,
+    fixed_or_estimated,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 _LOG_TWO_E = 1.0 + math.log(2.0)
 """`ln(2 e)`, summed with `log(scale)`: the product `2 e scale` overflows above `scale ~ 3.3e307`, where the entropy is
@@ -46,7 +53,15 @@ class Laplace(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        loc: FixedFloat | None = None,
+        scale: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``loc`` is the median, ``scale`` the mean absolute deviation from it.
@@ -54,8 +69,10 @@ class Laplace(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
                 estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
-                instead of giving null fields.
+            loc: The location, if it is known. ``scale`` is then the mean absolute deviation from it.
+            scale: The scale, if it is known.
+            strict: Whether a group with no estimate, such as an empty one or a constant one with no parameter given,
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -73,13 +90,16 @@ class Laplace(ContinuousDistribution):
             │ b      ┆ 3.0 ┆ 1.666667 │
             └────────┴─────┴──────────┘
         """
+        loc = fixed_float(loc, name="loc", rule="finite")
+        scale = fixed_float(scale, name="scale", rule="positive")
+        refuse_all_fixed(cls, loc, scale)
         x = checked_float64(value)
-        loc = x.median()
-        scale = deviations(x, loc).abs().mean()
+        location = fixed_or_estimated(loc, x.median(), "finite")
+        spread = deviations(x, location.value).abs().mean()
         return fit_struct(
             cls,
             x,
-            {"loc": (loc, "finite"), "scale": (scale, "positive")},
+            {"loc": location, "scale": fixed_or_estimated(scale, spread, "positive")},
             support="finite",
             strict=strict,
             diagnostics=diagnostics,

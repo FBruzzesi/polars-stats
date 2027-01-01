@@ -4,12 +4,22 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import checked_float64, fit_struct, gamma_equations, log_gap
+from polars_stats.distributions._fit import (
+    checked_float64,
+    digamma_equation,
+    fit_struct,
+    fixed_estimate,
+    fixed_float,
+    gamma_equations,
+    log_gap,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, Estimates, FixedFloat, IntoExprColumn, IntoFloatExpr
+    from polars_stats.distributions._fit import LikelihoodEquations
 
 
 class Gamma(ContinuousDistribution):
@@ -38,7 +48,15 @@ class Gamma(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), rate=scalar_float(rate))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        shape: FixedFloat | None = None,
+        rate: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``shape`` solves ``log(shape) - digamma(shape) = log(mean(x)) - mean(log(x))``, and ``rate`` is
@@ -47,8 +65,10 @@ class Gamma(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
                 ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
-                instead of giving null fields.
+            shape: The shape, if it is known. At ``shape=1`` a ``0`` in the sample is valid, as in ``Exponential``.
+            rate: The rate, if it is known. ``shape`` then solves ``digamma(shape) = mean(log(x)) + log(rate)``.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` (unless ``shape=1``) or
+                is constant with no parameter given, raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -68,16 +88,29 @@ class Gamma(ContinuousDistribution):
             │ b      ┆ 1.477573 ┆ 0.040297 │
             └────────┴──────────┴──────────┘
         """
+        shape = fixed_float(shape, name="shape", rule="positive")
+        rate = fixed_float(rate, name="rate", rule="positive")
+        refuse_all_fixed(cls, shape, rate)
         x = checked_float64(value)
         mean = x.drop_nulls().mean()
-        gap = log_gap((x - mean) / mean, x / mean)
+        estimates: Estimates | LikelihoodEquations
+        usable = None
+        if shape is not None:
+            estimates = {"shape": fixed_estimate(shape), "rate": (shape / mean, "positive")}
+            if shape != 1:  # The density at 0 is then 0 or infinite.
+                usable = x.min() > 0
+        elif rate is not None:
+            estimates = digamma_equation("rate", rate, digamma=x.log().drop_nulls().mean() + math.log(rate))
+        else:
+            estimates = gamma_equations("shape", "rate", mean=mean, gap=log_gap((x - mean) / mean, x / mean))
+            usable = x.min() < x.max()
         return fit_struct(
             cls,
             x,
-            gamma_equations("shape", "rate", mean=mean, gap=gap),
+            estimates,
             support="non-negative and finite",
             outside_support=x < 0,
-            usable=x.min() < x.max(),
+            usable=usable,
             strict=strict,
             diagnostics=diagnostics,
         )

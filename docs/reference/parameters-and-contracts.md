@@ -231,7 +231,7 @@ each group, the first case that applies decides the result:
 |---|---|
 | An `n` of `Binomial` that is negative, not of an integer dtype, or not constant within the group | `ComputeError`, fails the whole evaluation |
 | A value outside the support, or an infinite value | `ComputeError`, fails the whole evaluation |
-| A `NaN` | `NaN` in every estimated field; the `n` of `Binomial` stays |
+| A `NaN` | `NaN` in every estimated field; the `n` of `Binomial` and a fixed parameter stay |
 | No estimate that the constructor accepts | null in every field, or `ComputeError` with `strict=True` (off by default, unlike in `cast`) |
 | Any other group | the estimates |
 
@@ -259,9 +259,33 @@ These groups have no estimate:
 * a group whose width overflows `Int64`, for `DiscreteUniform`.
 
 `fit` reads its input more than once, except for `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and
-`Weibull` without `diagnostics=True`. Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`,
-again at each read. The fields then describe different samples, or `Beta.fit` finds no solution and raises. Give the
-expression a seed, or put it in a column first.
+`Weibull` without `diagnostics=True`, and without a fixed `scale` (`Gumbel`), `r` (`NegativeBinomial`) or `shape`
+(`Weibull`). Polars can draw an unseeded random expression, such as `pl.col("x").sample(10)`, again at each read. The
+fields then describe different samples, or `fit` raises. Give the expression a seed, or put it in a column first.
+
+### A fixed parameter in `fit`
+
+A [fixed parameter](index.md#fix-a-parameter) is checked when you call `fit`, not when Polars runs the query. It must be
+a real number (an integer for `DiscreteUniform`), or `fit` raises `TypeError`. A number that the constructor refuses
+raises `ValueError`.
+
+**The support follows the fixed value.** A value below a fixed `scale` of `Pareto`, or past a fixed bound of `Uniform` or
+`DiscreteUniform`, raises `ComputeError`.
+
+**A group has no estimate only where the likelihood has no maximum beside the fixed value**, so a constant group or a
+single value is often enough. These groups have none, besides those that are empty and those whose estimate, or a step
+towards it, leaves `Float64`:
+
+* a group in which every value equals the fixed `mu` of `Normal`, `loc` of `Laplace` or `Gumbel`, `scale` of `Pareto` or
+    `Weibull`, or bound of `Uniform`, or in which every `ln(x)` equals the fixed `mu` of `LogNormal`;
+* a group that holds a `0`, for `InverseGamma` and `LogNormal`, and for `Gamma` and `Weibull` unless the fixed `shape` is
+    `1`. At `1` both are an `Exponential`, which needs one value above `0`;
+* a group that holds a `0` or a `1`, for `Beta`. Beside `a=1` a `0` is valid, and beside `b=1` a `1`, but the group needs
+    another value too;
+* a group of zeros, and every group beside `p=1`, for `NegativeBinomial` with a fixed `p`;
+* a group in which one value makes up at least `dof / (dof + 1)` of the values, for `StudentsT` with a fixed `dof`. Where
+    `loc` is fixed too, only the values equal to it count. `Cauchy` with a fixed `loc` has this rule at `dof = 1`;
+* a group whose width overflows `Int64`, for `DiscreteUniform`.
 
 ### The `n` of `Binomial.fit`
 

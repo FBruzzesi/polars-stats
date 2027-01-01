@@ -4,12 +4,19 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import DiscreteDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import fit_sample
+from polars_stats.distributions._fit import (
+    checked_float64,
+    fit_sample,
+    fit_struct,
+    fixed_estimate,
+    fixed_float,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 class NegativeBinomial(DiscreteDistribution):
@@ -43,17 +50,28 @@ class NegativeBinomial(DiscreteDistribution):
         self._scalar_kwargs = scalar_kwargs(r=scalar_float(r), p=scalar_float(p))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        r: FixedFloat | None = None,
+        p: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
-        ``r`` is solved numerically, and ``p`` is ``r / (r + mean(x))``.
+        ``p`` is ``r / (r + mean(x))``, and an ``r`` that is not given is solved numerically.
 
         Arguments:
             value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 0`` raises
                 ``ComputeError``. A ``NaN`` makes the estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
-                group is empty, or its variance (dividing by its size) is at most its mean. There the likelihood rises
-                towards its limit, ``Poisson``.
+            r: The number of successes, if it is known. Every group with a value then has an estimate.
+            p: The probability of success, if it is known. A group of zeros then has no estimate, nor has any group at
+                ``p=1``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. With
+                no parameter given, such a group is empty, or its variance (dividing by its size) is at most its mean.
+                There the likelihood rises towards its limit, ``Poisson``.
             diagnostics: Whether to add ``n_obs``, the count of rows kept, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -71,7 +89,21 @@ class NegativeBinomial(DiscreteDistribution):
             │ b      ┆ 0.536961 ┆ 0.086556 │
             └────────┴──────────┴──────────┘
         """
-        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
+        r = fixed_float(r, name="r", rule="positive")
+        p = fixed_float(p, name="p", rule="positive_probability")
+        refuse_all_fixed(cls, r, p)
+        if r is None:
+            return fit_sample(cls, value, fixed=(None, p), strict=strict, diagnostics=diagnostics)
+        x = checked_float64(value)
+        return fit_struct(
+            cls,
+            x,
+            {"r": fixed_estimate(r), "p": (r / (x.drop_nulls().mean() + r), "positive_probability")},
+            support="an integer >= 0",
+            outside_support=x.abs().floor() != x,
+            strict=strict,
+            diagnostics=diagnostics,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

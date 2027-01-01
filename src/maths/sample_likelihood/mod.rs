@@ -10,9 +10,11 @@ mod triangular;
 use std::array;
 use std::f64::consts::LN_2;
 
-pub(crate) use gumbel::{gumbel, weibull};
-pub(crate) use negative_binomial::negative_binomial;
-pub(crate) use students_t::{cauchy, students_t};
+pub(crate) use gumbel::{gumbel, gumbel_at_loc, weibull, weibull_at_scale};
+pub(crate) use negative_binomial::{negative_binomial, negative_binomial_at_p};
+pub(crate) use students_t::{
+    cauchy, cauchy_at_loc, students_t, students_t_at_dof, students_t_at_dof_and_loc,
+};
 pub(crate) use triangular::triangular;
 
 use crate::maths::elementary::frexp;

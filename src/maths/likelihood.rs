@@ -4,8 +4,10 @@
 
 use std::f64::consts::EULER_GAMMA;
 
-use crate::maths::elementary::{bracketed_newton, polynomial};
-use crate::maths::stirling::{ln_minus_digamma, STIRLING_FROM};
+use crate::maths::elementary::{
+    bracketed_newton, bracketed_secant, ln_quotient, polynomial, Evaluated,
+};
+use crate::maths::stirling::{ln_minus_digamma, ln_minus_digamma_past_half, STIRLING_FROM};
 
 /// `B_2k` for `k = 1..=7`: the asymptotic series of `z psi'(z) - 1`.
 const TRIGAMMA_SERIES: [f64; 7] = [
@@ -78,6 +80,57 @@ pub(crate) fn inverse_digamma(target: f64) -> f64 {
         (ln_root - gap - target, 1.0 + fall)
     });
     ln_root.exp()
+}
+
+/// `psi(z + step) - psi(z)` for `z > 0` and `step >= 0`, which keeps its digits where the two are close. Below a `step` of
+/// about `1e-6` the last term cancels.
+pub(crate) fn digamma_rise(z: f64, step: f64) -> f64 {
+    let mut shifted = z;
+    let mut terms = 0.0;
+    while shifted < STIRLING_FROM {
+        // Two divisions, because the product of the divisors can underflow.
+        terms += step / (shifted + step) / shifted;
+        shifted += 1.0;
+    }
+    let end = shifted + step;
+    terms
+        + (step / shifted).ln_1p()
+        + 0.5 * (step / end) / shifted
+        + (ln_minus_digamma_past_half(shifted) - ln_minus_digamma_past_half(end))
+}
+
+/// The logarithm past which a solution is `inf`.
+const LN_MAX: f64 = 709.78;
+
+/// Added to both ends of the bracket of [`inverse_rise`]. A bound can equal the root to rounding, and both residuals
+/// would then have one sign.
+const BRACKET_MARGIN: f64 = 1e-6;
+
+/// The `z` with `rise(z) = target`, for a `rise` like [`digamma_rise`] that falls in `z` and stays between `least / z` and
+/// `most / z`, and a positive `target`. `inf` where `z` exceeds `f64`.
+pub(crate) fn inverse_rise(target: f64, least: f64, most: f64, rise: impl Fn(f64) -> f64) -> f64 {
+    // Close to a straight line: `rise` is about a multiple of `1 / z` at both ends.
+    let evaluate = |ln_z: f64| Evaluated {
+        at: ln_z,
+        residual: ln_quotient(target, rise(ln_z.exp())),
+    };
+    let lowest = least.ln() - target.ln() - BRACKET_MARGIN;
+    let highest = most.ln() - target.ln() + BRACKET_MARGIN;
+    let end = evaluate(highest.min(LN_MAX));
+    if highest > LN_MAX && end.residual < 0.0 {
+        return f64::INFINITY;
+    }
+    bracketed_secant(evaluate(lowest), end, |ln_z| evaluate(ln_z).residual).exp()
+}
+
+/// The beta shape `a` with `psi(a + b) - psi(a) = -mean(ln x)`, from that positive mean and the other shape `b`.
+pub(crate) fn beta_shape(negated_mean_ln: f64, other_shape: f64) -> f64 {
+    inverse_rise(
+        negated_mean_ln,
+        other_shape.min(1.0),
+        other_shape.max(1.0),
+        |shape| digamma_rise(shape, other_shape),
+    )
 }
 
 /// The statistics of a sample in `(0, 1)` that determine its beta shapes. The complements are the sample's own, not
