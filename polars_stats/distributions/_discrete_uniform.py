@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, ClassVar
 import polars as pl
 
 from polars_stats.distributions._base import ONE_TWELFTH, DiscreteDistribution, coerce_int, scalar_int, scalar_kwargs
-from polars_stats.distributions._fit import checked_int64, fit_struct, fixed_int, fixed_or, refuse_all_fixed
+from polars_stats.distributions._fit import checked_int64, fit_struct, fixed_int, fixed_or_estimated, refuse_all_fixed
 
 if TYPE_CHECKING:
     from polars_stats._typing import DistributionName, FixedInt, IntoExprColumn, IntoIntExpr
@@ -56,7 +56,7 @@ class DiscreteUniform(DiscreteDistribution):
         strict: bool = False,
         diagnostics: bool = False,
     ) -> pl.Expr:
-        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
+        """Maximum-likelihood estimate per group, as a struct. A bound that is not given is that of the sample.
 
         Arguments:
             value: An integer column. Nulls are dropped, and a value outside ``Int64`` raises ``ComputeError``.
@@ -81,16 +81,16 @@ class DiscreteUniform(DiscreteDistribution):
             │ b   ┆ 2   ┆ 12  │
             └─────┴─────┴─────┘
         """
-        lower = fixed_int(min, name="min")
-        upper = fixed_int(max, name="max")
-        refuse_all_fixed(cls, lower, upper)
+        fixed_min = fixed_int(min, name="min")
+        fixed_max = fixed_int(max, name="max")
+        refuse_all_fixed(cls, fixed_min, fixed_max)
         x = checked_int64(value)
-        low, high = fixed_or(lower, x.min(), None), fixed_or(upper, x.max(), None)
+        low, high = fixed_or_estimated(fixed_min, x.min(), None), fixed_or_estimated(fixed_max, x.max(), None)
         support, outside_support = "an integer that fits in Int64", None
-        if lower is not None:
-            support, outside_support = f"{support} and is at least {lower}", x < lower
-        elif upper is not None:
-            support, outside_support = f"{support} and is at most {upper}", x > upper
+        if fixed_min is not None:
+            support, outside_support = f"{support} and is at least {fixed_min}", x < fixed_min
+        elif fixed_max is not None:
+            support, outside_support = f"{support} and is at most {fixed_max}", x > fixed_max
         return fit_struct(
             cls,
             x,

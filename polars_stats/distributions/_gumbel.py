@@ -15,8 +15,8 @@ from polars_stats.distributions._fit import (
     checked_float64,
     fit_sample,
     fit_struct,
+    fixed_estimate,
     fixed_float,
-    given,
     refuse_all_fixed,
 )
 
@@ -102,7 +102,7 @@ class Gumbel(ContinuousDistribution):
         return fit_struct(
             cls,
             x,
-            {"loc": (estimated_loc, "finite"), "scale": given(scale)},
+            {"loc": (estimated_loc, "finite"), "scale": fixed_estimate(scale)},
             support="finite",
             strict=strict,
             diagnostics=diagnostics,

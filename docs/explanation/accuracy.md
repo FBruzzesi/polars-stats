@@ -327,6 +327,9 @@ any inverse runs.
   of the `scale`, not of itself. On the values 1, 2 and 4 its relative error is `3e-11` at a `scale` of `1e6`. Likewise,
   the relative error of `scale` for `Weibull` with a fixed `shape` is about `1e-16 / shape`.
 
+* **`fit` for `Beta` with a fixed shape below about `1e-7`, on values next to the end that this shape governs**: on
+  `1 - 1e-12` and `1 - 3e-12`, the relative error of `a` is `1e-8` at `b = 1e-12` and `7e-13` at `b = 1e-9`.
+
 * **`fit` for `StudentsT` can miss a narrow local maximum**: it looks for them on a grid of `dof`, with 64 equal steps of
   `1 / dof` above `dof = 1` and steps of 2% below it, and then solves inside one step. A maximum and a minimum inside
   the same step stay unseen. Against a grid with 1024 steps and 0.5%, 1 of 40,000 samples gave another estimate.

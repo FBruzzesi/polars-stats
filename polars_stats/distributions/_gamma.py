@@ -8,9 +8,9 @@ from polars_stats.distributions._fit import (
     checked_float64,
     digamma_equation,
     fit_struct,
+    fixed_estimate,
     fixed_float,
     gamma_equations,
-    given,
     log_gap,
     refuse_all_fixed,
 )
@@ -96,7 +96,7 @@ class Gamma(ContinuousDistribution):
         estimates: Estimates | LikelihoodEquations
         usable = None
         if shape is not None:
-            estimates = {"shape": given(shape), "rate": (shape / mean, "positive")}
+            estimates = {"shape": fixed_estimate(shape), "rate": (shape / mean, "positive")}
             if shape != 1:  # The density at 0 is then 0 or infinite.
                 usable = x.min() > 0
         elif rate is not None:

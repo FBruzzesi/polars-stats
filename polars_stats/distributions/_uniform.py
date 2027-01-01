@@ -14,7 +14,7 @@ from polars_stats.distributions._fit import (
     checked_float64,
     fit_struct,
     fixed_float,
-    fixed_or,
+    fixed_or_estimated,
     refuse_all_fixed,
 )
 
@@ -64,7 +64,7 @@ class Uniform(ContinuousDistribution):
         strict: bool = False,
         diagnostics: bool = False,
     ) -> pl.Expr:
-        """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
+        """Maximum-likelihood estimate per group, as a struct. A bound that is not given is that of the sample.
 
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
@@ -90,16 +90,16 @@ class Uniform(ContinuousDistribution):
             │ b    ┆ 3.0 ┆ 4.5 │
             └──────┴─────┴─────┘
         """
-        lower = fixed_float(min, name="min", rule="finite")
-        upper = fixed_float(max, name="max", rule="finite")
-        refuse_all_fixed(cls, lower, upper)
+        fixed_min = fixed_float(min, name="min", rule="finite")
+        fixed_max = fixed_float(max, name="max", rule="finite")
+        refuse_all_fixed(cls, fixed_min, fixed_max)
         x = checked_float64(value)
-        low, high = fixed_or(lower, x.min(), "finite"), fixed_or(upper, x.max(), "finite")
+        low, high = fixed_or_estimated(fixed_min, x.min(), "finite"), fixed_or_estimated(fixed_max, x.max(), "finite")
         support, outside_support = "finite", None
-        if lower is not None:
-            support, outside_support = f"finite and at least {lower}", x < lower
-        elif upper is not None:
-            support, outside_support = f"finite and at most {upper}", x > upper
+        if fixed_min is not None:
+            support, outside_support = f"finite and at least {fixed_min}", x < fixed_min
+        elif fixed_max is not None:
+            support, outside_support = f"finite and at most {fixed_max}", x > fixed_max
         return fit_struct(
             cls,
             x,

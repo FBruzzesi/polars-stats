@@ -16,7 +16,7 @@ from polars_stats.distributions._fit import (
     deviations,
     fit_struct,
     fixed_float,
-    fixed_or,
+    fixed_or_estimated,
     refuse_all_fixed,
     root_mean_square,
 )
@@ -99,13 +99,13 @@ class Normal(ContinuousDistribution):
         sigma = fixed_float(sigma, name="sigma", rule="positive")
         refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
-        center = fixed_or(mu, x.drop_nulls().mean(), "finite")
+        center = fixed_or_estimated(mu, x.drop_nulls().mean(), "finite")
         deviation = deviations(x, center.value)
         spread = deviation.std(ddof=0) if mu is None else root_mean_square(deviation)
         return fit_struct(
             cls,
             x,
-            {"mu": center, "sigma": fixed_or(sigma, spread, "positive")},
+            {"mu": center, "sigma": fixed_or_estimated(sigma, spread, "positive")},
             support="finite",
             # The root of the smallest normal float: below it the variance is subnormal and has lost digits.
             usable=spread >= 2.0**-511 if sigma is None else None,

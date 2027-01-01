@@ -15,8 +15,8 @@ from polars_stats.distributions._fit import (
     checked_float64,
     fit_sample,
     fit_struct,
+    fixed_estimate,
     fixed_float,
-    given,
     refuse_all_fixed,
 )
 
@@ -103,7 +103,7 @@ class Weibull(ContinuousDistribution):
         return fit_struct(
             cls,
             x,
-            {"shape": given(shape), "scale": (estimated_scale, "positive")},
+            {"shape": fixed_estimate(shape), "scale": (estimated_scale, "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             # At any other shape, the density at 0 is 0 or infinite.

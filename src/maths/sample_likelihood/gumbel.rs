@@ -14,7 +14,7 @@ pub(crate) fn gumbel(sample: &[f64]) -> Estimate<2> {
 /// `[shape, scale]`: [`gumbel`] on `-ln x`. A sample that holds a `0` has no estimate.
 pub(crate) fn weibull(sample: &[f64]) -> Estimate<2> {
     let max = sample.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let distances = sample.iter().map(|&x| ln_fall(max, x));
+    let distances = sample.iter().map(|&x| ln_quotient_near_one(max, x));
     Ok(decay(distances.collect())?
         .map(|Decay { rate, mean_decay }| [rate, scale_exp(max, mean_decay.ln() / rate)]))
 }
@@ -27,16 +27,19 @@ pub(crate) fn gumbel_at_loc(sample: &[f64], loc: f64) -> Estimate<2> {
 
 /// `[shape, scale]` at a known `scale`: [`gumbel_at_loc`] on `-ln x`. A sample that holds a `0` has no estimate.
 pub(crate) fn weibull_at_scale(sample: &[f64], scale: f64) -> Estimate<2> {
-    let deviations = sample.iter().map(|&x| ln_fall(scale, x)).collect();
+    let deviations = sample
+        .iter()
+        .map(|&x| ln_quotient_near_one(scale, x))
+        .collect();
     Ok(rate_from_deviations(deviations)?.map(|rate| [rate, scale]))
 }
 
-/// `ln(from / to)`, whose digits survive where the two are close.
-fn ln_fall(from: f64, to: f64) -> f64 {
-    if to < 0.5 * from || to > 2.0 * from {
-        ln_quotient(from, to)
+/// [`ln_quotient`], which also keeps the digits of `a - b` where the two are close.
+fn ln_quotient_near_one(a: f64, b: f64) -> f64 {
+    if b < 0.5 * a || b > 2.0 * a {
+        ln_quotient(a, b)
     } else {
-        -((to - from) / from).ln_1p()
+        -((b - a) / a).ln_1p()
     }
 }
 

@@ -381,11 +381,10 @@ const MAX_FIXED_POINT_STEPS: usize = 100;
 
 const SETTLED_FIXED_POINT_STEP: f64 = 1e-14;
 
-/// The maximum that [`t_location_scale`] finds, for a `dof` so large that it is next to the normal limit.
+/// The maximum that [`t_location_scale`] finds, for a `dof` next to the normal limit, where it starts.
 ///
-/// It starts there and replaces `(loc, scale)` by the mean and the deviation under the weights
-/// `(dof + 1) / (dof + z^2)`, which always climbs. What is left of an error is at most the largest
-/// `z^2 / (dof + z^2)`, and at the maximum no `z^2` with its weight exceeds the number of values.
+/// Each step takes the mean and the deviation under the weights `(dof + 1) / (dof + z^2)`, which always climbs and leaves
+/// at most the largest `z^2 / (dof + z^2)` of an error. At the maximum no weighted `z^2` exceeds the number of values.
 fn near_normal_location_scale(values: &[f64], dof: f64) -> Result<LocationScale, Unsettled> {
     let inverse_dof = dof.recip();
     let mut at = TProfile::normal(values).at;
@@ -419,8 +418,12 @@ fn has_collapsing_scale(occurrences: usize, size: usize, dof: f64) -> bool {
     occurrences as f64 >= dof * (size - occurrences) as f64 * (1.0 - 4.0 * f64::EPSILON)
 }
 
-/// Within this factor of `1`, `dof` keeps the terms of [`t_scale`] in `f64`. Past it, the solution no longer depends on it.
+/// Within this factor of `1`, `dof` keeps the terms of [`t_scale`] in `f64`. Past it, the scale no longer depends on it.
 const EXTREME_DOF: f64 = 1e290;
+
+/// From this `dof` on, [`t_scale`] starts at the root mean square of the distances. Below it, a few far values dominate
+/// that mean, and the geometric one is closer to the scale.
+const RMS_SEED_FROM_DOF: f64 = 2.0;
 
 /// Stands in for `u` in [`t_scale`] where a value equals `loc` or the square overflows.
 const LARGEST_U: f64 = 1e300;
@@ -428,10 +431,9 @@ const LARGEST_U: f64 = 1e300;
 /// The scale that maximises the `t` likelihood at `dof` and `loc`. With `u = (scale / (x - loc))^2` and `i = 1 / dof`, it
 /// solves `sum((1 - u) / (i + u)) = 0`.
 ///
-/// A term falls from `dof`, far from `loc`, to `-1`, next to it. Those limits cancel where `dof / (dof + 1)` of the values
-/// are next to `loc`, so they are summed exactly, apart from the distance of each term to its limit. What is solved is
-/// that the positive and the negative parts are equal, as `ln(negative / positive) = 0`, whose slope in `ln scale` is
-/// between `1` and `4`.
+/// A term falls from `dof`, far from `loc`, to `-1`, next to it. Where `dof / (dof + 1)` of the values are next to `loc`,
+/// those limits cancel, so they are summed exactly and apart from the distance of each term to its limit. The solve is on
+/// `ln(negative / positive)` of the two signs, whose slope in `ln scale` is between `1` and `4`.
 fn t_scale(sample: &[f64], dof: f64, loc: f64) -> Result<Option<f64>, Unsettled> {
     let mut distances: Vec<f64> = sample.iter().map(|x| (x - loc).abs()).collect();
     let largest = distances.iter().copied().fold(0.0, f64::max);
@@ -450,7 +452,12 @@ fn t_scale(sample: &[f64], dof: f64, loc: f64) -> Result<Option<f64>, Unsettled>
     let inverse_dof = dof.recip();
     let size = size as f64;
     let copies_of_loc = copies_of_loc as f64;
-    let [mean_square] = means(&distances, |d| [d * d]);
+    let seed = if dof < RMS_SEED_FROM_DOF {
+        ln_product(&distances, |d| if d == 0.0 { 1.0 } else { d }) / (size - copies_of_loc)
+    } else {
+        let [mean_square] = means(&distances, |d| [d * d]);
+        0.5 * mean_square.ln()
+    };
     // Every distance is at most `1`, and the ones that are not `0` are at least `smallest`.
     let smallest = distances
         .iter()
@@ -459,9 +466,9 @@ fn t_scale(sample: &[f64], dof: f64, loc: f64) -> Result<Option<f64>, Unsettled>
         .fold(1.0, f64::min);
     let spare_share = (size - copies_of_loc - copies_of_loc * inverse_dof) / size;
     let lowest = smallest.ln() + 0.5 * spare_share.ln();
-    let ln_scale = bracketed_newton(0.5 * mean_square.ln(), lowest, 0.0, |ln_scale| {
+    let ln_scale = bracketed_newton(seed, lowest, 0.0, |ln_scale| {
         let scale = ln_scale.exp();
-        let [far, below_dof, below_dof_slope, above_minus_one, above_minus_one_slope] =
+        let [far_count, far_shortfall, far_slope, near_excess, near_slope] =
             sums(&distances, |d| {
                 let u = (scale / d).powi(2).min(LARGEST_U);
                 let weight = (inverse_dof + u).recip();
@@ -477,11 +484,11 @@ fn t_scale(sample: &[f64], dof: f64, loc: f64) -> Result<Option<f64>, Unsettled>
                     is_near * weight * share,
                 ]
             });
-        let limits = dof.mul_add(far, far - size);
-        let positive = (1.0 + inverse_dof) * above_minus_one + limits.max(0.0);
-        let negative = (1.0 + dof) * below_dof + (-limits).max(0.0);
-        let slope = (1.0 + dof) * below_dof_slope / negative
-            + (1.0 + inverse_dof) * above_minus_one_slope / positive;
+        let limit_sum = dof.mul_add(far_count, far_count - size);
+        let positive = (1.0 + inverse_dof) * near_excess + limit_sum.max(0.0);
+        let negative = (1.0 + dof) * far_shortfall + (-limit_sum).max(0.0);
+        let slope =
+            (1.0 + dof) * far_slope / negative + (1.0 + inverse_dof) * near_slope / positive;
         (ln_quotient(negative, positive), 2.0 * slope)
     });
     Ok(Some(largest * settled(ln_scale)?.exp()))

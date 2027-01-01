@@ -8,8 +8,8 @@ from polars_stats.distributions._fit import (
     checked_float64,
     fit_sample,
     fit_struct,
+    fixed_estimate,
     fixed_float,
-    given,
     refuse_all_fixed,
 )
 
@@ -61,7 +61,7 @@ class NegativeBinomial(DiscreteDistribution):
     ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
-        ``r`` is solved numerically, and ``p`` is ``r / (r + mean(x))``.
+        ``p`` is ``r / (r + mean(x))``, and an ``r`` that is not given is solved numerically.
 
         Arguments:
             value: A numeric column. Nulls are dropped, and a value that is not an integer ``>= 0`` raises
@@ -98,7 +98,7 @@ class NegativeBinomial(DiscreteDistribution):
         return fit_struct(
             cls,
             x,
-            {"r": given(r), "p": (r / (x.drop_nulls().mean() + r), "positive_probability")},
+            {"r": fixed_estimate(r), "p": (r / (x.drop_nulls().mean() + r), "positive_probability")},
             support="an integer >= 0",
             outside_support=x.abs().floor() != x,
             strict=strict,

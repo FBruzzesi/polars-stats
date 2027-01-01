@@ -15,7 +15,7 @@ from polars_stats.distributions._fit import (
     deviations,
     fit_struct,
     fixed_float,
-    fixed_or,
+    fixed_or_estimated,
     refuse_all_fixed,
 )
 
@@ -94,12 +94,12 @@ class Laplace(ContinuousDistribution):
         scale = fixed_float(scale, name="scale", rule="positive")
         refuse_all_fixed(cls, loc, scale)
         x = checked_float64(value)
-        center = fixed_or(loc, x.median(), "finite")
+        center = fixed_or_estimated(loc, x.median(), "finite")
         spread = deviations(x, center.value).abs().mean()
         return fit_struct(
             cls,
             x,
-            {"loc": center, "scale": fixed_or(scale, spread, "positive")},
+            {"loc": center, "scale": fixed_or_estimated(scale, spread, "positive")},
             support="finite",
             strict=strict,
             diagnostics=diagnostics,

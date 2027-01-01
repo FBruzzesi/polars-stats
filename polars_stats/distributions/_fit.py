@@ -93,10 +93,7 @@ _RULES: dict[ParameterRule, tuple[Callable[[float], bool], str]] = {
 
 
 def fixed_float(value: FixedFloat | None, *, name: str, rule: ParameterRule) -> float | None:
-    """The value that the caller fixed `name` at, or `None`.
-
-    Checked here, because `fit_struct` answers null where a rule refuses a parameter.
-    """
+    """The value of a fixed parameter, checked here because `fit_struct` answers null where a rule refuses one."""
     if value is None:
         return None
     if (number := scalar_float(value)) is None:
@@ -136,19 +133,19 @@ def refuse_all_fixed(distribution: type[_UnivariateDistribution], *parameters: f
         raise ValueError(msg)
 
 
-def literal(fixed: float) -> pl.Expr:
+def fixed_literal(fixed: float) -> pl.Expr:
     """A fixed parameter in the dtype of its field."""
     return pl.lit(fixed, dtype=pl.Int64() if isinstance(fixed, int) else pl.Float64())
 
 
-def given(fixed: float) -> Estimate:
-    """A fixed parameter, without a rule so that it is returned as given."""
-    return Estimate(literal(fixed), None)
+def fixed_estimate(fixed: float) -> Estimate:
+    """A fixed parameter. It has no rule, so `fit_struct` returns it as given."""
+    return Estimate(fixed_literal(fixed), None)
 
 
-def fixed_or(fixed: float | None, estimate: pl.Expr, rule: ParameterRule | None) -> Estimate:
-    """`fixed` where the caller gave it, or else `estimate`."""
-    return Estimate(estimate, rule) if fixed is None else given(fixed)
+def fixed_or_estimated(fixed: float | None, estimate: pl.Expr, rule: ParameterRule | None) -> Estimate:
+    """`estimate` under its rule, unless the caller fixed the parameter."""
+    return Estimate(estimate, rule) if fixed is None else fixed_estimate(fixed)
 
 
 def root_mean_square(deviation: pl.Expr) -> pl.Expr:
@@ -213,7 +210,7 @@ def digamma_equation(fixed_name: str, fixed: float, *, digamma: pl.Expr) -> Like
 
 def beta_shape_equation(fixed_name: Literal["a", "b"], fixed: float, *, mean_log: pl.Expr) -> LikelihoodEquations:
     """For the other shape, from the mean logarithm of `x` at a fixed `b`, or of `1 - x` at a fixed `a`."""
-    return LikelihoodEquations("beta_shape", ("a", "b"), (mean_log, literal(fixed)), {fixed_name: fixed})
+    return LikelihoodEquations("beta_shape", ("a", "b"), (mean_log, fixed_literal(fixed)), {fixed_name: fixed})
 
 
 def _with_diagnostics(distribution: DistributionName, x: pl.Expr, fit: pl.Expr) -> pl.Expr:

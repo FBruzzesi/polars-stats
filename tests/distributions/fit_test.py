@@ -282,13 +282,6 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
         assert tuple(params) == expected[name]
 
 
-@every_fit
-def test_a_fixed_parameter_comes_back_as_given(spec: DistSpec, case: FitCase) -> None:
-    fields = dict(zip(_field_names(spec, case), _estimate(case, case.sample), strict=True))
-    fixed = _fixed(case.fit)
-    assert {name: fields[name] for name in fixed} == fixed
-
-
 @every_float_fit
 @either_strict
 @either_engine
@@ -1033,6 +1026,13 @@ every_fixed_fit = pytest.mark.parametrize(("spec", "case"), _FIXED_FITS.values()
 
 
 @every_fixed_fit
+def test_a_fixed_parameter_comes_back_as_given(spec: DistSpec, case: FitCase) -> None:
+    fields = dict(zip(_field_names(spec, case), _estimate(case, case.sample), strict=True))
+    fixed = _fixed(case.fit)
+    assert {name: fields[name] for name in fixed} == fixed
+
+
+@every_fixed_fit
 def test_a_fixed_value_that_is_not_a_number_raises(spec: DistSpec, case: FitCase) -> None:
     fixed = _fixed(case.fit)
     for name in fixed:
@@ -1179,8 +1179,9 @@ def test_a_shape_of_one_is_an_exponential() -> None:
         (partial(Weibull.fit, shape=200.0), [1e-200, 2e-200], (200.0, 2e-200 * 0.5 ** (1 / 200))),
         (partial(Gumbel.fit, scale=1.0), [-1e4, 1e4], (-1e4 + math.log(2), 1.0)),
         (partial(Gumbel.fit, scale=1.0), [1e4, 1e4], (1e4, 1.0)),
+        (partial(Pareto.fit, scale=1e-300), [1e300, 1e300], (1e-300, 1 / (600 * math.log(10)))),
     ],
-    ids=["weibull-large", "weibull-small", "gumbel-far-below-zero", "gumbel-constant"],
+    ids=["weibull-large", "weibull-small", "gumbel-far-below-zero", "gumbel-constant", "pareto-ratio-past-float64"],
 )
 def test_a_closed_form_keeps_its_digits_at_extreme_scales(
     fit: Fit, x: list[float], expected: tuple[float, float]
@@ -1239,6 +1240,13 @@ def test_a_solve_beside_a_fixed_parameter_is_exact(name: str) -> None:
     fixed = set(_fixed(fit).values())
     got = [value for x in samples for value in _fit_row(fit, x) if value not in fixed]
     assert got == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+def test_a_value_above_half_has_an_estimate_only_beside_a_fixed_dof() -> None:
+    """The likelihood of this sample has a local maximum, so only the rule refuses it."""
+    x = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.8, -2.0, -2.1, -4.3]
+    assert _fit_row(StudentsT.fit, x) == (None, None, None)
+    assert None not in _fit_row(partial(StudentsT.fit, dof=4.0), x)
 
 
 @pytest.mark.parametrize(
@@ -1311,6 +1319,12 @@ def test_weibull_is_gumbel_on_the_negated_logarithms_beside_a_fixed_parameter() 
     x = [1.5, 0.25, 3.0, 2.0, 0.75]
     _, scale = _fit_row(partial(Gumbel.fit, loc=0.0), [-math.log(value / 3.0) for value in x])
     assert _fit_row(partial(Weibull.fit, scale=3.0), x) == pytest.approx((1 / scale, 3.0), rel=1e-14, abs=0.0)
+
+
+def test_weibull_solves_where_the_ratio_to_the_scale_leaves_float64() -> None:
+    """Oracled by `mpmath`."""
+    got = _fit_row(partial(Weibull.fit, scale=1e-300), [1e300, 2e300])
+    assert got == pytest.approx((0.0005835931221522893, 1e-300), rel=1e-14, abs=0.0)
 
 
 @pytest.mark.parametrize("size", [3, 5, 200])
@@ -1393,6 +1407,16 @@ def test_many_degrees_of_freedom_settle_on_a_large_group_of_integers(seed: int) 
     frame = pl.DataFrame({"x": np.random.default_rng(seed).poisson(3.0, 500_000).astype(float)})
     _, loc, scale = frame.select(StudentsT.fit("x", dof=1e7)).unnest("x").row(0)
     assert (loc, scale) == pytest.approx(frame.select(Normal.fit("x")).unnest("x").row(0), rel=1e-5, abs=0.0)
+
+
+def test_many_degrees_of_freedom_resist_an_outlier_in_a_larger_group() -> None:
+    """With fewer than 10 degrees of freedom per value, the weight of one value can still change a lot in a step."""
+    x = np.append(np.random.default_rng(0).standard_normal(1_000_000), 1e5)
+    dof, loc, scale = pl.DataFrame({"x": x}).select(StudentsT.fit("x", dof=1e5)).unnest("x").row(0)
+    z = (x - loc) / scale
+    weight = (dof + 1) / (dof + z**2)
+    assert (weight * z).mean() == pytest.approx(0.0, abs=1e-12)
+    assert (weight * z**2).mean() == pytest.approx(1.0, rel=1e-12, abs=0.0)
 
 
 @pytest.mark.parametrize("dof", [1e-3, 1e-10, 1e-300, 5e-324])

@@ -8,9 +8,9 @@ from polars_stats.distributions._fit import (
     checked_float64,
     digamma_equation,
     fit_struct,
+    fixed_estimate,
     fixed_float,
     gamma_equations,
-    given,
     log_gap,
     refuse_all_fixed,
 )
@@ -101,7 +101,7 @@ class InverseGamma(ContinuousDistribution):
         estimates: Estimates | LikelihoodEquations
         usable = None
         if shape is not None:
-            estimates = {"shape": given(shape), "scale": (shape / mean, "positive")}
+            estimates = {"shape": fixed_estimate(shape), "scale": (shape / mean, "positive")}
         elif scale is not None:
             estimates = digamma_equation("scale", scale, digamma=x.log().drop_nulls().mean() * -1.0 + math.log(scale))
         else:

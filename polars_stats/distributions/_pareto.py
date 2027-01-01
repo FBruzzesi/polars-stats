@@ -14,7 +14,7 @@ from polars_stats.distributions._fit import (
     checked_float64,
     fit_struct,
     fixed_float,
-    fixed_or,
+    fixed_or_estimated,
     log_ratio,
     refuse_all_fixed,
 )
@@ -102,7 +102,10 @@ class Pareto(ContinuousDistribution):
         return fit_struct(
             cls,
             x,
-            {"scale": fixed_or(scale, smallest, "positive"), "shape": fixed_or(shape, estimated_shape, "positive")},
+            {
+                "scale": fixed_or_estimated(scale, smallest, "positive"),
+                "shape": fixed_or_estimated(shape, estimated_shape, "positive"),
+            },
             support="positive and finite" if scale is None else f"finite and at least {scale}",
             outside_support=x <= 0 if scale is None else x < scale,
             strict=strict,

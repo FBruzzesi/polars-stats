@@ -18,8 +18,8 @@ from polars_stats.distributions._fit import (
     deviations,
     fit_struct,
     fixed_float,
-    fixed_or,
-    literal,
+    fixed_literal,
+    fixed_or_estimated,
     log_ratio,
     refuse_all_fixed,
     root_mean_square,
@@ -105,13 +105,14 @@ class LogNormal(ContinuousDistribution):
         refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
         center = x.log().drop_nulls().mean()
-        spread = log_ratio(x, x.min()).std(ddof=0)
-        if mu is not None:
-            spread = root_mean_square(deviations(x.log(), literal(mu)))
+        if mu is None:
+            spread = log_ratio(x, x.min()).std(ddof=0)
+        else:
+            spread = root_mean_square(deviations(x.log(), fixed_literal(mu)))
         return fit_struct(
             cls,
             x,
-            {"mu": fixed_or(mu, center, "finite"), "sigma": fixed_or(sigma, spread, "positive")},
+            {"mu": fixed_or_estimated(mu, center, "finite"), "sigma": fixed_or_estimated(sigma, spread, "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,
