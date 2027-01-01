@@ -72,8 +72,8 @@ class Weibull(ContinuousDistribution):
             shape: The shape, if it is known. ``scale`` is then ``mean(x ** shape) ** (1 / shape)``. At ``shape=1`` a
                 ``0`` in the sample is valid, as in ``Exponential``.
             scale: The scale, if it is known. ``shape`` is then solved numerically.
-            strict: Whether a group with no estimate (empty, holding a ``0``, constant with no parameter given, or
-                with every value equal to ``scale``) raises ``ComputeError`` instead of giving null fields.
+            strict: Whether a group with no estimate, such as one that is empty, holds a ``0`` (unless ``shape=1``) or
+                is constant with no parameter given, raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -98,8 +98,9 @@ class Weibull(ContinuousDistribution):
             return fit_sample(cls, value, fixed=(None, scale), strict=strict, diagnostics=diagnostics)
         x = checked_float64(value)
         largest = x.max()
-        # Relative to the largest value, because `x ** shape` can leave `Float64`.
-        estimated_scale = largest * (x / largest).pow(shape).drop_nulls().mean().pow(1 / shape)
+        # Relative to the largest value. Above a shape of 1 a power can leave `Float64`, and below it the ratio can.
+        relative = (x / largest).pow(shape) if shape >= 1 else x.pow(shape) / largest.pow(shape)
+        estimated_scale = largest * relative.drop_nulls().mean().pow(1 / shape)
         return fit_struct(
             cls,
             x,

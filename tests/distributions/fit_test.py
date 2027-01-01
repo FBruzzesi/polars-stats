@@ -59,14 +59,14 @@ if TYPE_CHECKING:
 _NAN = float("nan")
 
 
-def _fixed(fit: Fit) -> dict[str, Any]:
+def _fixed_parameters(fit: Fit) -> dict[str, Any]:
     """The parameters that are given to `fit` instead of being estimated."""
     keywords = fit.keywords if isinstance(fit, partial) else {}
     return {name: pl.select(value).item() for name, value in keywords.items() if name != "diagnostics"}
 
 
 _FITS: dict[str, tuple[DistSpec, FitCase]] = {
-    "-".join((spec.name, *_fixed(case.fit))): (spec, case) for spec, case in FIT_SPECS
+    "-".join((spec.name, *_fixed_parameters(case.fit))): (spec, case) for spec, case in FIT_SPECS
 }
 _BINOMIAL_SPEC, _BINOMIAL_CASE = _FITS["binomial-n"]
 _FITS["binomial-expression-n"] = (_BINOMIAL_SPEC, replace(_BINOMIAL_CASE, fit=partial(Binomial.fit, n=pl.lit(10))))
@@ -294,7 +294,7 @@ def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: E
     for name, size in (("bad", len(case.sample) + 1), ("alone", 1)):
         fields = dict(zip(_field_names(spec, case), got[name], strict=True))
         assert fields.pop("n_obs", size) == size
-        for parameter, value in _fixed(case.fit).items():
+        for parameter, value in _fixed_parameters(case.fit).items():
             assert fields.pop(parameter) == value
         assert all(math.isnan(value) for value in fields.values())
 
@@ -994,33 +994,38 @@ def test_discrete_uniform_refuses_a_value_outside_int64_through_every_field(engi
 
 # Fixed parameters.
 
-_TWO_FREE_PARAMETERS = {
-    spec.cls.__name__: (spec.cls, {name: value for case in spec.fixed_fits for name, value in _fixed(case.fit).items()})
+_EITHER_CAN_BE_FIXED = {
+    spec.cls.__name__: (
+        spec.cls,
+        {name: value for case in spec.fixed_fits for name, value in _fixed_parameters(case.fit).items()},
+    )
     for spec in ALL_SPECS
     if len(spec.parameters) == len(spec.fixed_fits) == 2  # noqa: PLR2004
 }
 """The classes whose parameters can each be fixed, with a valid value for both."""
 
 
-def _call(cls: type[Any], **fixed: object) -> pl.Expr:
+def _untyped_fit(cls: type[Any], **fixed: object) -> pl.Expr:
     """`cls.fit` with keywords that a type checker refuses."""
     expr: pl.Expr = cls.fit("x", **fixed)
     return expr
 
 
-@pytest.mark.parametrize("name", _TWO_FREE_PARAMETERS)
+@pytest.mark.parametrize("name", _EITHER_CAN_BE_FIXED)
 def test_fixing_every_parameter_raises(name: str) -> None:
-    cls, values = _TWO_FREE_PARAMETERS[name]
+    cls, values = _EITHER_CAN_BE_FIXED[name]
     with pytest.raises(ValueError, match=f"{name}.fit: every parameter is fixed"):
-        _call(cls, **values)
-    assert _call(cls, **dict.fromkeys(values)).meta.eq(_call(cls))
+        _untyped_fit(cls, **values)
+    assert _untyped_fit(cls, **dict.fromkeys(values)).meta.eq(_untyped_fit(cls))
 
 
 _SAMPLE_ABOVE_ONE_DOF = (0.1, -0.2, 0.3, 6.0, 0.5, -2.0, 0.8, 1.0, -1.0, -0.6)
 """Whose free `StudentsT` fit has a `dof` that can be fixed alone."""
 
 _FIXED_FITS = {
-    name: (spec, case) for name, (spec, case) in _PLAIN_FITS.items() if _fixed(case.fit) and spec.cls is not Binomial
+    name: (spec, case)
+    for name, (spec, case) in _PLAIN_FITS.items()
+    if _fixed_parameters(case.fit) and spec.cls is not Binomial
 }
 every_fixed_fit = pytest.mark.parametrize(("spec", "case"), _FIXED_FITS.values(), ids=_FIXED_FITS)
 
@@ -1028,17 +1033,17 @@ every_fixed_fit = pytest.mark.parametrize(("spec", "case"), _FIXED_FITS.values()
 @every_fixed_fit
 def test_a_fixed_parameter_comes_back_as_given(spec: DistSpec, case: FitCase) -> None:
     fields = dict(zip(_field_names(spec, case), _estimate(case, case.sample), strict=True))
-    fixed = _fixed(case.fit)
+    fixed = _fixed_parameters(case.fit)
     assert {name: fields[name] for name in fixed} == fixed
 
 
 @every_fixed_fit
 def test_a_fixed_value_that_is_not_a_number_raises(spec: DistSpec, case: FitCase) -> None:
-    fixed = _fixed(case.fit)
+    fixed = _fixed_parameters(case.fit)
     for name in fixed:
         for wrong in (True, "x", pl.col("x"), pl.Series([1.0]), 1 + 0j):
             with pytest.raises(TypeError, match=f"{name} should be an? .*, found"):
-                _call(spec.cls, **{**fixed, name: wrong})
+                _untyped_fit(spec.cls, **{**fixed, name: wrong})
 
 
 def _is_valid(spec: DistSpec, **parameters: float) -> bool:
@@ -1052,17 +1057,17 @@ def _is_valid(spec: DistSpec, **parameters: float) -> bool:
 
 @every_fixed_fit
 def test_a_fixed_value_is_accepted_where_the_constructor_accepts_it(spec: DistSpec, case: FitCase) -> None:
-    fixed = _fixed(case.fit)
+    fixed = _fixed_parameters(case.fit)
     for param in (param for param in spec.parameters if param.name in fixed):
         others = {other.name: 1.0 for other in spec.parameters if other is not param}
         refused = (-(2**63) - 1, 2**63) if param.integer else (_NAN, math.inf, -math.inf)
         for value in refused if param.paired else (*refused, 0.0, -1.0, 2.0):
             keywords = {**fixed, param.name: value}
             if value not in refused and _is_valid(spec, **{**others, param.name: value}):
-                _call(spec.cls, **keywords)
+                _untyped_fit(spec.cls, **keywords)
             else:
                 with pytest.raises(ValueError, match=f"{param.name} must be .*, got "):
-                    _call(spec.cls, **keywords)
+                    _untyped_fit(spec.cls, **keywords)
 
 
 def test_a_fixed_value_names_its_rule() -> None:
@@ -1071,7 +1076,7 @@ def test_a_fixed_value_names_its_rule() -> None:
     with pytest.raises(ValueError, match="mu must be finite, got inf"):
         Normal.fit("x", mu=math.inf)
     with pytest.raises(TypeError, match="min should be an int, found <class 'float'>"):
-        _call(DiscreteUniform, min=1.0)
+        _untyped_fit(DiscreteUniform, min=1.0)
 
 
 @pytest.mark.parametrize("two", [2, 2.0, np.float32(2), np.int64(2)], ids=lambda two: type(two).__name__)
@@ -1090,7 +1095,7 @@ def test_a_parameter_that_cannot_be_fixed_raises() -> None:
         (StudentsT, "scale"),
     ):
         with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
-            _call(cls, **{name: 1.0})
+            _untyped_fit(cls, **{name: 1.0})
 
 
 def test_one_value_is_enough_beside_a_fixed_parameter() -> None:
@@ -1161,7 +1166,7 @@ def test_fixing_a_parameter_at_its_estimate_gives_back_the_others(spec: DistSpec
     sample = _SAMPLE_ABOVE_ONE_DOF if spec.cls is StudentsT else case.sample
     free = dict(zip(_field_names(spec, case), _estimate(spec.fit, sample), strict=True))
     cls: Any = spec.cls
-    fit = partial(cls.fit, **{name: free[name] for name in _fixed(case.fit)})
+    fit = partial(cls.fit, **{name: free[name] for name in _fixed_parameters(case.fit)})
     assert _estimate(replace(case, fit=fit), sample) == pytest.approx(tuple(free.values()), rel=1e-10, abs=0.0)
 
 
@@ -1187,6 +1192,12 @@ def test_a_closed_form_keeps_its_digits_at_extreme_scales(
     fit: Fit, x: list[float], expected: tuple[float, float]
 ) -> None:
     assert _fit_row(fit, x) == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+def test_weibull_counts_a_value_whose_ratio_to_the_largest_underflows() -> None:
+    """At a small shape such a value still moves the scale. Oracled by `mpmath`."""
+    got = _fit_row(partial(Weibull.fit, shape=2**-7), [1e-200, 1e200])
+    assert got == pytest.approx((2**-7, 3.2346799904580487e161), rel=1e-13, abs=0.0)
 
 
 _SPREAD = [(37 * i % 200 + 0.5) / 200 for i in range(200)]
@@ -1237,7 +1248,7 @@ _SOLVED: dict[str, tuple[Fit, Sequence[list[float]], tuple[float, ...]]] = {
 def test_a_solve_beside_a_fixed_parameter_is_exact(name: str) -> None:
     """Oracled by 50-digit `mpmath` solves."""
     fit, samples, expected = _SOLVED[name]
-    fixed = set(_fixed(fit).values())
+    fixed = set(_fixed_parameters(fit).values())
     got = [value for x in samples for value in _fit_row(fit, x) if value not in fixed]
     assert got == pytest.approx(expected, rel=1e-13, abs=0.0)
 
