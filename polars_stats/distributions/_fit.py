@@ -6,16 +6,19 @@ from typing import TYPE_CHECKING, NamedTuple
 import polars as pl
 from polars.plugins import register_plugin_function
 
-from polars_stats.distributions._base import _LIB, _POLARS_VERSION, as_expr
+from polars_stats.distributions._base import _LIB, _MAX_WIRE_INT, _POLARS_VERSION, as_expr, scalar_float, scalar_int
 
 if TYPE_CHECKING:
-    from typing import TypeAlias, TypedDict
+    from collections.abc import Callable, Mapping
+    from typing import Literal, TypeAlias, TypedDict
 
     from polars_stats._typing import (
         DistributionName,
         EquationFamily,
         Estimates,
         FitFunction,
+        FixedFloat,
+        FixedInt,
         IntoExprColumn,
         ParameterRule,
     )
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
     class ParameterKwargs(TypedDict):
         name: str
         rule: ParameterRule | None
+        fixed: float | None
 
     class FitKwargs(TypedDict):
         """What crosses to the `fit_struct` plugin: the Rust `FitKwargs`, field for field."""
@@ -48,6 +52,7 @@ if TYPE_CHECKING:
 
         distribution: DistributionName
         strict: bool
+        fixed: tuple[float | None, ...]
 
 
 _CAN_AGGREGATE_LISTS = _POLARS_VERSION >= (1, 36)
@@ -78,16 +83,91 @@ def constant_n(n: pl.Expr) -> pl.Expr:
     return _row_plugin("constant_n", n.min(), n.max())
 
 
+_RULES: dict[ParameterRule, tuple[Callable[[float], bool], str]] = {
+    "finite": (math.isfinite, "finite"),
+    "positive": (lambda x: 0.0 < x < math.inf, "finite and strictly positive"),
+    "probability": (lambda x: 0.0 <= x <= 1.0, "in [0, 1]"),
+    "positive_probability": (lambda x: 0.0 < x <= 1.0, "in (0, 1]"),
+}
+"""What each rule accepts, read as "must be {description}": the Rust `Rule::accepts` and `Rule::describe`."""
+
+
+def fixed_float(value: FixedFloat | None, *, name: str, rule: ParameterRule) -> float | None:
+    """The value that the caller fixed `name` at, or `None`.
+
+    Checked here, because `fit_struct` answers null where a rule refuses a parameter.
+    """
+    if value is None:
+        return None
+    if (number := scalar_float(value)) is None:
+        msg = f"{name} should be a number (int or float), found {type(value)}"
+        raise TypeError(msg)
+    accepts, description = _RULES[rule]
+    if not accepts(number):
+        msg = f"{name} must be {description}, got {number}"
+        raise ValueError(msg)
+    return number
+
+
+def fixed_int(value: FixedInt | None, *, name: str) -> int | None:
+    """`fixed_float` for an `Int64` parameter."""
+    if value is None:
+        return None
+    if (number := scalar_int(value)) is None:
+        msg = f"{name} should be an int, found {type(value)}"
+        raise TypeError(msg)
+    if not -(2**63) <= number <= _MAX_WIRE_INT:
+        msg = f"{name} must be in [{-(2**63)}, {_MAX_WIRE_INT}], got {number}"
+        raise ValueError(msg)
+    return number
+
+
+class Estimate(NamedTuple):
+    """One entry of `Estimates`."""
+
+    value: pl.Expr
+    rule: ParameterRule | None
+
+
+def refuse_all_fixed(distribution: type[_UnivariateDistribution], *parameters: float | None) -> None:
+    """Raise where the caller fixed every parameter of `distribution`."""
+    if None not in parameters:
+        msg = f"{distribution.__name__}.fit: every parameter is fixed, which leaves nothing to estimate"
+        raise ValueError(msg)
+
+
+def literal(fixed: float) -> pl.Expr:
+    """A fixed parameter in the dtype of its field."""
+    return pl.lit(fixed, dtype=pl.Int64() if isinstance(fixed, int) else pl.Float64())
+
+
+def given(fixed: float) -> Estimate:
+    """A fixed parameter, without a rule so that it is returned as given."""
+    return Estimate(literal(fixed), None)
+
+
+def fixed_or(fixed: float | None, estimate: pl.Expr, rule: ParameterRule | None) -> Estimate:
+    """`fixed` where the caller gave it, or else `estimate`."""
+    return Estimate(estimate, rule) if fixed is None else given(fixed)
+
+
+def root_mean_square(deviation: pl.Expr) -> pl.Expr:
+    """The standard deviation around a fixed center, from its `deviations`."""
+    return deviation.pow(2).mean().sqrt()
+
+
 def deviations(x: pl.Expr, center: pl.Expr) -> pl.Expr:
     """`x - center`, without the nulls. Unlike `x.std()`, its `std` keeps digits where the mean dwarfs the spread."""
     # Cast: before polars 1.30 arithmetic with an aggregate has no dtype in an empty `group_by`.
     return (x - center).cast(pl.Float64()).drop_nulls()
 
 
-def log_ratio(x: pl.Expr, base: pl.Expr) -> pl.Expr:
+def log_ratio(x: pl.Expr, base: pl.Expr | float) -> pl.Expr:
     """`ln(x / base)` for `base <= x`, without the nulls. `x / base` and `ln(x) - ln(base)` lose digits near `base`."""
     excess = ((x - base) / base).cast(pl.Float64())  # Cast as in `deviations`.
-    return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - base.log()).drop_nulls()
+    # Not the `log()` of a literal: with several columns, the streaming engine of some polars versions raises on it.
+    ln_base = base.log() if isinstance(base, pl.Expr) else math.log(base)
+    return pl.when(excess.is_finite()).then(excess.log1p()).otherwise(x.log() - ln_base).drop_nulls()
 
 
 def log_gap(deviation: pl.Expr, ratio: pl.Expr) -> pl.Expr:
@@ -103,9 +183,10 @@ class LikelihoodEquations(NamedTuple):
 
     family: EquationFamily
     parameters: tuple[str, ...]
-    """In the order in which the family's Rust solve returns them."""
+    """In the order of the constructor. The family's Rust solve returns the ones that are not `fixed`, in this order."""
     statistics: tuple[pl.Expr, ...]
     """In the order in which the family's Rust solve reads them."""
+    fixed: Mapping[str, float] = {}
 
 
 def gamma_equations(shape: str, rate: str, *, mean: pl.Expr, gap: pl.Expr) -> LikelihoodEquations:
@@ -123,6 +204,16 @@ def beta_equations(
 ) -> LikelihoodEquations:
     """For `a` and `b`, from the mean and the `log_gap` of `x` and of `1 - x` in a beta sample."""
     return LikelihoodEquations("beta", ("a", "b"), (mean, complement_mean, gap, complement_gap))
+
+
+def digamma_equation(fixed_name: str, fixed: float, *, digamma: pl.Expr) -> LikelihoodEquations:
+    """For the `shape` of a gamma family, from its digamma."""
+    return LikelihoodEquations("digamma", ("shape", fixed_name), (digamma,), {fixed_name: fixed})
+
+
+def beta_shape_equation(fixed_name: Literal["a", "b"], fixed: float, *, mean_log: pl.Expr) -> LikelihoodEquations:
+    """For the other shape, from the mean logarithm of `x` at a fixed `b`, or of `1 - x` at a fixed `a`."""
+    return LikelihoodEquations("beta_shape", ("a", "b"), (mean_log, literal(fixed)), {fixed_name: fixed})
 
 
 def _with_diagnostics(distribution: DistributionName, x: pl.Expr, fit: pl.Expr) -> pl.Expr:
@@ -175,10 +266,13 @@ def fit_struct(  # noqa: PLR0913
     parameters: list[ParameterKwargs]
     if isinstance(estimates, LikelihoodEquations):
         family, inputs = estimates.family, estimates.statistics
-        parameters = [{"name": name, "rule": "positive"} for name in estimates.parameters]
+        parameters = [
+            {"name": name, "rule": None if name in estimates.fixed else "positive", "fixed": estimates.fixed.get(name)}
+            for name in estimates.parameters
+        ]
     else:
         family, inputs = None, tuple(estimate for estimate, _ in estimates.values())
-        parameters = [{"name": name, "rule": rule} for name, (_, rule) in estimates.items()]
+        parameters = [{"name": name, "rule": rule, "fixed": None} for name, (_, rule) in estimates.items()]
     kwargs: FitKwargs = {
         "distribution": distribution.__name__,
         "support": support,
@@ -204,14 +298,22 @@ def fit_struct(  # noqa: PLR0913
     return _with_diagnostics(distribution._distribution_name, x, fit) if diagnostics else fit  # noqa: SLF001
 
 
-def fit_sample(distribution: type[SampleFitted], value: IntoExprColumn, *, strict: bool, diagnostics: bool) -> pl.Expr:
+def fit_sample(
+    distribution: type[SampleFitted],
+    value: IntoExprColumn,
+    *,
+    fixed: tuple[float | None, ...],
+    strict: bool,
+    diagnostics: bool,
+) -> pl.Expr:
     """The result of a `fit` whose solve reads the whole sample at every step, with the contract of `fit_struct`.
 
-    The Rust `SampleFamily` holds the support and the parameters of each class.
+    The Rust `SampleFamily` holds the support and the parameters of each class. `fixed` has one value per parameter of
+    the constructor, in order, and `None` for the ones to estimate.
     """
     x = checked_float64(value)
     name = distribution._distribution_name  # noqa: SLF001
-    kwargs: FitSampleKwargs = {"distribution": name, "strict": strict}
+    kwargs: FitSampleKwargs = {"distribution": name, "strict": strict, "fixed": fixed}
     fit = register_plugin_function(
         plugin_path=_LIB,
         function_name="fit_sample",

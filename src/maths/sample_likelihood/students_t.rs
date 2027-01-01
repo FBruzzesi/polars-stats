@@ -1,12 +1,14 @@
-use super::{ln_product, mean, means, settled, Estimate, Unsettled};
+use super::{ln_product, mean, means, settled, sums, Estimate, Unsettled};
 use crate::maths::elementary::{
-    bracketed_secant, polynomial, standardise, unstandardise, Evaluated,
+    bracketed_newton, bracketed_secant, ln_quotient, polynomial, standardise, unstandardise,
+    Evaluated,
 };
 use crate::maths::stirling::{
     ln_1p_mx_series, stirling_remainder, LN_2PI, LN_2PI_E, STIRLING_FROM,
 };
 
-/// A sample on the scale of its median and median absolute deviation, sorted.
+/// A sample on the scale of its median and median absolute deviation, sorted. Where one value makes up more than half of
+/// the sample, the deviation is the median of the others.
 struct Standardised {
     median: f64,
     deviation: f64,
@@ -19,17 +21,19 @@ struct Standardised {
 const LARGEST_STANDARDISED: f64 = 1e130;
 
 impl Standardised {
-    /// `None` where one value makes up more than half of the sample, which leaves no deviation, or where the
-    /// standardised values leave `f64`.
+    /// `None` where the sample is constant, or where the standardised values leave `f64`.
     fn new(sample: &[f64]) -> Option<Self> {
         let mut values = sample.to_vec();
         values.sort_unstable_by(f64::total_cmp);
         let most_common = values.chunk_by(|a, b| a == b).map(<[f64]>::len).max()?;
-        if 2 * most_common > values.len() {
-            return None;
-        }
         let median = tighter_median(&values);
         let mut deviations: Vec<f64> = values.iter().map(|x| (x - median).abs()).collect();
+        if 2 * most_common > values.len() {
+            deviations.retain(|&deviation| deviation > 0.0);
+        }
+        if deviations.is_empty() {
+            return None;
+        }
         let middle = deviations.len() / 2;
         let (_, &mut deviation, _) = deviations.select_nth_unstable_by(middle, f64::total_cmp);
         if !deviation.is_finite() {
@@ -329,18 +333,158 @@ impl Climb {
 
 /// `[loc, scale]`. The sample has no estimate where one value makes up half of it.
 pub(crate) fn cauchy(sample: &[f64]) -> Estimate<2> {
+    Ok(students_t_at_dof(sample, 1.0)?.map(|[_, loc, scale]| [loc, scale]))
+}
+
+/// `[loc, scale]` at a known `loc`.
+pub(crate) fn cauchy_at_loc(sample: &[f64], loc: f64) -> Estimate<2> {
+    Ok(t_scale(sample, 1.0, loc)?.map(|scale| [loc, scale]))
+}
+
+/// `[dof, loc, scale]` at a known `dof` and `loc`.
+pub(crate) fn students_t_at_dof_and_loc(sample: &[f64], dof: f64, loc: f64) -> Estimate<3> {
+    Ok(t_scale(sample, dof, loc)?.map(|scale| [dof, loc, scale]))
+}
+
+/// `[dof, loc, scale]` at a known `dof >= 1`.
+pub(crate) fn students_t_at_dof(sample: &[f64], dof: f64) -> Estimate<3> {
     let Some(standardised) = Standardised::new(sample) else {
         return Ok(None);
     };
-    if 2 * standardised.most_common >= sample.len() {
+    if has_collapsing_scale(standardised.most_common, sample.len(), dof) {
         return Ok(None);
     }
-    let start = LocationScale {
-        loc: 0.0,
-        ln_scale: 0.0,
+    let values = standardised.values.as_slice();
+    let point = if dof >= NEAR_NORMAL_DOF.max(NEAR_NORMAL_DOF_PER_VALUE * values.len() as f64) {
+        Some(near_normal_location_scale(values, dof)?)
+    } else {
+        let start = LocationScale {
+            loc: 0.0,
+            ln_scale: 0.0,
+        };
+        t_location_scale(values, dof, start)?
     };
-    let point = t_location_scale(&standardised.values, 1.0, start)?;
-    Ok(point.map(|point| standardised.restore(point)))
+    Ok(point.map(|point| {
+        let [loc, scale] = standardised.restore(point);
+        [dof, loc, scale]
+    }))
+}
+
+/// From this `dof` on, rounding hides the curvature that [`t_location_scale`] steps by, `2 / dof` of its unit.
+const NEAR_NORMAL_DOF: f64 = 1e5;
+
+/// From this many degrees of freedom per value, each step of [`near_normal_location_scale`] leaves at most a tenth of the
+/// error.
+const NEAR_NORMAL_DOF_PER_VALUE: f64 = 10.0;
+
+const MAX_FIXED_POINT_STEPS: usize = 100;
+
+const SETTLED_FIXED_POINT_STEP: f64 = 1e-14;
+
+/// The maximum that [`t_location_scale`] finds, for a `dof` so large that it is next to the normal limit.
+///
+/// It starts there and replaces `(loc, scale)` by the mean and the deviation under the weights
+/// `(dof + 1) / (dof + z^2)`, which always climbs. What is left of an error is at most the largest
+/// `z^2 / (dof + z^2)`, and at the maximum no `z^2` with its weight exceeds the number of values.
+fn near_normal_location_scale(values: &[f64], dof: f64) -> Result<LocationScale, Unsettled> {
+    let inverse_dof = dof.recip();
+    let mut at = TProfile::normal(values).at;
+    let mut previous_step = f64::INFINITY;
+    for _ in 0..MAX_FIXED_POINT_STEPS {
+        let scale = at.ln_scale.exp();
+        let [mean_weight, pull, square] = means(values, |x| {
+            let z = (x - at.loc) / scale;
+            let weight = (1.0 + inverse_dof) / (1.0 + inverse_dof * z * z);
+            [weight, weight * z, weight * z * z]
+        });
+        let loc_step = pull / mean_weight;
+        let ln_scale_step = 0.5 * (square - pull * loc_step).ln();
+        at = LocationScale {
+            loc: at.loc + scale * loc_step,
+            ln_scale: at.ln_scale + ln_scale_step,
+        };
+        let step = loc_step.abs().max(ln_scale_step.abs());
+        // A step that does not shrink is the rounding of the means, which grows with the sample.
+        if step < SETTLED_FIXED_POINT_STEP || step > 0.5 * previous_step {
+            return Ok(at);
+        }
+        previous_step = step;
+    }
+    Err(Unsettled)
+}
+
+/// Whether the likelihood grows as `scale` goes to `0` around a value with this many `occurrences`, which it does from a
+/// share of `dof / (dof + 1)`. The margin is the rounding of `dof`, as of a `1.1`, and of the product.
+fn has_collapsing_scale(occurrences: usize, size: usize, dof: f64) -> bool {
+    occurrences as f64 >= dof * (size - occurrences) as f64 * (1.0 - 4.0 * f64::EPSILON)
+}
+
+/// Within this factor of `1`, `dof` keeps the terms of [`t_scale`] in `f64`. Past it, the solution no longer depends on it.
+const EXTREME_DOF: f64 = 1e290;
+
+/// Stands in for `u` in [`t_scale`] where a value equals `loc` or the square overflows.
+const LARGEST_U: f64 = 1e300;
+
+/// The scale that maximises the `t` likelihood at `dof` and `loc`. With `u = (scale / (x - loc))^2` and `i = 1 / dof`, it
+/// solves `sum((1 - u) / (i + u)) = 0`.
+///
+/// A term falls from `dof`, far from `loc`, to `-1`, next to it. Those limits cancel where `dof / (dof + 1)` of the values
+/// are next to `loc`, so they are summed exactly, apart from the distance of each term to its limit. What is solved is
+/// that the positive and the negative parts are equal, as `ln(negative / positive) = 0`, whose slope in `ln scale` is
+/// between `1` and `4`.
+fn t_scale(sample: &[f64], dof: f64, loc: f64) -> Result<Option<f64>, Unsettled> {
+    let mut distances: Vec<f64> = sample.iter().map(|x| (x - loc).abs()).collect();
+    let largest = distances.iter().copied().fold(0.0, f64::max);
+    if !(largest > 0.0 && largest.is_finite()) {
+        return Ok(None);
+    }
+    for d in &mut distances {
+        *d /= largest;
+    }
+    let size = distances.len();
+    let copies_of_loc = distances.iter().filter(|&&d| d == 0.0).count();
+    if has_collapsing_scale(copies_of_loc, size, dof) {
+        return Ok(None);
+    }
+    let dof = dof.clamp(EXTREME_DOF.recip(), EXTREME_DOF);
+    let inverse_dof = dof.recip();
+    let size = size as f64;
+    let copies_of_loc = copies_of_loc as f64;
+    let [mean_square] = means(&distances, |d| [d * d]);
+    // Every distance is at most `1`, and the ones that are not `0` are at least `smallest`.
+    let smallest = distances
+        .iter()
+        .copied()
+        .filter(|&d| d > 0.0)
+        .fold(1.0, f64::min);
+    let spare_share = (size - copies_of_loc - copies_of_loc * inverse_dof) / size;
+    let lowest = smallest.ln() + 0.5 * spare_share.ln();
+    let ln_scale = bracketed_newton(0.5 * mean_square.ln(), lowest, 0.0, |ln_scale| {
+        let scale = ln_scale.exp();
+        let [far, below_dof, below_dof_slope, above_minus_one, above_minus_one_slope] =
+            sums(&distances, |d| {
+                let u = (scale / d).powi(2).min(LARGEST_U);
+                let weight = (inverse_dof + u).recip();
+                let share = u * weight;
+                // Masks, because a branch here costs three times as much.
+                let is_far = f64::from(u < inverse_dof);
+                let is_near = 1.0 - is_far;
+                [
+                    is_far,
+                    is_far * share,
+                    is_far * share * inverse_dof * weight,
+                    is_near * weight,
+                    is_near * weight * share,
+                ]
+            });
+        let limits = dof.mul_add(far, far - size);
+        let positive = (1.0 + inverse_dof) * above_minus_one + limits.max(0.0);
+        let negative = (1.0 + dof) * below_dof + (-limits).max(0.0);
+        let slope = (1.0 + dof) * below_dof_slope / negative
+            + (1.0 + inverse_dof) * above_minus_one_slope / positive;
+        (ln_quotient(negative, positive), 2.0 * slope)
+    });
+    Ok(Some(largest * settled(ln_scale)?.exp()))
 }
 
 /// The likelihood of a `t` distribution at `dof = 1 / inverse_dof`, maximised over `(loc, scale)`.
@@ -508,6 +652,9 @@ pub(crate) fn students_t(sample: &[f64]) -> Estimate<3> {
     let Some(standardised) = Standardised::new(sample) else {
         return Ok(None);
     };
+    if 2 * standardised.most_common > sample.len() {
+        return Ok(None);
+    }
     let best = best_t_profile(&standardised)?;
     Ok(best.map(|best| {
         let [loc, scale] = standardised.restore(best.at);

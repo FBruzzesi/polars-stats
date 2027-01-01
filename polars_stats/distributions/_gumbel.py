@@ -11,12 +11,19 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import fit_sample
+from polars_stats.distributions._fit import (
+    checked_float64,
+    fit_sample,
+    fit_struct,
+    fixed_float,
+    given,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 class Gumbel(ContinuousDistribution):
@@ -44,7 +51,15 @@ class Gumbel(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        loc: FixedFloat | None = None,
+        scale: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``scale`` solves ``scale = mean(x) - sum(x * w) / sum(w)`` for ``w = exp(-x / scale)``, and ``loc`` is
@@ -53,8 +68,11 @@ class Gumbel(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
                 the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty or constant) raises ``ComputeError`` instead of giving null
-                fields.
+            loc: The location, if it is known. ``scale`` then solves ``scale = mean(d * (1 - exp(-d / scale)))`` for
+                ``d = x - loc``.
+            scale: The scale, if it is known. ``loc`` is then ``-scale * log(mean(exp(-x / scale)))``.
+            strict: Whether a group with no estimate (empty, constant with no parameter given, or with every value
+                equal to ``loc``) raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -72,7 +90,23 @@ class Gumbel(ContinuousDistribution):
             │ b      ┆ 22.578963 ┆ 21.325125 │
             └────────┴───────────┴───────────┘
         """
-        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
+        loc = fixed_float(loc, name="loc", rule="finite")
+        scale = fixed_float(scale, name="scale", rule="positive")
+        refuse_all_fixed(cls, loc, scale)
+        if scale is None:
+            return fit_sample(cls, value, fixed=(loc, None), strict=strict, diagnostics=diagnostics)
+        x = checked_float64(value)
+        smallest = x.min()
+        # Relative to the smallest value, because `exp(-x / scale)` can leave `Float64`.
+        estimated_loc = smallest - ((x - smallest) / -scale).exp().drop_nulls().mean().log() * scale
+        return fit_struct(
+            cls,
+            x,
+            {"loc": (estimated_loc, "finite"), "scale": given(scale)},
+            support="finite",
+            strict=strict,
+            diagnostics=diagnostics,
+        )
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

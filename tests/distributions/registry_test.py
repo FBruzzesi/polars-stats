@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import inspect
 import math
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 import polars as pl
 import pytest
@@ -54,6 +54,9 @@ def _exported_distributions() -> dict[str, type[_UnivariateDistribution]]:
 
 EXPORTED = _exported_distributions()
 SPEC_NAMES = frozenset(spec.name for spec in ALL_SPECS)
+
+_NOT_PARAMETERS = {"strict", "diagnostics"}
+"""The keywords of `fit` that do not fix a parameter."""
 
 _REGIMES: tuple[Regime, ...] = get_args(Regime)
 """Read off `Regime` rather than restated, so a seventh spelling cannot be added uncovered."""
@@ -222,3 +225,12 @@ def test_recorded_sample_dtype_matches_the_plugin(spec: DistSpec, dist: _Univari
     `sample_test.py` / `samples_test.py` agree with the registry instead of with the code."""
     got = pl.DataFrame({"_": range(4)}).select(z=dist.sample(seed=0)).schema["z"]
     assert got == spec.sample_dtype, f"{spec.name}: sample returns {got}, registry records {spec.sample_dtype}"
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda spec: spec.name)
+def test_every_parameter_that_fit_can_fix_has_a_fixed_fit(spec: DistSpec) -> None:
+    cls: Any = spec.cls
+    signature = inspect.signature(cls.fit)
+    keywords = {param.name for param in signature.parameters.values() if param.kind is param.KEYWORD_ONLY}
+    fixed = {name for case in spec.fixed_fits for name in getattr(case.fit, "keywords", {})}
+    assert fixed == keywords - _NOT_PARAMETERS

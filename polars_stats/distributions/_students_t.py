@@ -14,10 +14,10 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import fit_sample
+from polars_stats.distributions._fit import fit_sample, fixed_float
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 _MEAN_DEFINED_ABOVE = 1
 """The largest `dof` with no mean."""
@@ -65,7 +65,15 @@ class StudentsT(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(dof=scalar_float(dof), loc=scalar_float(loc), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        dof: FixedFloat | None = None,
+        loc: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         The likelihood has no global maximum: for a small enough ``dof``, it grows without bound as ``scale`` goes to
@@ -75,10 +83,14 @@ class StudentsT(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinite value raises ``ComputeError``. A ``NaN`` makes
                 the estimates ``NaN``.
+            dof: The degrees of freedom, if they are known: at least ``1``, or any positive number beside a fixed
+                ``loc``. The estimate is then the global maximum.
+            loc: The location, if it is known. It can be fixed only together with ``dof``.
             strict: Whether to raise ``ComputeError`` on a group with no estimate, instead of giving null fields. Such a
                 group has no local maximum, or none as likely as the limit ``dof = inf``. The second is common on data
                 that looks normal: use ``Normal.fit`` there. A group that is empty, has two values, or repeats one value
-                in more than half of its rows has no estimate either.
+                in more than half of its rows has no estimate either. With ``dof`` fixed, a group has none only where
+                one value (or ``loc``, if it is fixed) makes up at least ``dof / (dof + 1)`` of it.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -101,7 +113,15 @@ class StudentsT(ContinuousDistribution):
             │ b      ┆ 0.538226 ┆ 10.643648 ┆ 0.52266  │
             └────────┴──────────┴───────────┴──────────┘
         """
-        return fit_sample(cls, value, strict=strict, diagnostics=diagnostics)
+        dof = fixed_float(dof, name="dof", rule="positive")
+        loc = fixed_float(loc, name="loc", rule="finite")
+        if loc is not None and dof is None:
+            msg = f"{cls.__name__}.fit: loc can be fixed only together with dof"
+            raise ValueError(msg)
+        if dof is not None and dof < 1 and loc is None:
+            msg = f"{cls.__name__}.fit: dof must be at least 1 unless loc is fixed too, got {dof}"
+            raise ValueError(msg)
+        return fit_sample(cls, value, fixed=(dof, loc, None), strict=strict, diagnostics=diagnostics)
 
     @property
     def _param_exprs(self) -> tuple[pl.Expr, ...]:

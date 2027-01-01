@@ -18,8 +18,8 @@ use crate::distributions::weibull::WeibullParams;
 use crate::distributions::{
     align_inputs, coerce_f64, coerce_f64_owned, coerce_i64, ParamDomain, Rule, ScalarParams,
 };
-use crate::maths::likelihood::{gamma_shape, inverse_digamma, BetaStatistics};
-use crate::maths::sample_likelihood::{self, Unsettled};
+use crate::maths::likelihood::{beta_shape, gamma_shape, inverse_digamma, BetaStatistics};
+use crate::maths::sample_likelihood::{self, Estimate, Unsettled};
 use crate::maths::stirling::scaled_ln_1p_mx;
 
 /// The input as `Float64` behind the dtype gate every plugin applies, for polars arithmetic on a raw column.
@@ -80,10 +80,14 @@ enum EquationFamily {
     ChiSquared,
     /// `a` and `b` from the fields of [`BetaStatistics`], in order.
     Beta,
+    /// `shape` from `digamma(shape)`.
+    Digamma,
+    /// One shape from `mean(ln x)` and the other shape, or its mirror image from `mean(ln(1 - x))`.
+    BetaShape,
 }
 
 impl EquationFamily {
-    /// One column per parameter, `NaN` where the statistics have no solution.
+    /// One column per parameter that is not fixed, `NaN` where the statistics have no solution.
     fn solve(self, distribution: &str, statistics: &[Series]) -> PolarsResult<Vec<Series>> {
         match self {
             Self::Gamma => solve_groups(distribution, statistics, |[mean, log_gap]| {
@@ -115,6 +119,12 @@ impl EquationFamily {
                     is_solvable.then(|| statistics.shapes())
                 },
             ),
+            Self::Digamma => solve_groups(distribution, statistics, |[digamma]| {
+                digamma.is_finite().then(|| [inverse_digamma(digamma)])
+            }),
+            Self::BetaShape => solve_groups(distribution, statistics, |[mean_ln, other]| {
+                is_positive(-mean_ln).then(|| [beta_shape(-mean_ln, other)])
+            }),
         }
     }
 }
@@ -204,17 +214,19 @@ struct Parameter {
     name: String,
     /// `None` leaves the value as given: its dtype, and also beside a `NaN`.
     rule: Option<Rule>,
+    /// The value of a parameter that the equations do not solve for. It has no rule.
+    fixed: Option<f64>,
 }
 
 fn fit_struct_output(inputs: &[Field], kwargs: FitKwargs) -> PolarsResult<Field> {
     let fields = kwargs
         .parameters
         .iter()
-        .zip(&inputs[3..])
-        .map(|(parameter, input)| {
-            let dtype = match parameter.rule {
-                Some(_) => DataType::Float64,
-                None => input.dtype().clone(),
+        .enumerate()
+        .map(|(i, parameter)| {
+            let dtype = match (parameter.rule, kwargs.equations) {
+                (None, None) => inputs[3 + i].dtype().clone(),
+                _ => DataType::Float64,
             };
             Field::new(parameter.name.as_str().into(), dtype)
         })
@@ -242,7 +254,20 @@ fn fit_struct(inputs: &[Series], kwargs: FitKwargs) -> PolarsResult<Series> {
     }
 
     let estimates = match kwargs.equations {
-        Some(equations) => equations.solve(&kwargs.distribution, &inputs[3..])?,
+        Some(equations) => {
+            let mut solved = equations
+                .solve(&kwargs.distribution, &inputs[3..])?
+                .into_iter();
+            let groups = has_nan.len();
+            kwargs
+                .parameters
+                .iter()
+                .filter_map(|parameter| match parameter.fixed {
+                    Some(fixed) => Some(Series::new(PlSmallStr::EMPTY, vec![fixed; groups])),
+                    None => solved.next(),
+                })
+                .collect()
+        },
         None => inputs[3..].to_vec(),
     };
 
@@ -291,8 +316,9 @@ enum SampleFamily {
     Weibull,
 }
 
-/// The estimates in the order of the constructor, `None` where the sample has none.
-type Solve = fn(&[f64]) -> Result<Option<Vec<f64>>, Unsettled>;
+/// The parameters in the order of the constructor, `None` where the sample has no estimate. From the sample, and the
+/// value of each parameter that is not estimated.
+type Solve = fn(&[f64], &[Option<f64>]) -> Result<Option<Vec<f64>>, Unsettled>;
 
 /// How [`fit_sample`] reads a sample of one distribution.
 struct SampleEstimator {
@@ -304,6 +330,14 @@ struct SampleEstimator {
     solve: Solve,
 }
 
+/// An estimate in the form that [`Solve`] gives for any number of parameters.
+fn parameters<const N: usize>(estimate: Estimate<N>) -> Result<Option<Vec<f64>>, Unsettled> {
+    Ok(estimate?.map(Vec::from))
+}
+
+/// The panic of a solve on a combination of fixed parameters that has none.
+const REFUSED: &str = "`fit` in Python refuses this combination of fixed parameters";
+
 impl SampleFamily {
     fn estimator(self) -> SampleEstimator {
         match self {
@@ -312,42 +346,71 @@ impl SampleFamily {
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &CauchyParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::cauchy(sample)?.map(Vec::from)),
+                solve: |sample, fixed| match *fixed {
+                    [None, None] => parameters(sample_likelihood::cauchy(sample)),
+                    [Some(loc), None] => parameters(sample_likelihood::cauchy_at_loc(sample, loc)),
+                    _ => unreachable!("{REFUSED}"),
+                },
             },
             Self::Gumbel => SampleEstimator {
                 distribution: "Gumbel",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &GumbelParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::gumbel(sample)?.map(Vec::from)),
+                solve: |sample, fixed| match *fixed {
+                    [None, None] => parameters(sample_likelihood::gumbel(sample)),
+                    [Some(loc), None] => parameters(sample_likelihood::gumbel_at_loc(sample, loc)),
+                    _ => unreachable!("{REFUSED}"),
+                },
             },
             Self::NegativeBinomial => SampleEstimator {
                 distribution: "NegativeBinomial",
                 support: "an integer >= 0",
                 in_support: |x| x.is_finite() && x >= 0.0 && x == x.floor(),
                 parameters: &NegativeBinomialParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::negative_binomial(sample)?.map(Vec::from)),
+                solve: |sample, fixed| match *fixed {
+                    [None, None] => parameters(sample_likelihood::negative_binomial(sample)),
+                    [None, Some(p)] => {
+                        parameters(sample_likelihood::negative_binomial_at_p(sample, p))
+                    },
+                    _ => unreachable!("{REFUSED}"),
+                },
             },
             Self::StudentsT => SampleEstimator {
                 distribution: "StudentsT",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &StudentsTParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::students_t(sample)?.map(Vec::from)),
+                solve: |sample, fixed| match *fixed {
+                    [None, None, None] => parameters(sample_likelihood::students_t(sample)),
+                    [Some(dof), None, None] => {
+                        parameters(sample_likelihood::students_t_at_dof(sample, dof))
+                    },
+                    [Some(dof), Some(loc), None] => parameters(
+                        sample_likelihood::students_t_at_dof_and_loc(sample, dof, loc),
+                    ),
+                    _ => unreachable!("{REFUSED}"),
+                },
             },
             Self::Triangular => SampleEstimator {
                 distribution: "Triangular",
                 support: "finite",
                 in_support: f64::is_finite,
                 parameters: &TriangularParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::triangular(sample)?.map(Vec::from)),
+                solve: |sample, _| parameters(sample_likelihood::triangular(sample)),
             },
             Self::Weibull => SampleEstimator {
                 distribution: "Weibull",
                 support: "non-negative and finite",
                 in_support: |x| x.is_finite() && x >= 0.0,
                 parameters: &WeibullParams::DOMAINS,
-                solve: |sample| Ok(sample_likelihood::weibull(sample)?.map(Vec::from)),
+                solve: |sample, fixed| match *fixed {
+                    [None, None] => parameters(sample_likelihood::weibull(sample)),
+                    [None, Some(scale)] => {
+                        parameters(sample_likelihood::weibull_at_scale(sample, scale))
+                    },
+                    _ => unreachable!("{REFUSED}"),
+                },
             },
         }
     }
@@ -355,17 +418,18 @@ impl SampleFamily {
 
 impl SampleEstimator {
     /// The estimates from the values of one group without its nulls, `None` where it has none.
-    fn estimates(&self, sample: &[f64]) -> PolarsResult<Option<Vec<f64>>> {
+    fn estimates(&self, sample: &[f64], fixed: &[Option<f64>]) -> PolarsResult<Option<Vec<f64>>> {
         if !sample.iter().all(|&x| x.is_nan() || (self.in_support)(x)) {
             return Err(outside_support(self.distribution, self.support));
         }
         if sample.iter().any(|x| x.is_nan()) {
-            return Ok(Some(vec![f64::NAN; self.parameters.len()]));
+            let parameters = fixed.iter().map(|value| value.unwrap_or(f64::NAN));
+            return Ok(Some(parameters.collect()));
         }
         if sample.is_empty() {
             return Ok(None);
         }
-        let estimates = (self.solve)(sample).map_err(|Unsettled| {
+        let estimates = (self.solve)(sample, fixed).map_err(|Unsettled| {
             polars_err!(
                 ComputeError:
                 "{}.fit: the solve did not converge on a group of {} values. Clusters of values very far apart next \
@@ -387,6 +451,8 @@ impl SampleEstimator {
 struct FitSampleKwargs {
     distribution: SampleFamily,
     strict: bool,
+    /// One per parameter, `None` where it is estimated.
+    fixed: Vec<Option<f64>>,
 }
 
 fn fit_sample_output(inputs: &[Field], kwargs: FitSampleKwargs) -> PolarsResult<Field> {
@@ -411,7 +477,7 @@ fn fit_sample_output(inputs: &[Field], kwargs: FitSampleKwargs) -> PolarsResult<
 fn fit_sample(inputs: &[Series], kwargs: FitSampleKwargs) -> PolarsResult<Series> {
     let estimator = kwargs.distribution.estimator();
     let sample: Vec<f64> = inputs[0].f64()?.iter().flatten().collect();
-    let estimates = estimator.estimates(&sample)?;
+    let estimates = estimator.estimates(&sample, &kwargs.fixed)?;
     if kwargs.strict && estimates.is_none() {
         return Err(no_estimate(estimator.distribution));
     }

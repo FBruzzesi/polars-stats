@@ -13,10 +13,20 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, fit_struct, log_ratio
+from polars_stats.distributions._fit import (
+    checked_float64,
+    deviations,
+    fit_struct,
+    fixed_float,
+    fixed_or,
+    literal,
+    log_ratio,
+    refuse_all_fixed,
+    root_mean_square,
+)
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 _ROOT_IS_SIGMA_BELOW = 1e-8
@@ -51,7 +61,15 @@ class LogNormal(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(mu=scalar_float(mu), sigma=scalar_float(sigma))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        mu: FixedFloat | None = None,
+        sigma: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``mu`` and ``sigma`` are the mean and the ``ddof=0`` standard deviation of ``ln(x)``.
@@ -59,8 +77,10 @@ class LogNormal(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
                 ``NaN`` makes the estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one or
-                one that holds a ``0``, instead of giving null fields.
+            mu: The mean of ``ln(x)``, if it is known. ``sigma`` is then the root mean square deviation from it.
+            sigma: The standard deviation of ``ln(x)``, if it is known.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one, one that holds
+                a ``0`` or one where every ``ln(x)`` equals ``mu``, instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -80,13 +100,18 @@ class LogNormal(ContinuousDistribution):
             │ b      ┆ 3.226781 ┆ 0.864506 │
             └────────┴──────────┴──────────┘
         """
+        mu = fixed_float(mu, name="mu", rule="finite")
+        sigma = fixed_float(sigma, name="sigma", rule="positive")
+        refuse_all_fixed(cls, mu, sigma)
         x = checked_float64(value)
-        mu = x.log().drop_nulls().mean()
-        sigma = log_ratio(x, x.min()).std(ddof=0)
+        center = x.log().drop_nulls().mean()
+        spread = log_ratio(x, x.min()).std(ddof=0)
+        if mu is not None:
+            spread = root_mean_square(deviations(x.log(), literal(mu)))
         return fit_struct(
             cls,
             x,
-            {"mu": (mu, "finite"), "sigma": (sigma, "positive")},
+            {"mu": fixed_or(mu, center, "finite"), "sigma": fixed_or(sigma, spread, "positive")},
             support="non-negative and finite",
             outside_support=x < 0,
             strict=strict,

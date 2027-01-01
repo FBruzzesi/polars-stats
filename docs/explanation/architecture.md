@@ -122,10 +122,13 @@ Nine plugins belong to no distribution:
   digits on nearly constant data.
 * `fit_struct` turns one row per group into the struct that `fit` returns. Polars aggregations compute the estimates, or
   the few statistics that a likelihood equation with no closed form needs, which the plugin then solves. An aggregation
-  cannot raise, so the plugin also applies the rules for bad data and for groups with no estimate.
+  cannot raise, so the plugin also applies the rules for bad data and for groups with no estimate. A fixed parameter of
+  `fit` arrives as a literal estimate, or as a keyword argument beside an equation, and comes back as given.
 * `fit_sample` does the whole `fit` of `Cauchy`, `Gumbel`, `NegativeBinomial`, `StudentsT`, `Triangular` and `Weibull`,
   under the same rules. No fixed set of statistics determines these estimates: every step of the solve reads the sample
-  again. So this plugin aggregates: polars calls it once per group, with the values of that group.
+  again. So this plugin aggregates: polars calls it once per group, with the values of that group. It gets the fixed
+  parameters as keyword arguments. Where one of them leaves a closed form, as `scale` does for `Gumbel`, `fit` calls
+  `fit_struct` instead.
 
 One plugin per distribution, `<name>_fit_diagnostics`, serves `fit(..., diagnostics=True)`. It takes the sample and the
 struct that `fit` returned, and adds `n_obs` and `log_likelihood` to it. It mentions the fit once, so the fit runs once.

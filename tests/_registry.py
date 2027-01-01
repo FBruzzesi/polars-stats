@@ -230,7 +230,7 @@ class FitCase:
     """What `fit` answers.
 
     Arguments:
-        fit: The bound classmethod. `Binomial` binds its `n` too.
+        fit: The bound classmethod. A parameter that is given rather than estimated is a keyword of a `partial`.
         sample: A sample with an estimate, holding no null.
         outside: Values outside the support, each of which must raise beside `sample` and alone. `inf` is not listed.
         no_estimate: Non-empty samples inside the support with no usable estimate.
@@ -277,6 +277,7 @@ class DistSpec:
             so the record cannot drift from the plugin.
         invalid: Finite out-of-domain parameterisations, every one of which must raise.
         fit: The `fit` contract's data.
+        fixed_fits: The same with one or more parameters fixed, one per combination that `fit` accepts.
         integration_bounds: `(lo, hi)` over which the pdf integrates to ~1 (continuous only);
             the normal is truncated to a wide multiple of `std`. `None` for discrete.
         support: Finite list of mass points summing to ~1 (discrete only). `None` for continuous.
@@ -294,6 +295,7 @@ class DistSpec:
     sample_dtype: PolarsDataType
     invalid: tuple[InvalidCase, ...]
     fit: FitCase
+    fixed_fits: tuple[FitCase, ...] = ()
     integration_bounds: Callable[[tuple[float, ...]], tuple[float, float]] | None = None
     support: Callable[[tuple[float, ...]], list[float]] | None = None
 
@@ -520,6 +522,16 @@ _NEGATIVE_BINOMIAL = DistSpec(
         no_estimate=((4.0,), (0.0, 0.0), (1.0, 2.0, 3.0), (0.0, 2.0)),
         rel=1e-13,
     ),
+    fixed_fits=(
+        FitCase(partial(NegativeBinomial.fit, r=3.0), sample=(1, 9, 0, 14, 5), outside=(-1.0, 1.5)),
+        FitCase(
+            partial(NegativeBinomial.fit, p=0.25),
+            sample=(1, 9, 0, 14, 5),
+            outside=(-1.0, 1.5),
+            no_estimate=((0.0,), (0.0, 0.0)),
+            rel=1e-13,
+        ),
+    ),
 )
 
 _DISCRETE_UNIFORM = DistSpec(
@@ -540,6 +552,22 @@ _DISCRETE_UNIFORM = DistSpec(
     invalid=(InvalidCase("min>max", (6, 1), "max must be"),),
     support=lambda p: [float(k) for k in range(int(p[0]), int(p[1]) + 1)],
     fit=FitCase(DiscreteUniform.fit, sample=(3, -2, 7, 7), no_estimate=((-(2**63), 2**63 - 1),), dtype=pl.Int64()),
+    fixed_fits=(
+        FitCase(
+            partial(DiscreteUniform.fit, min=-5),
+            sample=(3, -2, 7, 7),
+            outside=(-6,),
+            no_estimate=((2**63 - 1,),),
+            dtype=pl.Int64(),
+        ),
+        FitCase(
+            partial(DiscreteUniform.fit, max=10),
+            sample=(3, -2, 7, 7),
+            outside=(11,),
+            no_estimate=((-(2**63),),),
+            dtype=pl.Int64(),
+        ),
+    ),
 )
 
 _NORMAL = DistSpec(
@@ -561,6 +589,14 @@ _NORMAL = DistSpec(
     integration_bounds=lambda p: (p[0] - 12.0 * p[1], p[0] + 12.0 * p[1]),
     fit=FitCase(
         Normal.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1e-200), (0.0, 1e-160))
+    ),
+    fixed_fits=(
+        FitCase(
+            partial(Normal.fit, mu=0.0),
+            sample=(1.5, -0.25, 3.0, 2.0),
+            no_estimate=((0.0,), (0.0, 0.0), (1e-160,), (1e200,)),
+        ),
+        FitCase(partial(Normal.fit, sigma=2.0), sample=(1.5, -0.25, 3.0, 2.0)),
     ),
 )
 
@@ -589,6 +625,14 @@ _CAUCHY = DistSpec(
         no_estimate=((2.0,), (0.0, 1.0), (0.0, 0.0, 1.0, 2.0), (0.0, 0.0, 0.0, 1.0, 2.0)),
         rel=1e-13,
     ),
+    fixed_fits=(
+        FitCase(
+            partial(Cauchy.fit, loc=0.5),
+            sample=(1.5, -0.25, 3.0, 2.0, 1.5, 0.5),
+            no_estimate=((0.5,), (0.5, 2.0), (0.5, 0.5, 1.0, 2.0), (0.5, 0.5, 0.5, 1.0, 2.0)),
+            rel=1e-13,
+        ),
+    ),
 )
 
 
@@ -611,6 +655,10 @@ _LAPLACE = DistSpec(
     # The truncated tail mass is `exp(-40)`, far below the `1e-3` tolerance.
     integration_bounds=lambda p: (p[0] - 40.0 * p[1], p[0] + 40.0 * p[1]),
     fit=FitCase(Laplace.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1, 0.1))),
+    fixed_fits=(
+        FitCase(partial(Laplace.fit, loc=0.5), sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((0.5,), (0.5, 0.5))),
+        FitCase(partial(Laplace.fit, scale=2.0), sample=(1.5, -0.25, 3.0, 2.0)),
+    ),
 )
 
 
@@ -638,6 +686,12 @@ _GUMBEL = DistSpec(
         sample=(1.5, -0.25, 3.0, 2.0),
         no_estimate=((2.0,), (0.1, 0.1, 0.1), (-1e308, 1e308, 0.0)),
         rel=1e-13,
+    ),
+    fixed_fits=(
+        FitCase(partial(Gumbel.fit, scale=2.0), sample=(1.5, -0.25, 3.0, 2.0)),
+        FitCase(
+            partial(Gumbel.fit, loc=0.5), sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((0.5,), (0.5, 0.5)), rel=1e-13
+        ),
     ),
 )
 
@@ -681,6 +735,20 @@ _STUDENTS_T = DistSpec(
         no_estimate=((2.0,), (0.0, 1.0), (0.0, 0.0, 0.0, 1.0, 2.0), tuple(float(k) for k in range(10))),
         rel=1e-12,
     ),
+    fixed_fits=(
+        FitCase(
+            partial(StudentsT.fit, dof=4.0),
+            sample=(0.1, -0.2, 0.3, 6.0, 0.05, -4.0, 0.3),
+            no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 0.0, 0.0, 0.0, 1.0)),
+            rel=1e-12,
+        ),
+        FitCase(
+            partial(StudentsT.fit, dof=4.0, loc=0.5),
+            sample=(0.1, -0.2, 0.3, 6.0, 0.05, -4.0, 0.3),
+            no_estimate=((0.5,), (0.5, 0.5), (0.5, 0.5, 0.5, 0.5, 1.0)),
+            rel=1e-13,
+        ),
+    ),
 )
 
 _UNIFORM = DistSpec(
@@ -704,6 +772,20 @@ _UNIFORM = DistSpec(
     ),
     integration_bounds=lambda p: (p[0], p[1]),
     fit=FitCase(Uniform.fit, sample=(1.5, -0.25, 3.0, 2.0), no_estimate=((2.0,), (0.1, 0.1), (-1.7e308, 1.7e308))),
+    fixed_fits=(
+        FitCase(
+            partial(Uniform.fit, min=-1.0),
+            sample=(1.5, -0.25, 3.0, 2.0),
+            outside=(-1.5,),
+            no_estimate=((-1.0,), (-1.0, -1.0)),
+        ),
+        FitCase(
+            partial(Uniform.fit, max=5.0),
+            sample=(1.5, -0.25, 3.0, 2.0),
+            outside=(5.5,),
+            no_estimate=((5.0,), (5.0, 5.0)),
+        ),
+    ),
 )
 
 _TRIANGULAR = DistSpec(
@@ -767,6 +849,20 @@ _LOGNORMAL = DistSpec(
         outside=(-1.0,),
         no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
     ),
+    fixed_fits=(
+        FitCase(
+            partial(LogNormal.fit, mu=0.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((1.0,), (1.0, 1.0), (0.0, 1.0, 2.0)),
+        ),
+        FitCase(
+            partial(LogNormal.fit, sigma=0.5),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0, 2.0)),
+        ),
+    ),
 )
 
 _EXPONENTIAL = DistSpec(
@@ -822,6 +918,15 @@ _PARETO = DistSpec(
         outside=(-1.0, 0.0),
         no_estimate=((2.0,), (0.1, 0.1, 0.1)),
     ),
+    fixed_fits=(
+        FitCase(
+            partial(Pareto.fit, scale=1.0),
+            sample=(1.5, 1.25, 3.0, 2.0),
+            outside=(0.5, 0.0, -1.0),
+            no_estimate=((1.0,), (1.0, 1.0)),
+        ),
+        FitCase(partial(Pareto.fit, shape=3.0), sample=(1.5, 1.25, 3.0, 2.0), outside=(-1.0, 0.0)),
+    ),
 )
 
 _WEIBULL = DistSpec(
@@ -854,6 +959,21 @@ _WEIBULL = DistSpec(
         no_estimate=((2.0, 2.0), (0.1, 0.1, 0.1), (0.0, 1.0)),
         rel=1e-13,
     ),
+    fixed_fits=(
+        FitCase(
+            partial(Weibull.fit, shape=1.5),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0)),
+        ),
+        FitCase(
+            partial(Weibull.fit, scale=2.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((2.0,), (2.0, 2.0), (0.0, 1.0)),
+            rel=1e-13,
+        ),
+    ),
 )
 
 _GAMMA = DistSpec(
@@ -884,6 +1004,21 @@ _GAMMA = DistSpec(
         outside=(-1.0,),
         no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
         rel=1e-13,
+    ),
+    fixed_fits=(
+        FitCase(
+            partial(Gamma.fit, shape=2.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0, 2.0)),
+        ),
+        FitCase(
+            partial(Gamma.fit, rate=2.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0, 2.0)),
+            rel=1e-13,
+        ),
     ),
 )
 
@@ -941,6 +1076,21 @@ _INVERSE_GAMMA = DistSpec(
         outside=(-1.0,),
         no_estimate=((2.0,), (0.1, 0.1, 0.1), (0.0, 1.0, 2.0)),
         rel=1e-13,
+    ),
+    fixed_fits=(
+        FitCase(
+            partial(InverseGamma.fit, shape=3.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0, 2.0)),
+        ),
+        FitCase(
+            partial(InverseGamma.fit, scale=2.0),
+            sample=(1.5, 0.25, 3.0, 2.0),
+            outside=(-1.0,),
+            no_estimate=((0.0,), (0.0, 1.0, 2.0)),
+            rel=1e-13,
+        ),
     ),
 )
 
@@ -1000,6 +1150,16 @@ _BETA = DistSpec(
         outside=(-1.0, 1.5),
         no_estimate=((0.2,), (0.1, 0.1, 0.1), (0.0, 0.25, 0.5), (0.25, 0.5, 1.0)),
         rel=1e-13,
+    ),
+    fixed_fits=tuple(
+        FitCase(
+            fit,
+            sample=(0.5, 0.25, 0.75, 0.625),
+            outside=(-1.0, 1.5),
+            no_estimate=((0.0,), (1.0,), (0.0, 0.25, 0.5), (0.25, 0.5, 1.0)),
+            rel=1e-13,
+        )
+        for fit in (partial(Beta.fit, a=2.0), partial(Beta.fit, b=3.0))
     ),
 )
 
@@ -1091,7 +1251,7 @@ ALL_SPECS = [
     _BETA,
 ]
 SPECS_BY_NAME: dict[DistributionName, DistSpec] = {spec.name: spec for spec in ALL_SPECS}
-FIT_SPECS = [(spec, spec.fit) for spec in ALL_SPECS]
+FIT_SPECS = [(spec, case) for spec in ALL_SPECS for case in (spec.fit, *spec.fixed_fits)]
 CONTINUOUS_SPECS = [s for s in ALL_SPECS if s.continuous]
 DISCRETE_SPECS = [s for s in ALL_SPECS if not s.continuous]
 

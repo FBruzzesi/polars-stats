@@ -24,6 +24,12 @@ if TYPE_CHECKING:
         def __float__(self) -> float: ...
         def item(self) -> float: ...
 
+    FixedInt: TypeAlias = int | NumpyInteger
+    """What `fit` accepts for an integer parameter that is not estimated."""
+
+    FixedFloat: TypeAlias = float | NumpyInteger | NumpyFloating
+    """What `fit` accepts for a float parameter that is not estimated."""
+
     IntoIntExpr: TypeAlias = int | NumpyInteger | IntoExprColumn
     """What an integer parameter accepts."""
 
@@ -87,5 +93,5 @@ if TYPE_CHECKING:
     Without a rule the value is returned as given, also beside a `NaN`.
     """
 
-    EquationFamily: TypeAlias = Literal["beta", "chi_squared", "gamma"]
+    EquationFamily: TypeAlias = Literal["beta", "beta_shape", "chi_squared", "digamma", "gamma"]
     """Likelihood equations that `fit_struct` solves, named as the Rust `EquationFamily`."""

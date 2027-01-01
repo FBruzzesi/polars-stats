@@ -10,12 +10,18 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import checked_float64, fit_struct
+from polars_stats.distributions._fit import (
+    checked_float64,
+    fit_struct,
+    fixed_float,
+    fixed_or,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 _ROOT_ONE_TWELFTH = math.sqrt(ONE_TWELFTH)
 """`1 / sqrt(12)`, multiplied by for the reason `ONE_TWELFTH` is."""
@@ -49,14 +55,24 @@ class Uniform(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(min=scalar_float(min), max=scalar_float(max))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        min: FixedFloat | None = None,  # noqa: A002
+        max: FixedFloat | None = None,  # noqa: A002
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct: ``min`` and ``max`` are those of the sample.
 
         Arguments:
             value: A numeric column. Nulls are dropped, and an infinity raises ``ComputeError``. A ``NaN`` makes the
                 estimates ``NaN``.
-            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty or constant one,
-                instead of giving null fields.
+            min: The lower bound, if it is known. A value below it raises ``ComputeError``.
+            max: The upper bound, if it is known. A value above it raises ``ComputeError``.
+            strict: Whether to raise ``ComputeError`` on a group with no estimate, such as an empty one or one where
+                every value equals one bound, instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -74,14 +90,23 @@ class Uniform(ContinuousDistribution):
             │ b    ┆ 3.0 ┆ 4.5 │
             └──────┴─────┴─────┘
         """
+        lower = fixed_float(min, name="min", rule="finite")
+        upper = fixed_float(max, name="max", rule="finite")
+        refuse_all_fixed(cls, lower, upper)
         x = checked_float64(value)
-        low, high = x.min(), x.max()
+        low, high = fixed_or(lower, x.min(), "finite"), fixed_or(upper, x.max(), "finite")
+        support, outside_support = "finite", None
+        if lower is not None:
+            support, outside_support = f"finite and at least {lower}", x < lower
+        elif upper is not None:
+            support, outside_support = f"finite and at most {upper}", x > upper
         return fit_struct(
             cls,
             x,
-            {"min": (low, "finite"), "max": (high, "finite")},
-            support="finite",
-            usable=(high - low).is_between(0, math.inf, closed="none"),
+            {"min": low, "max": high},
+            support=support,
+            outside_support=outside_support,
+            usable=(high.value - low.value).is_between(0, math.inf, closed="none"),
             strict=strict,
             diagnostics=diagnostics,
         )

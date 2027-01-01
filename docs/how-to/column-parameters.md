@@ -100,6 +100,19 @@ that divides by `n - 1` (`pl.col("reading").std()`).
 An estimate can be missing: a group with one row has no `sigma`. Its fields are null, and that null propagates to the
 result. See [Handle nulls and errors](nulls-and-errors.md#fit-groups-that-have-no-estimate).
 
+### When you know one of the parameters
+
+Pass the one that you know, and `fit` estimates the other. The residuals of a calibrated sensor are centred on `0`, so
+only their spread is unknown, and one residual is enough to estimate it:
+
+```python exec="yes" source="above" session="column-parameters" result="python"
+residuals = pl.DataFrame({"sensor": ["a", "a", "a", "b"], "residual": [0.3, -0.1, 0.2, -0.5]})
+
+print(residuals.group_by("sensor", maintain_order=True).agg(ps.Normal.fit("residual", mu=0.0)).unnest("residual"))
+```
+
+[The reference](../reference/index.md#fix-a-parameter) lists the parameters that each distribution can fix.
+
 ## Compare two distributions
 
 With `diagnostics=True`, `fit` also returns `n_obs`, the number of values, and `log_likelihood`, the sum of their log
@@ -140,7 +153,8 @@ Before you compare:
 
 * **Do not compare a continuous distribution with a discrete one**: one sums log densities, the other sums log
     probabilities.
-* **Count only the estimated parameters in `k`**: `Binomial.fit` returns `n` as you gave it, so its `k` is 1.
+* **Count only the estimated parameters in `k`**: `Binomial.fit` returns `n` as you gave it, so its `k` is 1. A fixed
+    parameter does not count either.
 * **Read the AIC of `Uniform`, `DiscreteUniform`, `Pareto` and `Triangular` with care**: the `2 * k` penalty assumes that
     the support does not depend on the fitted parameters, and theirs does.
 * **`StudentsT.fit` returns a local maximum**: its likelihood has no global one, so its AIC is that of the

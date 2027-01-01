@@ -11,10 +11,18 @@ from polars_stats.distributions._base import (
     scalar_float,
     scalar_kwargs,
 )
-from polars_stats.distributions._fit import beta_equations, checked_float64, fit_struct, log_gap
+from polars_stats.distributions._fit import (
+    beta_equations,
+    beta_shape_equation,
+    checked_float64,
+    fit_struct,
+    fixed_float,
+    log_gap,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, FixedFloat, IntoExprColumn, IntoFloatExpr
 
 
 _COMPLEMENT_FROM_MEAN = 0.75
@@ -53,7 +61,15 @@ class Beta(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(a=scalar_float(a), b=scalar_float(b))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        a: FixedFloat | None = None,
+        b: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         ``a`` and ``b`` solve ``digamma(a) - digamma(a + b) = mean(log(x))`` and
@@ -62,8 +78,10 @@ class Beta(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a value outside ``[0, 1]`` raises ``ComputeError``. A
                 ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty, constant or holding a ``0`` or a ``1``) raises
-                ``ComputeError`` instead of giving null fields.
+            a: The first shape, if it is known. At ``a=1`` a ``0`` in the sample is valid.
+            b: The second shape, if it is known. At ``b=1`` a ``1`` in the sample is valid.
+            strict: Whether a group with no estimate (empty, holding a ``0`` or a ``1``, or constant with no parameter
+                given) raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -83,22 +101,38 @@ class Beta(ContinuousDistribution):
             │ b      ┆ 5.066092 ┆ 1.998827 │
             └────────┴──────────┴──────────┘
         """
+        a = fixed_float(a, name="a", rule="positive")
+        b = fixed_float(b, name="b", rule="positive")
+        refuse_all_fixed(cls, a, b)
         x = checked_float64(value)
-        # Not `1.0 - x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
-        complement = x * -1.0 + 1.0
-        mean, complement_mean = x.drop_nulls().mean(), complement.drop_nulls().mean()
-        mirrored_deviation = (complement - complement_mean) * -1.0
-        deviation = pl.when(mean < _COMPLEMENT_FROM_MEAN).then(x - mean).otherwise(mirrored_deviation)
-        gap = log_gap(deviation / mean, x / mean)
-        # Not `-deviation`, which raises in an empty `group_by`.
-        complement_gap = log_gap(deviation * -1.0 / complement_mean, complement / complement_mean)
+        # Beside a fixed shape other than 1, the density at its end of the support is 0 or infinite.
+        if b is not None:
+            estimates = beta_shape_equation("b", b, mean_log=x.log().drop_nulls().mean())
+            usable = None if b == 1 else x.max() < 1
+        elif a is not None:
+            # Not `(1 - x).log()`, because `1 - x` rounds next to 0.
+            estimates = beta_shape_equation("a", a, mean_log=(x * -1.0).log1p().drop_nulls().mean())
+            usable = None if a == 1 else x.min() > 0
+        else:
+            # Not `1.0 - x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
+            complement = x * -1.0 + 1.0
+            mean, complement_mean = x.drop_nulls().mean(), complement.drop_nulls().mean()
+            mirrored_deviation = (complement - complement_mean) * -1.0
+            deviation = pl.when(mean < _COMPLEMENT_FROM_MEAN).then(x - mean).otherwise(mirrored_deviation)
+            gap = log_gap(deviation / mean, x / mean)
+            # Not `-deviation`, which raises in an empty `group_by`.
+            complement_gap = log_gap(deviation * -1.0 / complement_mean, complement / complement_mean)
+            estimates = beta_equations(
+                mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap
+            )
+            usable = x.min() < x.max()
         return fit_struct(
             cls,
             x,
-            beta_equations(mean=mean, complement_mean=complement_mean, gap=gap, complement_gap=complement_gap),
+            estimates,
             support="in [0, 1]",
             outside_support=(x < 0) | (x > 1),
-            usable=x.min() < x.max(),
+            usable=usable,
             strict=strict,
             diagnostics=diagnostics,
         )

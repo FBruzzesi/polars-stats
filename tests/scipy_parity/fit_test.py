@@ -84,6 +84,80 @@ def test_a_continuous_fit_matches_scipy(name: str, size: int) -> None:
     assert _fit(fit("x"), x) == pytest.approx(oracle(x), rel=1e-12, abs=0.0)
 
 
+def _weibull_scale(x: NDArray[Any], shape: float) -> float:
+    """scipy has no closed form here, and its optimiser stops about `1e-6` away."""
+    return math.pow(math.fsum(x**shape) / len(x), 1 / shape)
+
+
+_FIXED_CLOSED_FORMS: dict[str, tuple[Fit, Any, Callable[[NDArray[Any]], tuple[float, ...]]]] = {
+    "normal-mu": (partial(Normal.fit, mu=2.5), stats.norm(3.0, 2.0), lambda x: stats.norm.fit(x, floc=2.5)),
+    "normal-sigma": (partial(Normal.fit, sigma=1.5), stats.norm(3.0, 2.0), lambda x: stats.norm.fit(x, fscale=1.5)),
+    "lognormal-mu": (
+        partial(LogNormal.fit, mu=1.5),
+        stats.lognorm(s=0.7, scale=5.0),
+        lambda x: (1.5, stats.norm.fit(np.log(x), floc=1.5)[1]),
+    ),
+    "lognormal-sigma": (
+        partial(LogNormal.fit, sigma=0.5),
+        stats.lognorm(s=0.7, scale=5.0),
+        lambda x: (math.log(stats.lognorm.fit(x, f0=0.5, floc=0)[2]), 0.5),
+    ),
+    "laplace-loc": (partial(Laplace.fit, loc=2.5), stats.laplace(3.0, 2.0), lambda x: stats.laplace.fit(x, floc=2.5)),
+    "laplace-scale": (
+        partial(Laplace.fit, scale=1.5),
+        stats.laplace(3.0, 2.0),
+        lambda x: stats.laplace.fit(x, fscale=1.5),
+    ),
+    "pareto-scale": (
+        partial(Pareto.fit, scale=2.5),
+        stats.pareto(b=2.5, scale=3.0),
+        lambda x: (2.5, stats.pareto.fit(x, floc=0, fscale=2.5)[0]),
+    ),
+    "pareto-shape": (
+        partial(Pareto.fit, shape=2.0),
+        stats.pareto(b=2.5, scale=3.0),
+        lambda x: (stats.pareto.fit(x, f0=2.0, floc=0)[2], 2.0),
+    ),
+    "uniform-min": (partial(Uniform.fit, min=-2.0), stats.uniform(-1.0, 5.0), lambda x: (-2.0, x.max())),
+    "uniform-max": (partial(Uniform.fit, max=5.0), stats.uniform(-1.0, 5.0), lambda x: (x.min(), 5.0)),
+    "gamma-shape": (
+        partial(Gamma.fit, shape=2.0),
+        stats.gamma(2.5, scale=0.5),
+        lambda x: (2.0, 1 / stats.gamma.fit(x, f0=2.0, floc=0)[2]),
+    ),
+    "inversegamma-shape": (
+        partial(InverseGamma.fit, shape=2.0),
+        stats.invgamma(2.5, scale=4.0),
+        lambda x: (2.0, 1 / stats.gamma.fit(1 / x, f0=2.0, floc=0)[2]),
+    ),
+    "weibull-shape": (
+        partial(Weibull.fit, shape=1.2),
+        stats.weibull_min(1.5, scale=4.0),
+        lambda x: (1.2, _weibull_scale(x, 1.2)),
+    ),
+    "gumbel-scale": (
+        partial(Gumbel.fit, scale=1.5),
+        stats.gumbel_r(3.0, 2.0),
+        lambda x: stats.gumbel_r.fit(x, fscale=1.5),
+    ),
+    "negativebinomial-r": (
+        partial(NegativeBinomial.fit, r=2.5),
+        stats.nbinom(3, 0.2),
+        lambda x: (2.5, 2.5 / (2.5 + math.fsum(x) / len(x))),
+    ),
+    "discreteuniform-min": (partial(DiscreteUniform.fit, min=-3), stats.randint(0, 9), lambda x: (-3, x.max())),
+    "discreteuniform-max": (partial(DiscreteUniform.fit, max=12), stats.randint(0, 9), lambda x: (x.min(), 12)),
+}
+
+
+@pytest.mark.parametrize("size", [1, 5, 200])
+@pytest.mark.parametrize("name", _FIXED_CLOSED_FORMS)
+def test_a_closed_form_beside_a_fixed_parameter_matches_scipy(name: str, size: int) -> None:
+    fit, source, oracle = _FIXED_CLOSED_FORMS[name]
+    x = source.rvs(size=size, random_state=size)
+    assert _fit(fit("x"), x) == pytest.approx(oracle(x), rel=1e-12, abs=0.0)
+
+
 def _gamma(x: NDArray[Any]) -> tuple[float, float]:
     a, _, scale = stats.gamma.fit(x, floc=0)
     return a, 1 / scale
@@ -110,7 +184,49 @@ _SOLVED = {
     "chisquared": _Solved(ChiSquared.fit, stats.chi2(4.0), lambda x: stats.chi2.fit(x, floc=0, fscale=1)[:1], 1e-4),
     "chi": _Solved(Chi.fit, stats.chi(4.0), lambda x: stats.chi.fit(x, floc=0, fscale=1)[:1], 1e-4),
     "gumbel": _Solved(Gumbel.fit, stats.gumbel_r(3.0, 2.0), stats.gumbel_r.fit, 1e-12),
+    "gamma-rate": _Solved(
+        partial(Gamma.fit, rate=1.5),
+        stats.gamma(2.5, scale=0.5),
+        lambda x: (stats.gamma.fit(x, floc=0, fscale=1 / 1.5)[0], 1.5),
+        1e-9,
+    ),
+    "inversegamma-scale": _Solved(
+        partial(InverseGamma.fit, scale=1.5),
+        stats.invgamma(2.5, scale=4.0),
+        lambda x: (stats.gamma.fit(1 / x, floc=0, fscale=1 / 1.5)[0], 1.5),
+        1e-9,
+    ),
+    "beta-a": _Solved(
+        partial(Beta.fit, a=1.5), stats.beta(2.0, 3.0), lambda x: stats.beta.fit(x, f0=1.5, floc=0, fscale=1)[:2], 1e-9
+    ),
+    "beta-b": _Solved(
+        partial(Beta.fit, b=1.5), stats.beta(2.0, 3.0), lambda x: stats.beta.fit(x, f1=1.5, floc=0, fscale=1)[:2], 1e-9
+    ),
+    "gumbel-loc": _Solved(
+        partial(Gumbel.fit, loc=2.5),
+        stats.gumbel_r(3.0, 2.0),
+        lambda x: stats.gumbel_r.fit(x, floc=2.5),
+        1e-9,
+    ),
     # `fmin`'s default tolerance.
+    "weibull-scale": _Solved(
+        partial(Weibull.fit, scale=3.0),
+        stats.weibull_min(1.5, scale=4.0),
+        lambda x: stats.weibull_min.fit(x, floc=0, fscale=3.0)[::2],
+        1e-4,
+    ),
+    "cauchy-loc": _Solved(
+        partial(Cauchy.fit, loc=2.5), stats.cauchy(3.0, 2.0), lambda x: stats.cauchy.fit(x, floc=2.5), 1e-4
+    ),
+    "studentst-dof": _Solved(
+        partial(StudentsT.fit, dof=4.0), stats.t(3.0, 3.0, 2.0), lambda x: stats.t.fit(x, f0=4.0), 1e-4
+    ),
+    "studentst-dof-loc": _Solved(
+        partial(StudentsT.fit, dof=4.0, loc=2.5),
+        stats.t(3.0, 3.0, 2.0),
+        lambda x: stats.t.fit(x, f0=4.0, floc=2.5),
+        1e-4,
+    ),
     "weibull": _Solved(Weibull.fit, stats.weibull_min(1.5, scale=4.0), _weibull, 1e-4),
 }
 

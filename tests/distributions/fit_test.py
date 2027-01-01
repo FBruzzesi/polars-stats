@@ -26,18 +26,21 @@ from polars_stats import (
     Chi,
     ChiSquared,
     DiscreteUniform,
+    Exponential,
     Gamma,
     Gumbel,
     InverseGamma,
     NegativeBinomial,
     Normal,
+    Pareto,
     StudentsT,
     Triangular,
+    Uniform,
     Weibull,
 )
 from polars_stats.distributions._fit import beta_equations, checked_float64, fit_struct
 from tests._polars_compat import EMPTY_GROUPS_KEEP_THE_STRUCT, ENGINES, Engine, assert_series_equal, collect_on
-from tests._registry import FIT_SPECS, DistSpec, FitCase, log_density
+from tests._registry import ALL_SPECS, FIT_SPECS, DistSpec, FitCase, log_density
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -54,15 +57,19 @@ if TYPE_CHECKING:
     """The `(n, p)` of one group."""
 
 _NAN = float("nan")
-_BINOMIAL_N = 10
-"""The `n` that the `binomial` row of the registry fits with."""
 
-_FITS: dict[str, tuple[DistSpec, FitCase]] = {spec.name: (spec, case) for spec, case in FIT_SPECS}
-_BINOMIAL_SPEC, _BINOMIAL_CASE = _FITS["binomial"]
-_FITS["binomial-expression-n"] = (
-    _BINOMIAL_SPEC,
-    replace(_BINOMIAL_CASE, fit=partial(Binomial.fit, n=pl.lit(_BINOMIAL_N))),
-)
+
+def _fixed(fit: Fit) -> dict[str, Any]:
+    """The parameters that are given to `fit` instead of being estimated."""
+    keywords = fit.keywords if isinstance(fit, partial) else {}
+    return {name: pl.select(value).item() for name, value in keywords.items() if name != "diagnostics"}
+
+
+_FITS: dict[str, tuple[DistSpec, FitCase]] = {
+    "-".join((spec.name, *_fixed(case.fit))): (spec, case) for spec, case in FIT_SPECS
+}
+_BINOMIAL_SPEC, _BINOMIAL_CASE = _FITS["binomial-n"]
+_FITS["binomial-expression-n"] = (_BINOMIAL_SPEC, replace(_BINOMIAL_CASE, fit=partial(Binomial.fit, n=pl.lit(10))))
 _PLAIN_FITS = dict(_FITS)
 _DIAGNOSTIC_FIELDS = ("n_obs", "log_likelihood")
 
@@ -130,13 +137,16 @@ def test_the_result_is_a_struct_of_the_parameters_then_the_diagnostics(spec: Dis
 
 @every_fit
 def test_several_columns_give_one_struct_each(spec: DistSpec, case: FitCase) -> None:  # noqa: ARG001
-    frame = _frame(case, a=case.sample).with_columns(y=pl.when(pl.col("x") < max(case.sample)).then("x"))
-    got = frame.select(case.fit(pl.col("x", "y")))
-    assert got.columns == ["x", "y"]
-    expected = frame.select(case.fit("x"), case.fit("y"))
-    assert expected["x"].item() != expected["y"].item()
-    for name in got.columns:
-        assert got[name].item() == pytest.approx(expected[name].item(), rel=case.rel, abs=0.0)
+    x = pl.col("x")
+    frame = _frame(case, a=case.sample).with_columns(
+        y=pl.when(x < max(case.sample)).then(x), z=pl.when(x > min(case.sample)).then(x)
+    )
+    got = frame.select(case.fit(pl.col("x", "y", "z")))
+    assert got.columns == ["x", "y", "z"]
+    expected = {name: frame.select(case.fit(name)).unnest(name).row(0) for name in got.columns}
+    assert len(set(expected.values())) > 1
+    for name, row in expected.items():
+        assert list(got.select(name).unnest(name).row(0)) == _approx(row, rel=case.rel)
     assert frame.select(case.fit(pl.nth(1))).columns == ["x"]
 
 
@@ -272,6 +282,13 @@ def test_nulls_are_dropped_after_a_filter_on_an_aggregate(
         assert tuple(params) == expected[name]
 
 
+@every_fit
+def test_a_fixed_parameter_comes_back_as_given(spec: DistSpec, case: FitCase) -> None:
+    fields = dict(zip(_field_names(spec, case), _estimate(case, case.sample), strict=True))
+    fixed = _fixed(case.fit)
+    assert {name: fields[name] for name in fixed} == fixed
+
+
 @every_float_fit
 @either_strict
 @either_engine
@@ -284,7 +301,8 @@ def test_a_nan_makes_every_estimate_nan(spec: DistSpec, case: FitCase, engine: E
     for name, size in (("bad", len(case.sample) + 1), ("alone", 1)):
         fields = dict(zip(_field_names(spec, case), got[name], strict=True))
         assert fields.pop("n_obs", size) == size
-        assert fields.pop("n", _BINOMIAL_N) == _BINOMIAL_N
+        for parameter, value in _fixed(case.fit).items():
+            assert fields.pop(parameter) == value
         assert all(math.isnan(value) for value in fields.values())
 
 
@@ -979,6 +997,423 @@ def test_discrete_uniform_refuses_a_value_outside_int64_through_every_field(engi
         for query in (frame.group_by("g").agg(part.alias("fit")), frame.select(part.over("g").alias("fit"))):
             with pytest.raises(pl.exceptions.ComputeError, match="'x' must hold integers that fit in i64"):
                 collect_on(query, engine)
+
+
+# Fixed parameters.
+
+_TWO_FREE_PARAMETERS = {
+    spec.cls.__name__: (spec.cls, {name: value for case in spec.fixed_fits for name, value in _fixed(case.fit).items()})
+    for spec in ALL_SPECS
+    if len(spec.parameters) == len(spec.fixed_fits) == 2  # noqa: PLR2004
+}
+"""The classes whose parameters can each be fixed, with a valid value for both."""
+
+
+def _call(cls: type[Any], **fixed: object) -> pl.Expr:
+    """`cls.fit` with keywords that a type checker refuses."""
+    expr: pl.Expr = cls.fit("x", **fixed)
+    return expr
+
+
+@pytest.mark.parametrize("name", _TWO_FREE_PARAMETERS)
+def test_fixing_every_parameter_raises(name: str) -> None:
+    cls, values = _TWO_FREE_PARAMETERS[name]
+    with pytest.raises(ValueError, match=f"{name}.fit: every parameter is fixed"):
+        _call(cls, **values)
+    assert _call(cls, **dict.fromkeys(values)).meta.eq(_call(cls))
+
+
+_SAMPLE_ABOVE_ONE_DOF = (0.1, -0.2, 0.3, 6.0, 0.5, -2.0, 0.8, 1.0, -1.0, -0.6)
+"""Whose free `StudentsT` fit has a `dof` that can be fixed alone."""
+
+_FIXED_FITS = {
+    name: (spec, case) for name, (spec, case) in _PLAIN_FITS.items() if _fixed(case.fit) and spec.cls is not Binomial
+}
+every_fixed_fit = pytest.mark.parametrize(("spec", "case"), _FIXED_FITS.values(), ids=_FIXED_FITS)
+
+
+@every_fixed_fit
+def test_a_fixed_value_that_is_not_a_number_raises(spec: DistSpec, case: FitCase) -> None:
+    fixed = _fixed(case.fit)
+    for name in fixed:
+        for wrong in (True, "x", pl.col("x"), pl.Series([1.0]), 1 + 0j):
+            with pytest.raises(TypeError, match=f"{name} should be an? .*, found"):
+                _call(spec.cls, **{**fixed, name: wrong})
+
+
+def _is_valid(spec: DistSpec, **parameters: float) -> bool:
+    """Whether the constructor accepts the parameters, which it can say only once polars evaluates it."""
+    try:
+        pl.select(spec.cls(**parameters).log_likelihood(0.5))
+    except (pl.exceptions.ComputeError, ValueError):
+        return False
+    return True
+
+
+@every_fixed_fit
+def test_a_fixed_value_is_accepted_where_the_constructor_accepts_it(spec: DistSpec, case: FitCase) -> None:
+    fixed = _fixed(case.fit)
+    for param in (param for param in spec.parameters if param.name in fixed):
+        others = {other.name: 1.0 for other in spec.parameters if other is not param}
+        refused = (-(2**63) - 1, 2**63) if param.integer else (_NAN, math.inf, -math.inf)
+        for value in refused if param.paired else (*refused, 0.0, -1.0, 2.0):
+            keywords = {**fixed, param.name: value}
+            if value not in refused and _is_valid(spec, **{**others, param.name: value}):
+                _call(spec.cls, **keywords)
+            else:
+                with pytest.raises(ValueError, match=f"{param.name} must be .*, got "):
+                    _call(spec.cls, **keywords)
+
+
+def test_a_fixed_value_names_its_rule() -> None:
+    with pytest.raises(ValueError, match=r"sigma must be finite and strictly positive, got -1\.0"):
+        Normal.fit("x", sigma=-1)
+    with pytest.raises(ValueError, match="mu must be finite, got inf"):
+        Normal.fit("x", mu=math.inf)
+    with pytest.raises(TypeError, match="min should be an int, found <class 'float'>"):
+        _call(DiscreteUniform, min=1.0)
+
+
+@pytest.mark.parametrize("two", [2, 2.0, np.float32(2), np.int64(2)], ids=lambda two: type(two).__name__)
+def test_a_fixed_value_can_be_any_real_number(two: float) -> None:
+    got = pl.DataFrame({"x": [1.0]}).select(Normal.fit("x", mu=two)).unnest("x")
+    assert got.row(0) == (2.0, 1.0)
+    assert got.dtypes == [pl.Float64, pl.Float64]
+
+
+def test_a_parameter_that_cannot_be_fixed_raises() -> None:
+    for cls, name in (
+        (Gamma, "scale"),
+        (Exponential, "rate"),
+        (Triangular, "mode"),
+        (Cauchy, "scale"),
+        (StudentsT, "scale"),
+    ):
+        with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'"):
+            _call(cls, **{name: 1.0})
+
+
+def test_one_value_is_enough_beside_a_fixed_parameter() -> None:
+    fit = partial(Normal.fit, mu=2.0)
+    assert _fit_row(fit, [1.0]) == (2.0, 1.0)
+    assert _fit_row(fit, [1.0, _NAN]) == (2.0, pytest.approx(_NAN, nan_ok=True))
+    assert _fit_row(fit, [2.0]) == (None, None)
+    assert _fit_row(partial(Normal.fit, sigma=3.0), [2.0, 2.0]) == (2.0, 3.0)
+    assert _fit_row(partial(NegativeBinomial.fit, r=3.0), [0.0, 0.0]) == (3.0, 1.0)
+
+
+@either_strict
+@pytest.mark.parametrize(
+    ("fit", "x", "support"),
+    [
+        (partial(Pareto.fit, scale=3.0), [2.0, 5.0], "finite and at least 3.0"),
+        (partial(Uniform.fit, min=3.0), [2.0, 5.0], "finite and at least 3.0"),
+        (partial(Uniform.fit, max=3.0), [2.0, 5.0], "finite and at most 3.0"),
+        (partial(DiscreteUniform.fit, min=3), [2, 5], "an integer that fits in Int64 and is at least 3"),
+        (partial(DiscreteUniform.fit, max=3), [2, 5], "an integer that fits in Int64 and is at most 3"),
+    ],
+    ids=["pareto-scale", "uniform-min", "uniform-max", "discreteuniform-min", "discreteuniform-max"],
+)
+def test_a_value_past_a_fixed_bound_raises_with_the_bound(
+    fit: Fit, x: list[float], support: str, *, strict: bool
+) -> None:
+    frame = pl.DataFrame({"g": [0, 0], "x": x})
+    expr = fit("x", strict=strict)
+    with pytest.raises(pl.exceptions.ComputeError, match=f"every value must be {support}"):
+        frame.group_by("g").agg(expr)
+    with pytest.raises(pl.exceptions.ComputeError, match=f"every value must be {support}"):
+        frame.select(expr.over("g"))
+
+
+@pytest.mark.parametrize(
+    ("fit", "x"),
+    [(partial(Uniform.fit, min=-1.7e308), [1.7e308]), (partial(Uniform.fit, max=1.7e308), [-1.7e308])],
+    ids=["min", "max"],
+)
+def test_a_width_past_float64_has_no_estimate_beside_a_fixed_bound(fit: Fit, x: list[float]) -> None:
+    assert _fit_row(fit, x) == (None, None)
+
+
+def test_a_zero_counts_where_the_fixed_shape_gives_it_a_density() -> None:
+    x = [0.0, 1.0, 2.0]
+    for cls in (Gamma, Weibull):
+        assert _fit_row(partial(cls.fit, shape=1.0), x) == (1.0, 1.0)
+        assert _fit_row(partial(cls.fit, shape=2.0), x) == (None, None)
+        assert _fit_row(partial(cls.fit, shape=0.5), x) == (None, None)
+        assert _fit_row(partial(cls.fit, shape=1.0), [0.0, 0.0]) == (None, None)
+
+
+def test_a_discrete_uniform_with_a_fixed_bound_stays_int64() -> None:
+    frame = pl.DataFrame({"x": [4, 2]})
+    for expr, expected in (
+        (DiscreteUniform.fit("x", min=-1), (-1, 4)),
+        (DiscreteUniform.fit("x", max=np.int64(9)), (2, 9)),
+        (DiscreteUniform.fit("x", min=2), (2, 4)),
+    ):
+        got = frame.select(expr).unnest("x")
+        assert got.row(0) == expected
+        assert got.dtypes == [pl.Int64, pl.Int64]
+
+
+@every_fixed_fit
+def test_fixing_a_parameter_at_its_estimate_gives_back_the_others(spec: DistSpec, case: FitCase) -> None:
+    """The maximum over some parameters, with the others at the joint maximum, is the joint maximum."""
+    sample = _SAMPLE_ABOVE_ONE_DOF if spec.cls is StudentsT else case.sample
+    free = dict(zip(_field_names(spec, case), _estimate(spec.fit, sample), strict=True))
+    cls: Any = spec.cls
+    fit = partial(cls.fit, **{name: free[name] for name in _fixed(case.fit)})
+    assert _estimate(replace(case, fit=fit), sample) == pytest.approx(tuple(free.values()), rel=1e-10, abs=0.0)
+
+
+def test_a_shape_of_one_is_an_exponential() -> None:
+    x = [1.5, 0.25, 3.0, 2.0, 0.0]
+    (rate,) = _fit_row(Exponential.fit, x)
+    assert _fit_row(partial(Gamma.fit, shape=1), x) == (1.0, rate)
+    assert _fit_row(partial(Weibull.fit, shape=1), x) == pytest.approx((1.0, 1 / rate), rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("fit", "x", "expected"),
+    [
+        (partial(Weibull.fit, shape=2.0), [3e200, 4e200], (2.0, math.sqrt(12.5) * 1e200)),
+        (partial(Weibull.fit, shape=200.0), [1e-200, 2e-200], (200.0, 2e-200 * 0.5 ** (1 / 200))),
+        (partial(Gumbel.fit, scale=1.0), [-1e4, 1e4], (-1e4 + math.log(2), 1.0)),
+        (partial(Gumbel.fit, scale=1.0), [1e4, 1e4], (1e4, 1.0)),
+    ],
+    ids=["weibull-large", "weibull-small", "gumbel-far-below-zero", "gumbel-constant"],
+)
+def test_a_closed_form_keeps_its_digits_at_extreme_scales(
+    fit: Fit, x: list[float], expected: tuple[float, float]
+) -> None:
+    assert _fit_row(fit, x) == pytest.approx(expected, rel=1e-14, abs=0.0)
+
+
+_SPREAD = [(37 * i % 200 + 0.5) / 200 for i in range(200)]
+"""Evenly spaced in `(0, 1)`, out of order."""
+_POSITIVE = ([3.0], [1.5, 0.25, 3.0, 2.0, 7.0], [-math.log(u) for u in _SPREAD])
+_UNIT = ([0.3], [0.5, 0.25, 0.75, 0.625, 0.9], _SPREAD)
+_COUNTS = ([3.0], [1.0, 9.0, 0.0, 14.0, 5.0], [float(i * i % 23) for i in range(200)])
+_REAL = (*_POSITIVE[:2], [math.tan(3 * (u - 0.5)) for u in _SPREAD])
+
+_SOLVED: dict[str, tuple[Fit, Sequence[list[float]], tuple[float, ...]]] = {
+    "gamma-rate": (
+        partial(Gamma.fit, rate=2.0),
+        _POSITIVE,
+        (6.493076929661615, 3.9593556585234073, 1.5900043393160699),
+    ),
+    "inversegamma-scale": (
+        partial(InverseGamma.fit, scale=2.0),
+        _POSITIVE,
+        (1.1128670557851075, 1.6184644089875717, 4.045190895321895),
+    ),
+    "weibull-scale": (
+        partial(Weibull.fit, scale=2.0),
+        _POSITIVE,
+        (1.9889898738739042, 0.9801450510533053, 0.9108105492617359),
+    ),
+    "gumbel-loc": (
+        partial(Gumbel.fit, loc=0.5),
+        _POSITIVE,
+        (1.8518841083792377, 1.8810287316190395, 0.6044604239709461),
+    ),
+    "beta-b": (partial(Beta.fit, b=3.0), _UNIT, (1.7457788507742822, 4.226849234016366, 2.2191791929370757)),
+    "beta-a": (partial(Beta.fit, a=2.0), _UNIT, (5.151581906543891, 1.4012363808930373, 1.621320768038941)),
+    "negativebinomial-p": (
+        partial(NegativeBinomial.fit, p=0.25),
+        (*_COUNTS, [1e6 + 1e3 * k for k in range(-4, 6)]),
+        (1.4519011227735508, 1.6595319577438168, 2.5746341672412374, 333499.46926136664),
+    ),
+    "cauchy-loc": (partial(Cauchy.fit, loc=0.5), _REAL, (2.5, 1.5200544557553837, 1.026779319891662)),
+    "studentst-dof-loc": (
+        partial(StudentsT.fit, dof=4.0, loc=0.5),
+        _REAL,
+        (2.5, 2.385676417506954, 1.7174653434948388),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _SOLVED)
+def test_a_solve_beside_a_fixed_parameter_is_exact(name: str) -> None:
+    """Oracled by 50-digit `mpmath` solves."""
+    fit, samples, expected = _SOLVED[name]
+    fixed = set(_fixed(fit).values())
+    got = [value for x in samples for value in _fit_row(fit, x) if value not in fixed]
+    assert got == pytest.approx(expected, rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("dof", "x", "expected"),
+    [
+        (4.0, _REAL[1], (2.213423910176166, 1.71981738987907)),
+        (4.0, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, -2.0, 3.0, 0.5], (0.14243815907585633, 0.6519635448767493)),
+        (1e5, _REAL[1], (2.749977818286651, 2.30215423068278)),
+    ],
+    ids=["spread", "one-value-above-half", "next-to-normal"],
+)
+def test_a_students_t_at_a_fixed_dof_is_exact(dof: float, x: list[float], expected: tuple[float, float]) -> None:
+    """Oracled by 50-digit `mpmath` solves."""
+    assert _fit_row(partial(StudentsT.fit, dof=dof), x) == pytest.approx((dof, *expected), rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("other", "x", "expected"),
+    [
+        (1e-3, 7.112892178361986e-218, 1e-3),
+        (1e10, 0.4999999999875, 1e10),
+        (1e5, 0.9999900000999985, 9999999999.999453),
+        (21.5, 1 - 2**-53, 1.936547839769313e17),
+    ],
+    ids=["small", "large", "larger-than-the-other", "next-to-one"],
+)
+def test_beta_solves_for_shapes_far_from_one(other: float, x: float, expected: float) -> None:
+    """The last one equals the upper end of its bracket to rounding. Oracled by `mpmath`."""
+    assert _fit_row(partial(Beta.fit, b=other), [x]) == pytest.approx((expected, other), rel=3e-14, abs=0.0)
+
+
+def test_beta_solves_for_b_next_to_zero() -> None:
+    """`1 - x` would lose the digits of `x`. Oracled by `mpmath`."""
+    got = _fit_row(partial(Beta.fit, a=0.01), [1.000000000049e-12])
+    assert got == pytest.approx((0.01, 1e10), rel=3e-14, abs=0.0)
+
+
+def test_beta_with_a_shape_of_one_is_a_power() -> None:
+    x = [0.5, 0.25, 0.75, 1.0]
+    expected = -len(x) / math.fsum(map(math.log, x))
+    assert _fit_row(partial(Beta.fit, b=1.0), x) == pytest.approx((expected, 1.0), rel=1e-14, abs=0.0)
+    mirrored = [1 - value for value in x]
+    assert _fit_row(partial(Beta.fit, a=1.0), mirrored) == pytest.approx((1.0, expected), rel=1e-14, abs=0.0)
+
+
+def test_beta_counts_an_end_only_beside_a_shape_of_one() -> None:
+    fit: Any = Beta.fit
+    for end, free, fixed in ((1.0, "a", "b"), (0.0, "b", "a")):
+        x = [end, 0.5]
+        assert _fit_row(partial(fit, **{fixed: 1.0}), x) != (None, None)
+        assert _fit_row(partial(fit, **{fixed: 1.0}), [end]) == (None, None)
+        for shape in (0.5, 2.0):
+            assert _fit_row(partial(fit, **{fixed: shape}), x) == (None, None)
+        assert _fit_row(partial(fit, **{free: 1.0}), x) == (None, None)
+
+
+def test_beta_swaps_its_shapes_on_the_complement() -> None:
+    x = [0.5, 0.25, 0.75, 0.625]
+    b, a = _fit_row(partial(Beta.fit, b=3.0), [1 - value for value in x])
+    assert _fit_row(partial(Beta.fit, a=3.0), x) == pytest.approx((a, b), rel=1e-14, abs=0.0)
+
+
+def test_inverse_gamma_is_gamma_on_the_reciprocals_beside_a_fixed_parameter() -> None:
+    x = [0.5, 0.25, 4.0, 2.0]
+    got = _fit_row(partial(InverseGamma.fit, scale=3.0), x)
+    assert got == pytest.approx(_fit_row(partial(Gamma.fit, rate=3.0), [1 / value for value in x]), rel=1e-14, abs=0.0)
+
+
+def test_weibull_is_gumbel_on_the_negated_logarithms_beside_a_fixed_parameter() -> None:
+    x = [1.5, 0.25, 3.0, 2.0, 0.75]
+    _, scale = _fit_row(partial(Gumbel.fit, loc=0.0), [-math.log(value / 3.0) for value in x])
+    assert _fit_row(partial(Weibull.fit, scale=3.0), x) == pytest.approx((1 / scale, 3.0), rel=1e-14, abs=0.0)
+
+
+@pytest.mark.parametrize("size", [3, 5, 200])
+def test_one_degree_of_freedom_is_a_cauchy(size: int) -> None:
+    x = [math.tan(3 * (u - 0.5)) + 0.25 for u in _SPREAD[:size]]
+    at_the_origin: dict[str, Any] = {"loc": 0.0}
+    for fixed in ({}, at_the_origin):
+        cauchy = _fit_row(partial(Cauchy.fit, **fixed), x)
+        got = _fit_row(partial(StudentsT.fit, dof=1.0, **fixed), x)
+        assert got == pytest.approx((1.0, *cauchy), rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(("dof", "rel"), [(1e6, 1e-5), (1e10, 1e-9), (1e16, 1e-14), (1e300, 1e-14)])
+def test_many_degrees_of_freedom_are_a_normal(dof: float, rel: float) -> None:
+    x = _REAL[1]
+    mu, sigma = _fit_row(Normal.fit, x)
+    assert _fit_row(partial(StudentsT.fit, dof=dof), x) == pytest.approx((dof, mu, sigma), rel=rel, abs=0.0)
+    _, scale = _fit_row(partial(Normal.fit, mu=0.5), x)
+    got = _fit_row(partial(StudentsT.fit, dof=dof, loc=0.5), x)
+    assert got == pytest.approx((dof, 0.5, scale), rel=rel, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("fit", "dof"),
+    [
+        (partial(Cauchy.fit, loc=0.0), 1),
+        (partial(StudentsT.fit, dof=1, loc=0.0), 1),
+        (partial(StudentsT.fit, dof=3), 3),
+        (partial(StudentsT.fit, dof=3, loc=0.0), 3),
+        (partial(StudentsT.fit, dof=0.25, loc=0.0), 0.25),
+    ],
+    ids=["cauchy-loc", "studentst-1-loc", "studentst-3", "studentst-3-loc", "studentst-quarter-loc"],
+)
+def test_the_scale_collapses_from_the_share_of_one_value(fit: Fit, dof: float) -> None:
+    """The limit is a share of `dof / (dof + 1)`."""
+    size = 20
+    limit = round(size * dof / (dof + 1))
+    others = [(-1.0) ** k * (1.0 + 0.1 * k) for k in range(size)]
+    at_the_limit = [0.0] * limit + others[: size - limit]
+    below = [0.0] * (limit - 1) + others[: size - limit + 1]
+    assert set(_fit_row(fit, at_the_limit)) == {None}
+    *_, scale = _fit_row(fit, below)
+    assert scale > 0
+
+
+@pytest.mark.parametrize("gap", [1e-3, 1e-20, 1e-300])
+def test_the_scale_is_exact_where_the_share_next_to_loc_is_at_the_limit(gap: float) -> None:
+    """All that determines the scale is then how far each value is from its limit, near or far."""
+    _, scale = _fit_row(partial(Cauchy.fit, loc=0.0), [gap, 1.0])
+    assert scale == pytest.approx(math.sqrt(gap), rel=1e-13, abs=0.0)
+    *_, scale = _fit_row(partial(StudentsT.fit, dof=3, loc=0.0), [gap, -gap, gap, 1.0])
+    assert scale == pytest.approx(math.sqrt(gap * (gap + math.sqrt(gap**2 + 3)) / 3), rel=1e-13, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("fit", "x"),
+    [
+        (partial(Beta.fit, b=1e300), [1 - 2**-53]),
+        (partial(Gamma.fit, rate=1e308), [1e308]),
+        (partial(NegativeBinomial.fit, p=1 - 2**-53), [1e300]),
+        (partial(Gumbel.fit, loc=1e308), [-1e308, 0.0]),
+        (partial(Cauchy.fit, loc=1e308), [-1e308, 0.0]),
+    ],
+    ids=["beta-b", "gamma-rate", "negativebinomial-p", "gumbel-loc", "cauchy-loc"],
+)
+def test_a_solve_that_leaves_float64_has_no_estimate(fit: Fit, x: list[float]) -> None:
+    assert _fit_row(fit, x) == (None, None)
+
+
+@pytest.mark.parametrize("fixed", [{"dof": 1.1}, {"dof": 1.1, "loc": 0.0}], ids=["dof", "dof-loc"])
+def test_a_share_at_a_limit_that_rounds_has_no_estimate(fixed: dict[str, Any]) -> None:
+    """55 of 105 values are `1.1 / 2.1` of them, but `1.1 * 50` rounds to more than 55."""
+    x = [0.0] * 55 + [k / 7 for k in range(1, 51)]
+    assert set(_fit_row(partial(StudentsT.fit, **fixed), x)) == {None}
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_many_degrees_of_freedom_settle_on_a_large_group_of_integers(seed: int) -> None:
+    """Repeated values make the rounding of the sums grow with the group."""
+    frame = pl.DataFrame({"x": np.random.default_rng(seed).poisson(3.0, 500_000).astype(float)})
+    _, loc, scale = frame.select(StudentsT.fit("x", dof=1e7)).unnest("x").row(0)
+    assert (loc, scale) == pytest.approx(frame.select(Normal.fit("x")).unnest("x").row(0), rel=1e-5, abs=0.0)
+
+
+@pytest.mark.parametrize("dof", [1e-3, 1e-10, 1e-300, 5e-324])
+def test_few_degrees_of_freedom_keep_the_digits_of_the_scale(dof: float) -> None:
+    """Tends to the harmonic mean of the squares, from which it is at most `dof` away here."""
+    x = [1.0, -2.0, 4.0]
+    *_, scale = _fit_row(partial(StudentsT.fit, dof=dof, loc=0.0), x)
+    assert scale == pytest.approx(math.sqrt(3 / (1 + 1 / 4 + 1 / 16)), rel=max(dof, 1e-14), abs=0.0)
+
+
+def test_a_students_t_refuses_a_loc_alone_and_a_small_dof_alone() -> None:
+    with pytest.raises(ValueError, match="loc can be fixed only together with dof"):
+        StudentsT.fit("x", loc=0.0)
+    with pytest.raises(ValueError, match="dof must be at least 1 unless loc is fixed"):
+        StudentsT.fit("x", dof=0.5)
+    StudentsT.fit("x", dof=0.5, loc=0.0)
+
+
+def test_a_negative_binomial_without_failures_has_no_estimate() -> None:
+    for x in ([1.0, 2.0], [0.0, 0.0]):
+        assert _fit_row(partial(NegativeBinomial.fit, p=1.0), x) == (None, None)
 
 
 # `diagnostics=True`.

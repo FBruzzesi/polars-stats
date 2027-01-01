@@ -144,6 +144,48 @@ They are what an information criterion needs to
 come from a `fit`, use the method `log_likelihood`. On older Polars versions the keyword costs one plugin call per group,
 which is slow on many small groups.
 
+### Fix a parameter
+
+To estimate one parameter where you know the other, pass the known one by its name: `Normal.fit("x", mu=0.0)`. The
+result keeps one field per parameter, and the fixed one comes back as given. It is one Python or NumPy number for every
+group, not a column. A value that the constructor refuses raises `ValueError` when you call `fit`, and so does fixing
+every parameter.
+
+| Distribution | Fixed | Estimate of the other |
+|---|---|---|
+| `Beta` | `a` | solves `digamma(b) - digamma(a + b) = mean(ln(1 - x))` |
+| `Beta` | `b` | solves `digamma(a) - digamma(a + b) = mean(ln(x))` |
+| `Cauchy` | `loc` | solves `mean(d**2 / (d**2 + scale**2)) = 1 / 2`, with `d = x - loc` |
+| `Gamma` | `shape` | `rate = shape / mean` |
+| `Gamma` | `rate` | solves `digamma(shape) = mean(ln(x)) + ln(rate)` |
+| `Gumbel` | `loc` | solves `scale = mean(d * (1 - exp(-d / scale)))`, with `d = x - loc` |
+| `Gumbel` | `scale` | `loc = -scale ln(mean(exp(-x / scale)))` |
+| `InverseGamma` | `shape` | `scale = shape / mean(1 / x)` |
+| `InverseGamma` | `scale` | solves `digamma(shape) = ln(scale) - mean(ln(x))` |
+| `Laplace` | `loc` | `scale = mean(abs(x - loc))` |
+| `Laplace` | `scale` | `loc` is the median |
+| `LogNormal` | `mu` or `sigma` | the `Normal` estimate on `ln(x)` |
+| `Normal` | `mu` | `sigma = sqrt(mean((x - mu)**2))` |
+| `Normal` | `sigma` | `mu` is the mean |
+| `Pareto` | `scale` | `shape = 1 / mean(ln(x / scale))` |
+| `Pareto` | `shape` | `scale` is the minimum |
+| `StudentsT` | `dof`, at least `1` | `loc` and `scale`, at the maximum of the likelihood |
+| `StudentsT` | `dof` and `loc` | solves `mean(d**2 / (d**2 + dof * scale**2)) = 1 / (dof + 1)`, with `d = x - loc` |
+| `Uniform` | `min` or `max` | the other bound is that of the sample |
+| `Weibull` | `shape` | `scale = mean(x**shape)**(1 / shape)` |
+| `Weibull` | `scale` | solves `1 / shape = mean((y**shape - 1) * ln(y))`, with `y = x / scale` |
+| `DiscreteUniform` | `min` or `max` | the other bound is that of the sample |
+| `NegativeBinomial` | `r` | `p = r / (r + mean)` |
+| `NegativeBinomial` | `p` | solves `mean(digamma(x + r)) - digamma(r) = -ln(p)` |
+
+**These parameters cannot be fixed**: the `scale` of `Cauchy` and `StudentsT`, the `loc` of `StudentsT` without its
+`dof`, a `dof` below `1` without `loc`, and those of `Triangular`. With the first and the third, the likelihood can have
+several maxima.
+
+A fixed bound changes the support, and a fixed parameter changes which groups have an estimate: see
+[Parameters and contracts](parameters-and-contracts.md#a-fixed-parameter-in-fit). To fix the `n` of `Binomial`, which
+can be a column, pass the `n` that its `fit` requires.
+
 ### Fit `StudentsT` and `Triangular`
 
 **The likelihood of `StudentsT` has no global maximum**: with `loc` on one value of the sample and a small enough `dof`,

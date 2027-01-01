@@ -4,12 +4,22 @@ import math
 from typing import TYPE_CHECKING, ClassVar
 
 from polars_stats.distributions._base import ContinuousDistribution, coerce_float, scalar_float, scalar_kwargs
-from polars_stats.distributions._fit import checked_float64, fit_struct, gamma_equations, log_gap
+from polars_stats.distributions._fit import (
+    checked_float64,
+    digamma_equation,
+    fit_struct,
+    fixed_float,
+    gamma_equations,
+    given,
+    log_gap,
+    refuse_all_fixed,
+)
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from polars_stats._typing import DistributionName, IntoExprColumn, IntoFloatExpr
+    from polars_stats._typing import DistributionName, Estimates, FixedFloat, IntoExprColumn, IntoFloatExpr
+    from polars_stats.distributions._fit import LikelihoodEquations
 
 
 class InverseGamma(ContinuousDistribution):
@@ -42,7 +52,15 @@ class InverseGamma(ContinuousDistribution):
         self._scalar_kwargs = scalar_kwargs(shape=scalar_float(shape), scale=scalar_float(scale))
 
     @classmethod
-    def fit(cls, value: IntoExprColumn, *, strict: bool = False, diagnostics: bool = False) -> pl.Expr:
+    def fit(
+        cls,
+        value: IntoExprColumn,
+        *,
+        shape: FixedFloat | None = None,
+        scale: FixedFloat | None = None,
+        strict: bool = False,
+        diagnostics: bool = False,
+    ) -> pl.Expr:
         """Maximum-likelihood estimate per group, as a struct.
 
         The estimate of ``Gamma`` on ``1 / x``, whose ``rate`` is the ``scale``.
@@ -50,8 +68,10 @@ class InverseGamma(ContinuousDistribution):
         Arguments:
             value: A numeric column. Nulls are dropped, and a negative or infinite value raises ``ComputeError``. A
                 ``NaN`` makes the estimates ``NaN``.
-            strict: Whether a group with no estimate (empty, constant or holding a ``0``) raises ``ComputeError``
-                instead of giving null fields.
+            shape: The shape, if it is known. ``scale`` is then ``shape / mean(1 / x)``.
+            scale: The scale, if it is known. ``shape`` then solves ``digamma(shape) = log(scale) - mean(log(x))``.
+            strict: Whether a group with no estimate (empty, holding a ``0``, or constant with no parameter given)
+                raises ``ComputeError`` instead of giving null fields.
             diagnostics: Whether to add ``n_obs``, the non-null count, and ``log_likelihood`` at the estimate.
 
         Examples:
@@ -71,20 +91,31 @@ class InverseGamma(ContinuousDistribution):
             │ b      ┆ 1.755476 ┆ 32.408788 │
             └────────┴──────────┴───────────┘
         """
+        shape = fixed_float(shape, name="shape", rule="positive")
+        scale = fixed_float(scale, name="scale", rule="positive")
+        refuse_all_fixed(cls, shape, scale)
         x = checked_float64(value)
         # Not `1.0 / x`: with a scalar on the left, some polars versions ignore the filter of `x` in `agg`.
         reciprocal = x.pow(-1.0)
         mean = reciprocal.drop_nulls().mean()
-        # Not from `reciprocal`, whose rounding costs digits on nearly constant data.
-        deviation = (x - 1.0 / mean) / x * -1.0
-        gap = log_gap(deviation, reciprocal / mean)
+        estimates: Estimates | LikelihoodEquations
+        usable = None
+        if shape is not None:
+            estimates = {"shape": given(shape), "scale": (shape / mean, "positive")}
+        elif scale is not None:
+            estimates = digamma_equation("scale", scale, digamma=x.log().drop_nulls().mean() * -1.0 + math.log(scale))
+        else:
+            # Not from `reciprocal`, whose rounding costs digits on nearly constant data.
+            deviation = (x - 1.0 / mean) / x * -1.0
+            estimates = gamma_equations("shape", "scale", mean=mean, gap=log_gap(deviation, reciprocal / mean))
+            usable = x.min() < x.max()
         return fit_struct(
             cls,
             x,
-            gamma_equations("shape", "scale", mean=mean, gap=gap),
+            estimates,
             support="non-negative and finite",
             outside_support=x < 0,
-            usable=x.min() < x.max(),
+            usable=usable,
             strict=strict,
             diagnostics=diagnostics,
         )

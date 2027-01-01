@@ -25,7 +25,7 @@ constructor keyword, a column in the shared contract frame, and a type), a `hypo
 parameterisation, the evaluation window, the support `bounds`, a discriminating `on_support_point`, the recorded
 `sample` dtype, the finite out-of-domain `invalid` table, and the family's mass field (`integration_bounds` for a
 continuous row, `support` for a discrete one). Its `FitCase` holds samples with an estimate, with none, and outside the
-support.
+support, and `fixed_fits` has one more per combination of parameters that `fit` can fix.
 
 [`conftest.py`](conftest.py) delivers it: a test that requests the `spec` fixture runs once per distribution, and
 `dist` hangs off it. `contract_frame` and `single_row_frame` are standalone fixtures over the registry's own
